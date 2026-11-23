@@ -599,12 +599,14 @@ export function ReportWizardDialog({
             { id: 'fmd_div', code: 'DFMD', name: 'Flooded Member Inspection Report (Diving)', description: 'Flooded Member Inspection report (Diving) with QID, Elevation, Dive No., Flooded, Grouted, and findings.', mode: 'DIVING', category: 'Inspection', handler: handlers.generateDivingFMDReport || handlers.generateFMDReport, available: hasRecords(['DFMD', 'FLOOD', 'FMD']) },
             { id: 'measu_div', code: 'MEASU', name: 'Measurement Dimensional Survey Report (Diving)', description: 'Measurement Dimensional Survey report (Diving) with QID, Elevation, Dive No., Type, Unit, Result, and findings.', mode: 'DIVING', category: 'Inspection', handler: handlers.generateDivingMEASUReport || handlers.generateFullInspectionReport, available: hasRecords(['MEASU', 'DMSR', 'MEASUREMENT', 'DMEAS']) },
             { id: 'rrisi_div', code: 'DRRISI', name: 'Riser Inspection Report with Sketch (Diving)', description: 'Riser Survey report (Diving) with Sketch — QID, Elevation, Dive No., CP, UT, and findings.', mode: 'DIVING', category: 'Inspection', handler: handlers.generateDivingRRISIReport || handlers.generateFullInspectionReport, available: currentRecords.some(r => {
-                const code = (r.inspection_type_code || r.inspection_type?.code || "").toUpperCase();
+                const code = (r.inspection_type_code || r.inspection_type?.code || "").toUpperCase().trim();
+                if (code === 'BSINS') return false;
                 const qid = (r.structure_components?.q_id || r.q_id || "").toUpperCase();
                 return ['DRRISI', 'DRISI', 'RSURV', 'RISER', 'DRSER', 'DRSI', 'RRISI'].includes(code) || (qid.startsWith('R') && !qid.startsWith('RISG'));
             }) },
             { id: 'rrisi_detail_div', code: 'DRRISI-DET', name: 'Riser Inspection Summary Report without Sketch (Diving)', description: 'Riser Survey summary report (Diving) without Sketch — QID, Elevation, Dive No., CP, UT, and findings.', mode: 'DIVING', category: 'Inspection', handler: handlers.generateDivingRRISIDetailReport || handlers.generateFullInspectionReport, available: currentRecords.some(r => {
-                const code = (r.inspection_type_code || r.inspection_type?.code || "").toUpperCase();
+                const code = (r.inspection_type_code || r.inspection_type?.code || "").toUpperCase().trim();
+                if (code === 'BSINS') return false;
                 const qid = (r.structure_components?.q_id || r.q_id || "").toUpperCase();
                 return ['DRRISI', 'DRISI', 'RSURV', 'RISER', 'DRSER', 'DRSI', 'RRISI'].includes(code) || (qid.startsWith('R') && !qid.startsWith('RISG'));
             }) },

@@ -232,6 +232,10 @@ export const generateDivingRRISIDetailReport = async (
         const filteredRecords: any[] = [];
 
         records.forEach(r => {
+            // Exclude BSINS (Bolted Support Inspection) records from Diving Riser summary reports
+            const inspCode = String(r.inspection_type?.code || r.inspection_type_code || '').toUpperCase().trim();
+            if (inspCode === 'BSINS') return;
+
             const pQid = getParentQid(r);
             if (pQid) {
                 if (!risersMap.has(pQid)) {

@@ -176,133 +176,242 @@ export const generateDivingBSINSReport = async (
                     
                     const findingsText = formatReportFindingText(r, r.description);
 
-                    // Record Header info
+                    const fmtVal = (val: any, unit: string) => {
+                        if (val === undefined || val === null || val === "" || String(val).trim() === "—") return "—";
+                        const s = String(val).trim();
+                        return s.toLowerCase().includes(unit.toLowerCase()) ? s : `${s} ${unit}`;
+                    };
+
+                    const fmtCount = (val: any) => {
+                        if (val === undefined || val === null || String(val).trim() === "") return "—";
+                        return String(val).trim();
+                    };
+
+                    const fmtCheck = (val: any) => {
+                        if (val === undefined || val === null || String(val).trim() === "") return "—";
+                        if (val === true || String(val).toLowerCase() === "true") return "Yes";
+                        if (val === false || String(val).toLowerCase() === "false") return "No";
+                        return String(val).trim();
+                    };
+
+                    const clampType = fmtCount(d.appurtenance_clamp_type);
+                    const labelFill = isPF ? [255, 255, 255] : colors.lightGray;
+                    const subHeadFill = isPF ? [245, 247, 250] : [226, 236, 247];
+                    const hdrFill = isPF ? [255, 255, 255] : colors.navy;
+                    const hdrText = isPF ? colors.navy : [255, 255, 255];
+
+                    // ── 1. Record Header Bar (Elevation | Dive No | Date | Clamp Type) ──
                     autoTable(doc, {
                         startY: currentY,
                         margin: { left: margin, right: margin },
                         body: [
                             [
-                                { content: "Elevation:", styles: {fontStyle: "bold", cellWidth: 25, lineWidth: 0.1, lineColor: colors.border} },
-                                { content: String(elevation) + " m", styles: {cellWidth: 'auto', lineWidth: 0.1, lineColor: colors.border} },
-                                { content: "Dive No:", styles: {fontStyle: "bold", cellWidth: 25, lineWidth: 0.1, lineColor: colors.border} },
-                                { content: String(diveNo), styles: {cellWidth: 'auto', lineWidth: 0.1, lineColor: colors.border} },
-                                { content: "Date:", styles: {fontStyle: "bold", cellWidth: 25, lineWidth: 0.1, lineColor: colors.border} },
-                                { content: String(inspDate), styles: {cellWidth: 'auto', lineWidth: 0.1, lineColor: colors.border} }
+                                { content: "Elevation", styles: { fontStyle: "bold", fillColor: labelFill, cellWidth: 20, halign: "left" } },
+                                { content: elevation !== "—" ? (String(elevation).toLowerCase().includes("m") ? String(elevation) : `${elevation} m`) : "—", styles: { halign: "center", cellWidth: 24 } },
+                                { content: "Dive No.", styles: { fontStyle: "bold", fillColor: labelFill, cellWidth: 18, halign: "left" } },
+                                { content: String(diveNo), styles: { halign: "center", cellWidth: "auto" } },
+                                { content: "Date", styles: { fontStyle: "bold", fillColor: labelFill, cellWidth: 14, halign: "left" } },
+                                { content: String(inspDate), styles: { halign: "center", cellWidth: 28 } },
+                                { content: "Clamp Type", styles: { fontStyle: "bold", fillColor: labelFill, cellWidth: 24, halign: "left" } },
+                                { content: clampType, styles: { halign: "center", fontStyle: "bold", cellWidth: 22 } },
                             ]
                         ],
                         theme: "grid",
-                        styles: {fontSize: 7,
+                        styles: {
+                            fontSize: 7,
                             cellPadding: 2,
                             textColor: colors.text,
                             lineColor: colors.border,
-                            valign: "middle", lineWidth: 0.1}
+                            valign: "middle",
+                            lineWidth: 0.1,
+                        },
                     });
 
-                    currentY = (doc as any).lastAutoTable.finalY + 3;
+                    currentY = (doc as any).lastAutoTable.finalY + 3.5;
 
-                    // Table Data
-                    const renderGroupTable = (title: string, fields: { label: string; value: string }[]) => {
-                        // We will render fields in 2 columns of key-value pairs to fit them nicely
-                        const body: any[] = [];
-                        for (let j = 0; j < fields.length; j += 2) {
-                            const f1 = fields[j];
-                            const f2 = fields[j + 1] || { label: "", value: "" };
-                            body.push([
-                                { content: f1.label, styles: {fontStyle: "bold", fillColor: config?.printFriendly ? [255,255,255] : colors.lightGray, lineWidth: 0.1, lineColor: colors.border} },
-                                { content: f1.value },
-                                { content: f2.label, styles: {fontStyle: "bold", fillColor: config?.printFriendly ? [255,255,255] : colors.lightGray, lineWidth: 0.1, lineColor: colors.border} },
-                                { content: f2.value }
-                            ]);
-                        }
-
-                        autoTable(doc, {
-                            startY: currentY,
-                            margin: { left: margin, right: margin },
-                            head: [[{ content: title.toUpperCase(), colSpan: 4, styles: {halign: "left", fillColor: config?.printFriendly ? [255,255,255] : colors.navy, textColor: config?.printFriendly ? colors.navy : [255,255,255], fontSize: 7, fontStyle: "bold", lineWidth: 0.1, lineColor: colors.border} }]],
-                            body: body as any,
-                            theme: "grid",
-                            styles: {fontSize: 6.5,
-                                cellPadding: 1.5,
-                                textColor: colors.text,
-                                lineColor: colors.border, lineWidth: 0.1},
-                            columnStyles: {
-                                0: { cellWidth: 40 },
-                                1: { cellWidth: 'auto' },
-                                2: { cellWidth: 40 },
-                                3: { cellWidth: 'auto' }
-                            }
-                        });
-                        currentY = (doc as any).lastAutoTable.finalY + 3;
-                    };
-
-                    const fmtVal = (val: any, unit: string) => {
-                        if (val === undefined || val === null || val === "" || String(val).trim() === "—") return "—";
-                        return `${val} ${unit}`;
-                    };
-
-                    const memberFields = [
-                        { label: "Bolts Present", value: String(d.no_bolts_pres_memb ?? "—") },
-                        { label: "Bolts Loose", value: String(d.no_bolts_loose_memb ?? "—") },
-                        { label: "Bolts Missing", value: String(d.no_bolts_miss_memb ?? "—") },
-                        { label: "Max Gap Top", value: fmtVal(d.max_gap_top_member, d.max_gap_top_member_unit || "mm") },
-                        { label: "Max Gap Bottom", value: fmtVal(d.max_gap_bottom_member, d.max_gap_bottom_member_unit || "mm") },
-                        { label: "Max Flange Misalign", value: fmtVal(d.max_flange_misalign_member, d.max_flange_misalign_member_unit || "mm") },
-                        { label: "Clamp CP", value: fmtVal(d.member_clamp_cp, "mV") },
-                        { label: "CP 1", value: fmtVal(d.member_cp, "mV") },
-                        { label: "CP 2", value: fmtVal(d.member_cp_2, "mV") }
+                    // ── 2. Bolt & Flange Inspection (Side-by-Side: Member vs. Brace) ──
+                    const boltFlangeRows = [
+                        ["Bolts Present", fmtCount(d.no_bolts_pres_memb), fmtCount(d.no_bolts_pres_brace)],
+                        ["Bolts Loose", fmtCount(d.no_bolts_loose_memb), fmtCount(d.no_bolts_loose_brace)],
+                        ["Bolts Missing", fmtCount(d.no_bolts_miss_memb), fmtCount(d.no_bolts_miss_brace)],
+                        ["Max Gap (Top)", fmtVal(d.max_gap_top_member, d.max_gap_top_member_unit || "mm"), fmtVal(d.max_gap_top_brace, d.max_gap_top_brace_unit || "mm")],
+                        ["Max Gap (Bottom)", fmtVal(d.max_gap_bottom_member, d.max_gap_bottom_member_unit || "mm"), fmtVal(d.max_gap_bottom_brace, d.max_gap_bottom_brace_unit || "mm")],
+                        ["Max Flange Misalignment", fmtVal(d.max_flange_misalign_member, d.max_flange_misalign_member_unit || "mm"), fmtVal(d.max_flange_misalign_brace, d.max_flange_misalign_brace_unit || "mm")],
                     ];
 
-                    const braceFields = [
-                        { label: "Bolts Present", value: String(d.no_bolts_pres_brace ?? "—") },
-                        { label: "Bolts Loose", value: String(d.no_bolts_loose_brace ?? "—") },
-                        { label: "Bolts Missing", value: String(d.no_bolts_miss_brace ?? "—") },
-                        { label: "Max Gap Top", value: fmtVal(d.max_gap_top_brace, d.max_gap_top_brace_unit || "mm") },
-                        { label: "Max Gap Bottom", value: fmtVal(d.max_gap_bottom_brace, d.max_gap_bottom_brace_unit || "mm") },
-                        { label: "Max Flange Misalign", value: fmtVal(d.max_flange_misalign_brace, d.max_flange_misalign_brace_unit || "mm") }
-                    ];
-
-                    const appFields = [
-                        { label: "Clamp Type", value: String(d.appurtenance_clamp_type ?? "—") },
-                        { label: "Appurtenance CP", value: fmtVal(d.appurtenance_cp, "mV") },
-                        { label: "Clamp CP", value: fmtVal(d.appurtenance_clamp_cp, "mV") },
-                        { label: "Stub CP", value: fmtVal(d.stub_cp, "mV") }
-                    ];
-
-                    const genFields = [
-                        { label: "Coating Satisfactory", value: String(d.clamp_coating_satisfactory ?? "—") },
-                        { label: "Double Nutted", value: String(d.all_bolts_double_nutted ?? "—") },
-                        { label: "Liner @ Member", value: String(d.liner_present_member_end ?? "—") },
-                        { label: "Earthing Wire/Bolt", value: String(d.earthing_wire_or_bolt_present ?? "—") },
-                        { label: "Liner @ Component", value: String(d.liner_present_component_end ?? "—") },
-                        { label: "Washers Present", value: String(d.washers_present_all_bolts ?? "—") }
-                    ];
-
-                    renderGroupTable("Member", memberFields);
-                    renderGroupTable("Brace", braceFields);
-                    renderGroupTable("Appurtenance", appFields);
-                    renderGroupTable("General", genFields);
-
-                    // Render Findings at the bottom
                     autoTable(doc, {
                         startY: currentY,
                         margin: { left: margin, right: margin },
-                        head: [[{ content: "FINDINGS & REMARKS", colSpan: 1, styles: {halign: "left", fillColor: config?.printFriendly ? [255,255,255] : colors.navy, textColor: config?.printFriendly ? colors.navy : [255,255,255], fontSize: 7, fontStyle: "bold", lineWidth: 0.1, lineColor: colors.border} }]],
-                        body: [
+                        head: [
                             [
-                                { content: findingsText }
-                            ]
+                                { content: "BOLT & FLANGE INSPECTION", colSpan: 3, styles: { halign: "left", fillColor: hdrFill, textColor: hdrText, fontSize: 7.5, fontStyle: "bold" } },
+                            ],
+                            [
+                                { content: "Inspection Parameter", styles: { halign: "left", fillColor: subHeadFill, textColor: colors.navy, fontStyle: "bold" } },
+                                { content: "Member Clamp", styles: { halign: "center", fillColor: subHeadFill, textColor: colors.navy, fontStyle: "bold" } },
+                                { content: "Brace Clamp", styles: { halign: "center", fillColor: subHeadFill, textColor: colors.navy, fontStyle: "bold" } },
+                            ],
                         ],
+                        body: boltFlangeRows,
                         theme: "grid",
-                        styles: {fontSize: 7,
+                        styles: {
+                            fontSize: 7,
+                            cellPadding: 1.8,
+                            textColor: colors.text,
+                            lineColor: colors.border,
+                            valign: "middle",
+                            lineWidth: 0.1,
+                        },
+                        columnStyles: {
+                            0: { cellWidth: 66, fontStyle: "bold", fillColor: labelFill, halign: "left" },
+                            1: { cellWidth: "auto", halign: "center" },
+                            2: { cellWidth: "auto", halign: "center" },
+                        },
+                        didParseCell: (data) => {
+                            if (data.section !== "body" || data.column.index === 0) return;
+                            const rowLabel = boltFlangeRows[data.row.index]?.[0] || "";
+                            const valNum = parseFloat(String(data.cell.raw ?? ""));
+                            if (!isNaN(valNum) && valNum > 0) {
+                                if (rowLabel === "Bolts Missing") {
+                                    data.cell.styles.textColor = colors.anomaly;
+                                    data.cell.styles.fontStyle = "bold";
+                                } else if (rowLabel === "Bolts Loose") {
+                                    data.cell.styles.textColor = colors.finding;
+                                    data.cell.styles.fontStyle = "bold";
+                                }
+                            }
+                        },
+                    });
+
+                    currentY = (doc as any).lastAutoTable.finalY + 3.5;
+
+                    // ── 3. Cathodic Protection (CP) Readings — All 5 CP Fields Grouped Together ──
+                    autoTable(doc, {
+                        startY: currentY,
+                        margin: { left: margin, right: margin },
+                        head: [
+                            [
+                                { content: "CATHODIC PROTECTION (CP) READINGS", colSpan: 5, styles: { halign: "left", fillColor: hdrFill, textColor: hdrText, fontSize: 7.5, fontStyle: "bold" } },
+                            ],
+                            [
+                                { content: "Member Side", colSpan: 2, styles: { halign: "center", fillColor: subHeadFill, textColor: colors.navy, fontStyle: "bold" } },
+                                { content: "Appurtenance Side", colSpan: 3, styles: { halign: "center", fillColor: subHeadFill, textColor: colors.navy, fontStyle: "bold" } },
+                            ],
+                            [
+                                { content: "Clamp CP", styles: { halign: "center", fillColor: labelFill, textColor: colors.text, fontStyle: "bold" } },
+                                { content: "Member CP", styles: { halign: "center", fillColor: labelFill, textColor: colors.text, fontStyle: "bold" } },
+                                { content: "Appurtenance CP", styles: { halign: "center", fillColor: labelFill, textColor: colors.text, fontStyle: "bold" } },
+                                { content: "Clamp CP", styles: { halign: "center", fillColor: labelFill, textColor: colors.text, fontStyle: "bold" } },
+                                { content: "Stub CP", styles: { halign: "center", fillColor: labelFill, textColor: colors.text, fontStyle: "bold" } },
+                            ],
+                        ],
+                        body: [[
+                            fmtVal(d.member_clamp_cp, "mV"),
+                            fmtVal(d.member_cp, "mV"),
+                            fmtVal(d.appurtenance_cp, "mV"),
+                            fmtVal(d.appurtenance_clamp_cp, "mV"),
+                            fmtVal(d.stub_cp, "mV"),
+                        ]],
+                        theme: "grid",
+                        styles: {
+                            fontSize: 7,
+                            cellPadding: 2,
+                            textColor: colors.text,
+                            lineColor: colors.border,
+                            halign: "center",
+                            valign: "middle",
+                            lineWidth: 0.1,
+                        },
+                        bodyStyles: {
+                            fontStyle: "bold",
+                        },
+                        columnStyles: {
+                            0: { cellWidth: contentWidth / 5 },
+                            1: { cellWidth: contentWidth / 5 },
+                            2: { cellWidth: contentWidth / 5 },
+                            3: { cellWidth: contentWidth / 5 },
+                            4: { cellWidth: contentWidth / 5 },
+                        },
+                    });
+
+                    currentY = (doc as any).lastAutoTable.finalY + 3.5;
+
+                    // ── 4. Clamp Integrity & General Checklist (Compact 3-Pair Grid) ──
+                    const checkCells = [
+                        [
+                            { content: "Coating Satisfactory", styles: { fontStyle: "bold", fillColor: labelFill, halign: "left" } },
+                            { content: fmtCheck(d.clamp_coating_satisfactory), styles: { halign: "center", fontStyle: "bold" } },
+                            { content: "Double Nutted", styles: { fontStyle: "bold", fillColor: labelFill, halign: "left" } },
+                            { content: fmtCheck(d.all_bolts_double_nutted), styles: { halign: "center", fontStyle: "bold" } },
+                            { content: "Washers Present", styles: { fontStyle: "bold", fillColor: labelFill, halign: "left" } },
+                            { content: fmtCheck(d.washers_present_all_bolts), styles: { halign: "center", fontStyle: "bold" } },
+                        ],
+                        [
+                            { content: "Liner @ Member", styles: { fontStyle: "bold", fillColor: labelFill, halign: "left" } },
+                            { content: fmtCheck(d.liner_present_member_end), styles: { halign: "center", fontStyle: "bold" } },
+                            { content: "Liner @ Component", styles: { fontStyle: "bold", fillColor: labelFill, halign: "left" } },
+                            { content: fmtCheck(d.liner_present_component_end), styles: { halign: "center", fontStyle: "bold" } },
+                            { content: "Earthing Wire / Bolt", styles: { fontStyle: "bold", fillColor: labelFill, halign: "left" } },
+                            { content: fmtCheck(d.earthing_wire_or_bolt_present), styles: { halign: "center", fontStyle: "bold" } },
+                        ],
+                    ];
+
+                    autoTable(doc, {
+                        startY: currentY,
+                        margin: { left: margin, right: margin },
+                        head: [[
+                            { content: "CLAMP INTEGRITY & GENERAL CHECKLIST", colSpan: 6, styles: { halign: "left", fillColor: hdrFill, textColor: hdrText, fontSize: 7.5, fontStyle: "bold" } },
+                        ]],
+                        body: checkCells as any,
+                        theme: "grid",
+                        styles: {
+                            fontSize: 6.8,
+                            cellPadding: 1.8,
+                            textColor: colors.text,
+                            lineColor: colors.border,
+                            valign: "middle",
+                            lineWidth: 0.1,
+                        },
+                        columnStyles: {
+                            0: { cellWidth: 42 },
+                            1: { cellWidth: 21 },
+                            2: { cellWidth: 42 },
+                            3: { cellWidth: 21 },
+                            4: { cellWidth: 42 },
+                            5: { cellWidth: "auto" },
+                        },
+                        didParseCell: (data) => {
+                            if (data.section !== "body") return;
+                            if (data.column.index === 1 || data.column.index === 3 || data.column.index === 5) {
+                                const v = String(data.cell.raw ?? "").trim().toLowerCase();
+                                if (v === "yes") data.cell.styles.textColor = colors.rectified;
+                                else if (v === "no") data.cell.styles.textColor = colors.anomaly;
+                            }
+                        },
+                    });
+
+                    currentY = (doc as any).lastAutoTable.finalY + 3.5;
+
+                    // ── 5. Findings & Remarks ──
+                    autoTable(doc, {
+                        startY: currentY,
+                        margin: { left: margin, right: margin },
+                        head: [[{ content: "FINDINGS & REMARKS", colSpan: 1, styles: { halign: "left", fillColor: hdrFill, textColor: hdrText, fontSize: 7.5, fontStyle: "bold", lineWidth: 0.1, lineColor: colors.border } }]],
+                        body: [[{ content: findingsText || "—" }]],
+                        theme: "grid",
+                        styles: {
+                            fontSize: 7,
                             cellPadding: 3,
                             textColor: colors.text,
                             lineColor: colors.border,
-                            valign: "top", lineWidth: 0.1},
+                            valign: "top",
+                            lineWidth: 0.1,
+                        },
                         didParseCell: (data) => {
                             if (data.section === "body") {
                                 applyRecordCellStyling(data.cell, r, isPF);
                             }
-                        }
+                        },
                     });
                     
                     currentY = (doc as any).lastAutoTable.finalY + 6; // extra space between records
