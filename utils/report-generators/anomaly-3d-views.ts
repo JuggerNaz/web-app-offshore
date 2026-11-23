@@ -11,7 +11,8 @@ import {
     isPointMember,
     isWeldMember,
     memberLength,
-    resolveFaceSubtitle
+    resolveFaceSubtitle,
+    synthesizeFallbackMember
 } from "./member-sketch";
 import { buildDebrisItems, fetchStructureMembers, resolveRelevantElevations } from "./debris-location-report";
 
@@ -79,6 +80,12 @@ export const prepareAnomaly3D = (ctx: Anomaly3DContext | null, record: any): Ano
     if (!ctx || !record) return null;
 
     const clones: StructureMember[] = ctx.members.map(m => ({ ...m }));
+    if ((ctx.members as any).platformSpec) {
+        (clones as any).platformSpec = (ctx.members as any).platformSpec;
+    }
+    if ((ctx.members as any).platformFaces) {
+        (clones as any).platformFaces = (ctx.members as any).platformFaces;
+    }
     const byCompId = new Map<number, StructureMember>();
     const byQid = new Map<string, StructureMember>();
     clones.forEach(m => {
@@ -86,6 +93,11 @@ export const prepareAnomaly3D = (ctx: Anomaly3DContext | null, record: any): Ano
         else if (m.compId && memberLength(byCompId.get(m.compId)!) < 0.05 && memberLength(m) >= 0.05) byCompId.set(m.compId, m);
         const key = m.qid.toUpperCase();
         if (key && !m.isFoundation && !byQid.has(key)) byQid.set(key, m);
+        else if (key && m.isFoundation && m.code === "LG") {
+            if (!byQid.has(key)) byQid.set(key, m);
+            if (!byQid.has(`LEG ${key}`)) byQid.set(`LEG ${key}`, m);
+            if (!byQid.has(`LG ${key}`)) byQid.set(`LG ${key}`, m);
+        }
     });
 
     const compId = Number(record.component_id);
@@ -93,6 +105,7 @@ export const prepareAnomaly3D = (ctx: Anomaly3DContext | null, record: any): Ano
     const member =
         (Number.isFinite(compId) && compId > 0 ? byCompId.get(compId) : undefined) ||
         (qid ? byQid.get(qid.toUpperCase()) : undefined) ||
+        synthesizeFallbackMember(qid, record.component_code || record.code, record.elevation, clones) ||
         null;
     if (!member) return null;
 
@@ -112,6 +125,12 @@ export const prepareAnomaly3D = (ctx: Anomaly3DContext | null, record: any): Ano
     const contextMembers: SketchMember[] = clones
         .filter(m => !isPointMember(m) || isAnodeMember(m) || isWeldMember(m))
         .slice(0, 5000);
+    if ((clones as any).platformSpec) {
+        (contextMembers as any).platformSpec = (clones as any).platformSpec;
+    }
+    if ((clones as any).platformFaces) {
+        (contextMembers as any).platformFaces = (clones as any).platformFaces;
+    }
 
     return { member, contextMembers, allMembers: clones, flags, relevantElevs };
 };
@@ -135,8 +154,8 @@ export const drawAnomaly3DViews = (
     const planBox = { x: box.x + halfW + PANEL_GAP, y: box.y, w: halfW, h: box.h };
     const label = opts.isFindingsReport ? "FINDINGS LOCATION" : "ANOMALY LOCATION";
 
-    const axis = chooseElevationAxis(member);
-    const faceSubtitle = resolveFaceSubtitle(member, contextMembers, axis);
+    const axis = chooseElevationAxis(member, contextMembers);
+    const faceSubtitle = resolveFaceSubtitle(member, contextMembers, axis, allMembers);
     const planElevSubtitle = relevantElevs.length > 0
         ? `ELEVATION ${relevantElevs.map(e => formatElev3D(e)).join(", ")}`
         : `ELEVATION ${formatElev3D((member.start[1] + member.end[1]) / 2)}`;

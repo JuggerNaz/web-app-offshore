@@ -30,6 +30,7 @@ import {
     lerp3,
     memberLength,
     resolveFaceSubtitle,
+    synthesizeFallbackMember,
     toNum
 } from "./member-sketch";
 
@@ -304,6 +305,12 @@ export const fetchStructureMembers = async (structureId: string | number | undef
                 isFoundation: true
             });
         });
+        if (json?.data?.platformDetails) {
+            (all as any).platformSpec = json.data.platformDetails;
+        }
+        if (Array.isArray(json?.data?.faces)) {
+            (all as any).platformFaces = json.data.faces;
+        }
     } catch (e) {
         console.warn("[DebrisLocationReport] Failed to load 3D geometry:", e);
     }
@@ -392,6 +399,11 @@ export const generateDebrisLocationReport = async (
         else if (m.compId && memberLength(byCompId.get(m.compId)!) < 0.05 && memberLength(m) >= 0.05) byCompId.set(m.compId, m);
         const key = m.qid.toUpperCase();
         if (key && !m.isFoundation && !byQid.has(key)) byQid.set(key, m);
+        else if (key && m.isFoundation && m.code === "LG") {
+            if (!byQid.has(key)) byQid.set(key, m);
+            if (!byQid.has(`LEG ${key}`)) byQid.set(`LEG ${key}`, m);
+            if (!byQid.has(`LG ${key}`)) byQid.set(`LG ${key}`, m);
+        }
     });
 
     // 2b. Enrich members where anomalies / debris have been identified so their locations are highlighted
@@ -454,6 +466,15 @@ export const generateDebrisLocationReport = async (
     const contextMembers: SketchMember[] = allMembers
         .filter(m => !isPointMember(m) || isAnodeMember(m) || isWeldMember(m))
         .slice(0, 5000);
+    const platformSpec = {
+        ...(structure || {}),
+        ...((allMembers as any)?.platformSpec || {})
+    };
+    (allMembers as any).platformSpec = platformSpec;
+    (contextMembers as any).platformSpec = platformSpec;
+    if ((allMembers as any)?.platformFaces) {
+        (contextMembers as any).platformFaces = (allMembers as any).platformFaces;
+    }
 
     // 3. Group records by component QID (one page per QID)
     interface Group { qid: string; compId: number | null; records: any[]; member: SketchMember | null; }
@@ -467,7 +488,11 @@ export const generateDebrisLocationReport = async (
             if (!map.has(key)) {
                 const compId = Number(r.component_id);
                 const qid = String(r.component_qid || "").trim();
-                const member = byCompId.get(compId) || byQid.get(qid.toUpperCase()) || null;
+                const member =
+                    byCompId.get(compId) ||
+                    byQid.get(qid.toUpperCase()) ||
+                    synthesizeFallbackMember(qid, r.component_code, r.elevation, allMembers) ||
+                    null;
                 map.set(key, { qid, compId: Number.isFinite(compId) ? compId : null, records: [], member });
             }
             map.get(key)!.records.push(r);
@@ -723,9 +748,9 @@ export const generateDebrisLocationReport = async (
             };
 
             if (member) {
-                const axis = chooseElevationAxis(member);
+                const axis = chooseElevationAxis(member, contextMembers);
                 const relevantElevs = resolveRelevantElevations(group.records, member, flags);
-                const faceSubtitle = resolveFaceSubtitle(member, contextMembers, axis);
+                const faceSubtitle = resolveFaceSubtitle(member, contextMembers, axis, allMembers);
                 const planElevSubtitle = relevantElevs.length > 0
                     ? `ELEVATION ${relevantElevs.map(e => formatElev3D(e)).join(", ")}`
                     : `ELEVATION ${formatElev3D((member.start[1] + member.end[1]) / 2)}`;
@@ -749,7 +774,7 @@ export const generateDebrisLocationReport = async (
                 doc.rect(planBox.x, planBox.y, planBox.w, planBox.h);
 
                 drawPanelTitle(doc, detailBox, "MEMBER DETAIL - FLAG LOCATIONS ALONG MEMBER AND AROUND ITS CIRCUMFERENCE", isPrintFriendly);
-                drawMemberDetail(doc, detailBox, member, flags);
+                drawMemberDetail(doc, detailBox, member, flags, allMembers);
             } else {
                 drawPanelTitle(doc, elevBox, "DEBRIS LOCATION - 3D FACE VIEW", isPrintFriendly, {
                     ...baseHeaderMeta,

@@ -441,7 +441,8 @@ export default function Platform3DPage() {
     };
     const components: Component[] = useMemo(() => {
         const all = componentsData?.data || [];
-        const excludeCodes = ["IT", "FV", "HS", "GP", "PG", "PC", "RC", "RB", "SD", "FA"];
+        // FV (Flood Valve), HS (Hose / Flexible Riser) and RB (Riser Support Beam) are drawn in 3D, so they are no longer excluded
+        const excludeCodes = ["IT", "GP", "PG", "PC", "RC", "SD", "FA"];
         return all
             .filter((c: any) => {
                 if (c.is_deleted) return false;

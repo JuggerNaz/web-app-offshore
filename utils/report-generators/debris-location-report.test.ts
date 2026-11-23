@@ -11,8 +11,12 @@ import {
     filterElevationContextForElevations,
     filterPlanContextForElevations,
     isAnodeMember,
+    isLegMember,
+    isMemberOnFace,
     isWeldMember,
-    resolveFaceSubtitle
+    resolveFaceSubtitle,
+    resolvePlatformNorthAngleRad,
+    synthesizeFallbackMember
 } from "./member-sketch";
 import { buildDebrisItems, resolveRelevantElevations } from "./debris-location-report";
 
@@ -46,17 +50,27 @@ describe("Debris Location Report 3D Face View & 3D Framing Plan", () => {
         { qid: "A-033", code: "HDM", start: [-15, -35, 10], end: [15, -35, -10], sLeg: "B2", fLeg: "A1", sNode: "N4", fNode: "N1" }
     ];
 
-    it("includes horizontal levels, diagonal braces, anodes (AN), node welds (WN), and anomaly highlights in 3D Face View", () => {
+    it("includes horizontal levels, diagonal braces, anodes (AN), node welds (WN), and anomaly highlights in 3D Face View using 3D component face filter (ROW 1, ROW A, etc.)", () => {
         const target = contextMembers.find(m => m.qid === "HM-A1-B1-25")!;
-        const axis = chooseElevationAxis(target);
+        const axis = chooseElevationAxis(target, contextMembers);
         expect(axis).toBe("z");
-        expect(resolveFaceSubtitle(target, contextMembers, axis)).toBe("FACE A1-B1");
+        expect(resolveFaceSubtitle(target, contextMembers, axis)).toBe("ROW 1");
+
+        const rowAMember = contextMembers.find(m => m.qid === "HM-A2-A1-35")!;
+        expect(resolveFaceSubtitle(rowAMember, contextMembers, chooseElevationAxis(rowAMember, contextMembers))).toBe("ROW A");
+        expect(isMemberOnFace(rowAMember, "ROW A")).toBe(true);
+        expect(isMemberOnFace(rowAMember, "ROW 1")).toBe(false);
+        expect(isMemberOnFace(target, "ROW 1")).toBe(true);
+        expect(isMemberOnFace(target, "ROW A")).toBe(false);
 
         const { members, activeElevs } = filterElevationContextForElevations(contextMembers, target, [-25], axis);
         expect(activeElevs).toEqual([3, -5, -15, -25, -35]);
-        // Should include diagonal braces as well as horizontals and legs
+        // Should include diagonal braces as well as horizontals and legs on ROW 1
         expect(members.some(m => m.qid === "A-002")).toBe(true);
         expect(members.some(m => m.qid === "VDM-3")).toBe(true);
+        // Should exclude members from ROW A / ROW B / ROW 2
+        expect(members.some(m => m.qid === "HM-A2-A1-35")).toBe(false);
+        expect(members.some(m => m.qid === "HM-A2-B2-35")).toBe(false);
         // Should include anodes (AN) and node welds (WN) on this face
         expect(members.some(m => isAnodeMember(m) && m.qid === "BAN102")).toBe(true);
         expect(members.some(m => isAnodeMember(m) && m.qid === "BAN169")).toBe(true);
@@ -110,6 +124,101 @@ describe("Debris Location Report 3D Face View & 3D Framing Plan", () => {
         drawFlagLegend(doc, 10, 199.5);
 
         expect(doc.getNumberOfPages()).toBe(1);
+    });
+
+    it("plots at most one leg can per jacket leg at deep elevations (-70m) even when foundation leg stubs stop at -30m", () => {
+        const octapodMembers: SketchMember[] = [
+            // 8 foundation legs with default -30m bottom
+            { qid: "B1", code: "LG", start: [-21.55, 8, -7.07], end: [-24.75, -30, -10.07], sLeg: "B1", fLeg: "B1", isFoundation: true },
+            { qid: "B2", code: "LG", start: [-7.18, 8, -7.07], end: [-8.25, -30, -10.07], sLeg: "B2", fLeg: "B2", isFoundation: true },
+            { qid: "B3", code: "LG", start: [7.18, 8, -7.07], end: [8.25, -30, -10.07], sLeg: "B3", fLeg: "B3", isFoundation: true },
+            { qid: "B4", code: "LG", start: [21.55, 8, -7.07], end: [24.75, -30, -10.07], sLeg: "B4", fLeg: "B4", isFoundation: true },
+            { qid: "A1", code: "LG", start: [-21.55, 8, 7.07], end: [-24.75, -30, 10.07], sLeg: "A1", fLeg: "A1", isFoundation: true },
+            { qid: "A2", code: "LG", start: [-7.18, 8, 7.07], end: [-8.25, -30, 10.07], sLeg: "A2", fLeg: "A2", isFoundation: true },
+            { qid: "A3", code: "LG", start: [7.18, 8, 7.07], end: [8.25, -30, 10.07], sLeg: "A3", fLeg: "A3", isFoundation: true },
+            { qid: "A4", code: "LG", start: [21.55, 8, 7.07], end: [24.75, -30, 10.07], sLeg: "A4", fLeg: "A4", isFoundation: true },
+            // Deep framing at -70m with internal sub-framing carrying sLeg/fLeg metadata
+            { qid: "HOM N451-N452", code: "HM", start: [28.86, -70, -14.39], end: [9.62, -70, -14.39], sLeg: "B4", fLeg: "B3", sNode: "452", fNode: "451" },
+            { qid: "HOM N466-N467", code: "HM", start: [-16.43, -70, -10.89], end: [-9.62, -70, -10.89], sLeg: "B1", fLeg: "B2", sNode: "466", fNode: "467" },
+            { qid: "HOM N488-N491", code: "HM", start: [-22.0, -70, -5.56], end: [-9.62, -70, -5.59], sLeg: "B1", fLeg: "B2", sNode: "488", fNode: "491" },
+            { qid: "VDM N355-N452", code: "VD", start: [8.91, -49, -12.25], end: [28.86, -70, -14.39], sLeg: "B3", fLeg: "B4", sNode: "355", fNode: "452" }
+        ];
+
+        const planAt70 = filterPlanContextForElevations(octapodMembers, [-70, -49]);
+        const legsInPlan = planAt70.filter(m => isLegMember(m));
+        expect(legsInPlan.length).toBe(8);
+    });
+
+    it("orients the Plan View compass rose according to Platform North Side from Platform Specs", () => {
+        const cans = [
+            { label: "B4", px: 20, py: 20 },
+            { label: "B1", px: 80, py: 20 },
+            { label: "A4", px: 20, py: 60 },
+            { label: "A1", px: 80, py: 60 }
+        ];
+        // North side on left edge (A4 - B4) -> -pi/2
+        expect(resolvePlatformNorthAngleRad({ nleg_t1: "A4", nleg_t2: "B4" }, cans)).toBeCloseTo(-Math.PI / 2);
+        // North side on right edge (B1 - A1) -> +pi/2
+        expect(resolvePlatformNorthAngleRad({ nleg_t1: "B1", nleg_t2: "A1" }, cans)).toBeCloseTo(Math.PI / 2);
+        // North side on top edge (B4 - B1) -> 0
+        expect(resolvePlatformNorthAngleRad({ nleg_t1: "B4", nleg_t2: "B1" }, cans)).toBeCloseTo(0);
+        // North side on bottom edge (A4 - A1) -> pi
+        expect(resolvePlatformNorthAngleRad({ nleg_t1: "A4", nleg_t2: "A1" }, cans)).toBeCloseTo(Math.PI);
+    });
+
+    it("synthesizes fallback 3D members for unindexed components (legs, span welds, CGF frames) so no component is left unplotted", () => {
+        const legSynth = synthesizeFallbackMember("LEG A1", "LG", -25, contextMembers);
+        expect(legSynth).not.toBeNull();
+        expect(isLegMember(legSynth!)).toBe(true);
+
+        const spanWeldSynth = synthesizeFallbackMember("WN N7-N8", "WN", -25, contextMembers);
+        expect(spanWeldSynth).not.toBeNull();
+        expect(spanWeldSynth!.start[1]).toBe(-25);
+
+        const cgfSynth = synthesizeFallbackMember("CGF022-35M", "CF", -35, contextMembers);
+        expect(cgfSynth).not.toBeNull();
+        expect(cgfSynth!.start[1]).toBe(-35);
+    });
+
+    it("preserves all 4 ROW B jacket legs, VEM leg segments, Pile Legs (PL), Risers (RS), and Clamps (CL) without dropping legs via seenElevLegs", () => {
+        const bodpaRowB: SketchMember[] = [
+            // Foundation legs B1..B4
+            { qid: "B1", code: "LG", start: [-21.55, 8, -7.07], end: [-28.86, -70, -14.39], sLeg: "B1", fLeg: "B1", isFoundation: true },
+            { qid: "B2", code: "LG", start: [-7.18, 8, -7.07], end: [-9.62, -70, -14.39], sLeg: "B2", fLeg: "B2", isFoundation: true },
+            { qid: "B3", code: "LG", start: [7.18, 8, -7.07], end: [9.62, -70, -14.39], sLeg: "B3", fLeg: "B3", isFoundation: true },
+            { qid: "B4", code: "LG", start: [21.55, 8, -7.07], end: [28.86, -70, -14.39], sLeg: "B4", fLeg: "B4", isFoundation: true },
+            // Pile legs and single-node pile stubs that previously collided with seenElevLegs
+            { qid: "PILE LEG B2", code: "PL", start: [-9.62, -70, -14.39], end: [-9.69, -72, -14.59], sLeg: "B2", fLeg: "B2", sNode: "450", fNode: "450", face: "ROW B, ROW 2" },
+            { qid: "PILE LEG B1-1", code: "PL", start: [-28.73, -49, -12.25], end: [-30.86, -70, -14.39], sLeg: "B1", fLeg: "B1", sNode: "711", fNode: "719", face: "ROW 1, ROW B" },
+            { qid: "PILE LEG B2-1", code: "PL", start: [-10.64, -49, -11.25], end: [-11.35, -70, -13.39], sLeg: "B2", fLeg: "B2", sNode: "712", fNode: "720", face: "ROW 2, ROW B" },
+            // Multi-bay VEM segments along B3
+            { qid: "VEM N3-N116", code: "VM", start: [7.69, -12, -8.59], end: [7.18, 3, -7.07], sLeg: "B3", fLeg: "B3", face: "ROW 3, ROW B" },
+            { qid: "VEM N116-N253", code: "VM", start: [8.25, -29, -10.07], end: [7.69, -12, -8.59], sLeg: "B3", fLeg: "B3", face: "ROW 3, ROW B" },
+            { qid: "VEM N253-N355", code: "VM", start: [8.91, -49, -12.25], end: [8.25, -29, -10.07], sLeg: "B3", fLeg: "B3", face: "ROW 3, ROW B" },
+            // Horizontal & Riser on ROW B
+            { qid: "HOM N353-N354", code: "HM", start: [-26.73, -49, -12.25], end: [-8.91, -49, -12.25], sLeg: "B1", fLeg: "B2", face: "ROW B", compId: 500 },
+            { qid: "R1-SK067-BODP-A", code: "RS", start: [-12.2, 3, -7.6], end: [-14.6, -70, -14.9], sLeg: "B2", fLeg: "B1", face: "ROW B" },
+            { qid: "RIS-1-SUPP-29M", code: "CL", start: [-13.3, -29, -10.8], end: [-13.3, -29.4, -10.8], sLeg: "B1", fLeg: "B2", face: "ROW B" },
+            { qid: "BAN001B", code: "AN", start: [-17.8, -49, -12.25], end: [-17.0, -49, -12.25], associatedCompId: 500, face: "ROW B" }
+        ];
+
+        const target = bodpaRowB.find(m => m.qid === "BAN001B")!;
+        const axis = chooseElevationAxis(target, bodpaRowB);
+        expect(axis).toBe("x");
+        expect(resolveFaceSubtitle(target, bodpaRowB, axis)).toBe("ROW B");
+
+        const { members } = filterElevationContextForElevations(bodpaRowB, target, [-49], axis);
+        // All 4 foundation legs B1..B4 must be preserved
+        expect(members.filter(m => isLegMember(m)).map(m => m.qid).sort()).toEqual(["B1", "B2", "B3", "B4"]);
+        // All 3 VEM bay segments on B3 must be preserved (none dropped by seenElevLegs)
+        expect(members.some(m => m.qid === "VEM N3-N116")).toBe(true);
+        expect(members.some(m => m.qid === "VEM N116-N253")).toBe(true);
+        expect(members.some(m => m.qid === "VEM N253-N355")).toBe(true);
+        // Real multi-node Pile Legs and Risers are preserved; single-node 2m pile stub is excluded
+        expect(members.some(m => m.qid === "PILE LEG B1-1")).toBe(true);
+        expect(members.some(m => m.qid === "PILE LEG B2-1")).toBe(true);
+        expect(members.some(m => m.qid === "PILE LEG B2")).toBe(false);
+        expect(members.some(m => m.qid === "R1-SK067-BODP-A")).toBe(true);
     });
 });
 

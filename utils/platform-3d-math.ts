@@ -1,4 +1,13 @@
 import * as THREE from 'three';
+import {
+    getAccessoryKind,
+    parseSupportBeamQId,
+    resolveHoseLength,
+    resolveNamedElevation,
+    resolveSingleLeg,
+    resolveSpanLegs,
+    type AccessoryKind,
+} from './platform-3d-accessories';
 
 export type PlatformGeometryType = "MONOPOD" | "TRIPOD" | "TETRAPOD" | "HEXAPOD" | "OCTAPOD" | "RECTANGULAR" | "MULTI_LEG";
 
@@ -417,9 +426,30 @@ export function generatePlatform3DCoordinates(platformDetails: any, elevations: 
             return 1.0;
         };
 
-        const elvValues = elevations.map((e) => sanitizeElevation(e.elv)).sort((a, b) => b - a);
-        const maxElv = elvValues.length > 0 ? Math.max(...elvValues) : 5;
-        const minElv = elvValues.length > 0 ? Math.min(...elvValues) : -30;
+        const rawElvValues = elevations.map((e) => sanitizeElevation(e.elv));
+        const compElvValues: number[] = [];
+        dataPoints.forEach((p) => {
+            if (Number.isFinite(p.y)) compElvValues.push(p.y);
+        });
+        components.forEach((c) => {
+            const code = (c.code || "").toUpperCase();
+            if (!["HM", "HOM", "HD", "HDM", "VM", "VD", "VDM", "LG", "LEG"].includes(code)) return;
+            const md = c.metadata || {};
+            if (md.elv_1 !== undefined && md.elv_1 !== null && String(md.elv_1).trim() !== "") {
+                const v1 = sanitizeElevation(md.elv_1);
+                if (Number.isFinite(v1)) compElvValues.push(v1);
+            }
+            if (md.elv_2 !== undefined && md.elv_2 !== null && String(md.elv_2).trim() !== "") {
+                const v2 = sanitizeElevation(md.elv_2);
+                if (Number.isFinite(v2)) compElvValues.push(v2);
+            }
+        });
+        const elvValues = (rawElvValues.length > 0 ? rawElvValues : Array.from(new Set(compElvValues))).sort((a, b) => b - a);
+        const allKnownElevs = [...elvValues, ...compElvValues];
+        const platDepth = Number(platformDetails?.depth);
+        if (Number.isFinite(platDepth) && platDepth > 0) allKnownElevs.push(-Math.abs(platDepth));
+        const maxElv = allKnownElevs.length > 0 ? Math.max(...allKnownElevs) : 5;
+        const minElv = allKnownElevs.length > 0 ? Math.min(...allKnownElevs) : -30;
 
         const getLegCoordsAtElv = (legName: string, yVal: number) => {
             const key = legName.toUpperCase();
@@ -1167,6 +1197,105 @@ export function generatePlatform3DCoordinates(platformDetails: any, elevations: 
         const pendingRiserSupports: { component: any; riserNum: string; targetElv: number }[] = [];
         const wincairsAppliedSet = new Set<number>();
 
+        // ------------------------------------------------------------------
+        // Accessory placement (Flood Valve, Caisson/Conductor Guard, Hose, Riser Support Beam)
+        // Returns null when the component has no usable location data, in which case
+        // nothing is drawn for it (no placeholder).
+        // ------------------------------------------------------------------
+        const legExistsForAccessory = (name: string) => !!name && !!legMap[name.toUpperCase()];
+        const accessoryElevation = (md: any): number | null => {
+            const raw = md?.elv_1 ?? md?.elevation;
+            if (raw === undefined || raw === null || String(raw).trim() === "") return null;
+            const v = sanitizeElevation(raw);
+            return Number.isFinite(v) ? v : null;
+        };
+        const legPoint = (leg: string, y: number) => {
+            const coords = getLegCoordsAtElv(leg, y);
+            return new THREE.Vector3(coords.x, y, coords.z);
+        };
+        const resolveAccessoryLayout = (
+            kind: AccessoryKind,
+            c: any
+        ): { start: THREE.Vector3; end: THREE.Vector3; thickness: number } | null => {
+            const md = c.metadata || {};
+            const nameInfo = kind === "SUPPORT_BEAM" ? parseSupportBeamQId(c.q_id) : null;
+
+            if (kind === "FLOOD_VALVE") {
+                let y = accessoryElevation(md);
+                const leg = resolveSingleLeg(md, legExistsForAccessory);
+                let pos: THREE.Vector3 | null = null;
+                if (leg) {
+                    if (y === null) {
+                        const m = String(c.q_id || "").match(/(\+|-)?\s*(\d+(?:\.\d+)?)\s*M$/i);
+                        if (m) y = resolveNamedElevation(parseFloat(m[2]), m[1] === "+" ? "+" : null, elvValues);
+                    }
+                    if (y === null) return null;
+                    pos = legPoint(leg, y);
+                } else {
+                    const nodePos = md.s_node ? lookupNode(md.s_node, md.s_leg) : null;
+                    if (nodePos) {
+                        pos = nodePos.clone();
+                        if (y !== null) pos.y = y;
+                    } else {
+                        const pair = resolveSpanLegs(md, { legExists: legExistsForAccessory, faces });
+                        if (!pair || y === null) return null;
+                        pos = legPoint(pair.s, y).add(legPoint(pair.f, y)).multiplyScalar(0.5);
+                    }
+                }
+                return { start: pos, end: pos.clone(), thickness: 0.3 };
+            }
+
+            if (kind === "GUARD_FRAME") {
+                const pair = resolveSpanLegs(md, {
+                    legExists: legExistsForAccessory,
+                    faces,
+                    allowFirstFaceFallback: true,
+                });
+                if (!pair) return null;
+                const y = accessoryElevation(md) ?? maxElv;
+                return { start: legPoint(pair.s, y), end: legPoint(pair.f, y), thickness: 0.2 };
+            }
+
+            if (kind === "SUPPORT_BEAM") {
+                const pair = resolveSpanLegs(md, {
+                    legExists: legExistsForAccessory,
+                    faces,
+                    nameLegs: nameInfo,
+                });
+                if (!pair) return null;
+                let y = accessoryElevation(md);
+                if (y === null && nameInfo) {
+                    y = resolveNamedElevation(nameInfo.elevation, nameInfo.sign, elvValues);
+                }
+                if (y === null) return null;
+                return { start: legPoint(pair.s, y), end: legPoint(pair.f, y), thickness: 0.25 };
+            }
+
+            if (kind === "FLEX_HOSE") {
+                const pair = resolveSpanLegs(md, { legExists: legExistsForAccessory, faces });
+                const single = pair ? null : resolveSingleLeg(md, legExistsForAccessory);
+                if (!pair && !single) return null;
+                const y = accessoryElevation(md) ?? maxElv;
+                const hangOff = pair
+                    ? legPoint(pair.s, y).add(legPoint(pair.f, y)).multiplyScalar(0.5)
+                    : legPoint(single!, y);
+                const outward = new THREE.Vector3(hangOff.x, 0, hangOff.z);
+                if (outward.lengthSq() < 1e-6) outward.set(0, 0, 1);
+                outward.normalize();
+
+                const length = resolveHoseLength(md);
+                const start = hangOff.clone().add(outward.clone().multiplyScalar(1.2));
+                const maxDrop = Math.max(1, y - (seabedY + 1));
+                const drop = Math.min(length * 0.85, maxDrop);
+                const run = Math.min(length * 0.35, 6);
+                const end = start.clone().add(outward.multiplyScalar(run));
+                end.y = start.y - drop;
+                return { start, end, thickness: 0.15 };
+            }
+
+            return null;
+        };
+
         components.forEach((c, i) => {
             const md = c.metadata || {};
             const code = (c.code || "").toUpperCase();
@@ -1222,6 +1351,16 @@ export function generatePlatform3DCoordinates(platformDetails: any, elevations: 
 
             const isConductor = code === "CD" || code.includes("COND");
             if (isConductor) {
+                return;
+            }
+
+            // Flood valves, caisson/conductor guards, hoses and riser support beams
+            const accessoryKind = getAccessoryKind(code);
+            if (accessoryKind) {
+                const accessoryLayout = resolveAccessoryLayout(accessoryKind, c);
+                if (accessoryLayout) {
+                    intermediateLayouts.set(c.id, { component: c, ...accessoryLayout });
+                }
                 return;
             }
 
@@ -2306,6 +2445,8 @@ export function generatePlatform3DCoordinates(platformDetails: any, elevations: 
 
         const conductors = components.filter(c => {
             const code = (c.code || "").toUpperCase();
+            // Accessories (e.g. Conductor Guard "CONG 1") are placed by their own pass, never as conductors
+            if (getAccessoryKind(code) || code === "RG") return false;
             return code === "CD" || (c.q_id || "").toUpperCase().includes("CON");
         });
 
@@ -2386,7 +2527,7 @@ export function generatePlatform3DCoordinates(platformDetails: any, elevations: 
                     });
                 }
             } else {
-                // Fallback to vertical line at s_node coordinate if no guide frame matched
+                // Fallback to vertical line at s_node coordinate or s_leg coordinate if no guide frame matched
                 const startNode = lookupNode(md.s_node, md.s_leg);
                 if (startNode) {
                     conductorLayouts.push({
@@ -2396,6 +2537,19 @@ export function generatePlatform3DCoordinates(platformDetails: any, elevations: 
                         end: [startNode.x, botElv, startNode.z],
                         thickness: 0.35,
                     });
+                } else {
+                    const fallbackLeg = (md.s_leg || md.f_leg || "").toUpperCase();
+                    if (fallbackLeg && legMap[fallbackLeg]) {
+                        const topC = getLegCoordsAtElv(fallbackLeg, topElv);
+                        const botC = getLegCoordsAtElv(fallbackLeg, botElv);
+                        conductorLayouts.push({
+                            id: `${c.id}-fallback`,
+                            component: c,
+                            start: [topC.x, topElv, topC.z],
+                            end: [botC.x, botElv, botC.z],
+                            thickness: 0.35,
+                        });
+                    }
                 }
             }
         });
