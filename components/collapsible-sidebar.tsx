@@ -9,6 +9,7 @@ import { DashboardFooter } from "./footer";
 import { Button } from "./ui/button";
 import { Separator } from "./ui/separator";
 import { UserSidebar } from "./user-sidebar";
+import { AppVersionBadge } from "./app-version-badge";
 import { cn } from "@/lib/utils";
 import Image from "next/image";
 import { fetcher } from "@/utils/utils";
@@ -193,6 +194,9 @@ export function CollapsibleSidebar() {
             )}
           </Button>
         </div>
+
+        {/* App Version & Production Patch History */}
+        <AppVersionBadge isCollapsed={isCollapsed} />
       </div>
 
       <style jsx global>{`

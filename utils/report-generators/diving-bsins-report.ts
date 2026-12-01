@@ -195,10 +195,10 @@ export const generateDivingBSINSReport = async (
                     };
 
                     const clampType = fmtCount(d.appurtenance_clamp_type);
-                    const labelFill = isPF ? [255, 255, 255] : colors.lightGray;
-                    const subHeadFill = isPF ? [245, 247, 250] : [226, 236, 247];
-                    const hdrFill = isPF ? [255, 255, 255] : colors.navy;
-                    const hdrText = isPF ? colors.navy : [255, 255, 255];
+                    const labelFill: [number, number, number] = isPF ? [255, 255, 255] : colors.lightGray;
+                    const subHeadFill: [number, number, number] = isPF ? [245, 247, 250] : [226, 236, 247];
+                    const hdrFill: [number, number, number] = isPF ? [255, 255, 255] : colors.navy;
+                    const hdrText: [number, number, number] = isPF ? colors.navy : [255, 255, 255];
 
                     // ── 1. Record Header Bar (Elevation | Dive No | Date | Clamp Type) ──
                     autoTable(doc, {

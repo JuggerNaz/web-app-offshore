@@ -1,4 +1,6 @@
 {
+  "name": "web-app-offshore",
+  "version": "2.4.0",
   "private": true,
   "license": "UNLICENSED",
   "scripts": {
