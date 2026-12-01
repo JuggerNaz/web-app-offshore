@@ -61,6 +61,15 @@ export function DiverLogPanel({
   setActiveDep,
   onOpenCalibration,
 }: DiverLogPanelProps) {
+  const formatDiveMode = (rawMode?: string | null) => {
+    const upper = String(rawMode || "").toUpperCase();
+    if (!upper) return null;
+    if (upper.includes("BELL") || upper.includes("SAT")) return "Bell";
+    if (upper.includes("AIR") || upper.includes("SCUBA")) return "Air";
+    return rawMode || null;
+  };
+  const activeDiveMode = inspMethod === "DIVING" ? formatDiveMode(activeDep?.raw?.dive_type) : null;
+
   return (
     <Card className="flex flex-col border-none shadow-none rounded-none h-full bg-white dark:bg-slate-900/60 backdrop-blur-md overflow-y-auto custom-scrollbar">
       <div className="bg-[#1f2937] text-white px-3 py-2 text-[10px] font-black uppercase tracking-[0.2em] flex justify-between items-center shrink-0">
@@ -138,6 +147,17 @@ export function DiverLogPanel({
                           <span className="font-black text-xs uppercase tracking-tight text-slate-900 dark:text-slate-100 truncate">
                             {activeDep?.jobNo || "None"}
                           </span>
+                          {activeDiveMode && (
+                            <span
+                              className={`text-[8px] font-black uppercase px-1.5 py-0.2 rounded border shrink-0 ${
+                                activeDiveMode === "Bell"
+                                  ? "bg-purple-100 dark:bg-purple-950/60 text-purple-700 dark:text-purple-300 border-purple-200 dark:border-purple-800"
+                                  : "bg-sky-100 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300 border-sky-200 dark:border-sky-800"
+                              }`}
+                            >
+                              {activeDiveMode}
+                            </span>
+                          )}
                           {activeDep?.raw?.status === "COMPLETED" ? (
                             <span className="text-[8px] font-bold uppercase bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300 px-1 py-0.2 rounded">
                               Done
@@ -169,6 +189,7 @@ export function DiverLogPanel({
                     deployments.map((dep) => {
                       const isActive = activeDep?.id === dep.id;
                       const isCompleted = dep.raw?.status === "COMPLETED";
+                      const depDiveMode = inspMethod === "DIVING" ? formatDiveMode(dep.raw?.dive_type) : null;
                       return (
                         <DropdownMenuItem
                           key={dep.id}
@@ -203,6 +224,17 @@ export function DiverLogPanel({
                             </div>
                           </div>
                           <div className="flex items-center gap-1.5 shrink-0">
+                            {depDiveMode && (
+                              <span
+                                className={`text-[8px] font-black uppercase px-1.5 py-0.5 rounded-full border ${
+                                  depDiveMode === "Bell"
+                                    ? "bg-purple-100 dark:bg-purple-950/60 text-purple-700 dark:text-purple-300 border-purple-200 dark:border-purple-800"
+                                    : "bg-sky-100 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300 border-sky-200 dark:border-sky-800"
+                                }`}
+                              >
+                                {depDiveMode}
+                              </span>
+                            )}
                             {isCompleted && (
                               <span className="text-[8px] font-bold uppercase bg-slate-100 dark:bg-slate-800 text-slate-500 px-1.5 py-0.5 rounded-full">
                                 Done

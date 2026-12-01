@@ -209,15 +209,13 @@ export function DiverLogPanelPipeline({
                       <DropdownMenuItem
                         key={dep.id}
                         onClick={() => setActiveDep && setActiveDep(dep)}
-                        className={`flex items-center justify-between cursor-pointer rounded px-2 py-1.5 text-xs ${
-                          isActive ? "bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-cyan-300 font-semibold" : ""
-                        }`}
+                        className={`flex items-center justify-between cursor-pointer rounded px-2 py-1.5 text-xs ${isActive ? "bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-cyan-300 font-semibold" : ""
+                          }`}
                       >
                         <div className="flex items-center gap-1.5 min-w-0">
                           <span
-                            className={`w-2 h-2 rounded-full shrink-0 ${
-                              isActive ? "bg-green-500" : isCompleted ? "bg-slate-300 dark:bg-slate-600" : "bg-blue-400"
-                            }`}
+                            className={`w-2 h-2 rounded-full shrink-0 ${isActive ? "bg-green-500" : isCompleted ? "bg-slate-300 dark:bg-slate-600" : "bg-blue-400"
+                              }`}
                           />
                           <span className="font-black text-xs uppercase">{dep.jobNo || dep.id}</span>
                           <span className="text-[10px] text-slate-400 truncate">{dep.name}</span>
@@ -298,13 +296,12 @@ export function DiverLogPanelPipeline({
                 key={act.id}
                 onClick={() => isSelectable && handleMovementLog && handleMovementLog(act.id)}
                 disabled={!isSelectable && !isActive}
-                className={`flex flex-row items-center justify-center gap-2 px-3 py-2 rounded-xl border text-center transition-all min-h-[44px] flex-1 min-w-[110px] ${
-                  isActive
-                    ? act.activeGradient
-                    : isSelectable
-                      ? act.color + " cursor-pointer shadow-xs active:scale-95 font-bold"
-                      : "border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-900/40 text-slate-400 opacity-40 cursor-not-allowed"
-                }`}
+                className={`flex flex-row items-center justify-center gap-2 px-3 py-2 rounded-xl border text-center transition-all min-h-[44px] flex-1 min-w-[110px] ${isActive
+                  ? act.activeGradient
+                  : isSelectable
+                    ? act.color + " cursor-pointer shadow-xs active:scale-95 font-bold"
+                    : "border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-900/40 text-slate-400 opacity-40 cursor-not-allowed"
+                  }`}
               >
                 <div className="shrink-0">
                   {act.icon}
@@ -348,6 +345,15 @@ export function DiverLogPanelPipeline({
       </Card>
     );
   }
+
+  const formatDiveMode = (rawMode?: string | null) => {
+    const upper = String(rawMode || "").toUpperCase();
+    if (!upper) return null;
+    if (upper.includes("BELL") || upper.includes("SAT")) return "Bell";
+    if (upper.includes("AIR") || upper.includes("SCUBA")) return "Air";
+    return rawMode || null;
+  };
+  const activeDiveMode = inspMethod === "DIVING" ? formatDiveMode(activeDep?.raw?.dive_type) : null;
 
   return (
     <Card className="flex flex-col border-none shadow-none rounded-none h-full bg-white dark:bg-slate-900/60 backdrop-blur-md overflow-y-auto custom-scrollbar">
@@ -393,167 +399,180 @@ export function DiverLogPanelPipeline({
       <div className="p-2.5 bg-white dark:bg-slate-900 space-y-2 flex-1">
         {/* Selection & In Water Row */}
         <div className="flex items-center justify-between gap-2 px-0.5">
-            {/* Historical Dive Dropdown Selector */}
-            <div className="flex-1 min-w-0">
-              <div className="flex items-center justify-between mb-1">
-                <span className="text-[9px] text-slate-400 dark:text-slate-500 font-black uppercase tracking-wider">
-                  Selection
+          {/* Historical Dive Dropdown Selector */}
+          <div className="flex-1 min-w-0">
+            <div className="flex items-center justify-between mb-1">
+              <span className="text-[9px] text-slate-400 dark:text-slate-500 font-black uppercase tracking-wider">
+                Selection
+              </span>
+              {deployments && deployments.length > 1 && (
+                <span className="text-[8px] font-bold text-slate-400 dark:text-slate-500">
+                  {deployments.length} Dives
                 </span>
-                {deployments && deployments.length > 1 && (
-                  <span className="text-[8px] font-bold text-slate-400 dark:text-slate-500">
-                    {deployments.length} Dives
-                  </span>
-                )}
-              </div>
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <button
-                    type="button"
-                    className="w-full flex items-center justify-between gap-1.5 px-2.5 py-1.5 bg-slate-50 hover:bg-blue-50/60 dark:bg-slate-800/70 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:border-blue-300 dark:hover:border-blue-600 rounded-md transition-all text-left shadow-2xs group cursor-pointer"
-                  >
-                    <div className="flex items-center gap-1.5 min-w-0">
-                      <span
-                        className={`w-2 h-2 rounded-full shrink-0 ${
-                          activeDep?.raw?.status === "COMPLETED"
-                            ? "bg-slate-400"
-                            : activeDep
-                              ? "bg-green-500 shadow-[0_0_6px_rgba(34,197,94,0.6)] animate-pulse"
-                              : "bg-amber-400"
+              )}
+            </div>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button
+                  type="button"
+                  className="w-full flex items-center justify-between gap-1.5 px-2.5 py-1.5 bg-slate-50 hover:bg-blue-50/60 dark:bg-slate-800/70 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:border-blue-300 dark:hover:border-blue-600 rounded-md transition-all text-left shadow-2xs group cursor-pointer"
+                >
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span
+                      className={`w-2 h-2 rounded-full shrink-0 ${activeDep?.raw?.status === "COMPLETED"
+                        ? "bg-slate-400"
+                        : activeDep
+                          ? "bg-green-500 shadow-[0_0_6px_rgba(34,197,94,0.6)] animate-pulse"
+                          : "bg-amber-400"
                         }`}
-                      />
-                      <div className="flex flex-col min-w-0">
-                        <div className="flex items-center gap-1.5">
-                          <span className="font-black text-xs uppercase tracking-tight text-slate-900 dark:text-slate-100 truncate">
-                            {activeDep?.jobNo || "None"}
-                          </span>
-                          {activeDep?.raw?.status === "COMPLETED" ? (
-                            <span className="text-[8px] font-bold uppercase bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300 px-1 py-0.2 rounded">
-                              Done
-                            </span>
-                          ) : activeDep ? (
-                            <span className="text-[8px] font-bold uppercase bg-green-100 dark:bg-green-950 text-green-700 dark:text-green-300 px-1 py-0.2 rounded border border-green-200 dark:border-green-800">
-                              Active
-                            </span>
-                          ) : null}
-                        </div>
-                        {activeDep?.name && (
-                          <span className="text-[9px] text-slate-400 dark:text-slate-500 truncate leading-none mt-0.5">
-                            {activeDep.name}
+                    />
+                    <div className="flex flex-col min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-black text-xs uppercase tracking-tight text-slate-900 dark:text-slate-100 truncate">
+                          {activeDep?.jobNo || "None"}
+                        </span>
+                        {activeDiveMode && (
+                          <span
+                            className={`text-[8px] font-black uppercase px-1.5 py-0.2 rounded border shrink-0 ${activeDiveMode === "Bell"
+                              ? "bg-purple-100 dark:bg-purple-950/60 text-purple-700 dark:text-purple-300 border-purple-200 dark:border-purple-800"
+                              : "bg-sky-100 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300 border-sky-200 dark:border-sky-800"
+                              }`}
+                          >
+                            {activeDiveMode}
                           </span>
                         )}
+                        {activeDep?.raw?.status === "COMPLETED" ? (
+                          <span className="text-[8px] font-bold uppercase bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300 px-1 py-0.2 rounded">
+                            Done
+                          </span>
+                        ) : activeDep ? (
+                          <span className="text-[8px] font-bold uppercase bg-green-100 dark:bg-green-950 text-green-700 dark:text-green-300 px-1 py-0.2 rounded border border-green-200 dark:border-green-800">
+                            Active
+                          </span>
+                        ) : null}
                       </div>
+                      {activeDep?.name && (
+                        <span className="text-[9px] text-slate-400 dark:text-slate-500 truncate leading-none mt-0.5">
+                          {activeDep.name}
+                        </span>
+                      )}
                     </div>
-                    <ChevronDown className="w-3.5 h-3.5 text-slate-400 group-hover:text-blue-600 transition-colors shrink-0" />
-                  </button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="start" className="w-64 p-1 max-h-72 overflow-y-auto z-50">
-                  <div className="px-2 py-1.5 text-[9px] font-black uppercase text-slate-400 tracking-widest border-b border-slate-100 dark:border-slate-800 mb-1 flex items-center justify-between">
-                    <span>All {inspMethod === "DIVING" ? "Dives" : "Deployments"}</span>
-                    <span className="bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 px-1.5 py-0.5 rounded text-[8px] font-black">
-                      {deployments?.length || 0}
-                    </span>
                   </div>
-                  {deployments && deployments.length > 0 ? (
-                    deployments.map((dep) => {
-                      const isActive = activeDep?.id === dep.id;
-                      const isCompleted = dep.raw?.status === "COMPLETED";
-                      return (
-                        <DropdownMenuItem
-                          key={dep.id}
-                          onClick={() => setActiveDep && setActiveDep(dep)}
-                          className={`flex items-center justify-between cursor-pointer rounded-md px-2 py-2 text-xs ${
-                            isActive
-                              ? "bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 font-semibold"
-                              : ""
+                  <ChevronDown className="w-3.5 h-3.5 text-slate-400 group-hover:text-blue-600 transition-colors shrink-0" />
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start" className="w-64 p-1 max-h-72 overflow-y-auto z-50">
+                <div className="px-2 py-1.5 text-[9px] font-black uppercase text-slate-400 tracking-widest border-b border-slate-100 dark:border-slate-800 mb-1 flex items-center justify-between">
+                  <span>All {inspMethod === "DIVING" ? "Dives" : "Deployments"}</span>
+                  <span className="bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 px-1.5 py-0.5 rounded text-[8px] font-black">
+                    {deployments?.length || 0}
+                  </span>
+                </div>
+                {deployments && deployments.length > 0 ? (
+                  deployments.map((dep) => {
+                    const isActive = activeDep?.id === dep.id;
+                    const isCompleted = dep.raw?.status === "COMPLETED";
+                    const depDiveMode = inspMethod === "DIVING" ? formatDiveMode(dep.raw?.dive_type) : null;
+                    return (
+                      <DropdownMenuItem
+                        key={dep.id}
+                        onClick={() => setActiveDep && setActiveDep(dep)}
+                        className={`flex items-center justify-between cursor-pointer rounded-md px-2 py-2 text-xs ${isActive
+                          ? "bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 font-semibold"
+                          : ""
                           }`}
-                        >
-                          <div className="flex items-center gap-2 min-w-0">
-                            <span
-                              className={`w-2 h-2 rounded-full shrink-0 ${
-                                isActive
-                                  ? "bg-green-500 shadow-[0_0_6px_rgba(34,197,94,0.5)]"
-                                  : isCompleted
-                                    ? "bg-slate-300 dark:bg-slate-600"
-                                    : "bg-blue-400"
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span
+                            className={`w-2 h-2 rounded-full shrink-0 ${isActive
+                              ? "bg-green-500 shadow-[0_0_6px_rgba(34,197,94,0.5)]"
+                              : isCompleted
+                                ? "bg-slate-300 dark:bg-slate-600"
+                                : "bg-blue-400"
                               }`}
-                            />
-                            <div className="flex flex-col min-w-0">
-                              <span
-                                className={`font-black text-xs uppercase leading-tight ${
-                                  isActive ? "text-blue-700 dark:text-blue-300" : "text-slate-800 dark:text-slate-200"
+                          />
+                          <div className="flex flex-col min-w-0">
+                            <span
+                              className={`font-black text-xs uppercase leading-tight ${isActive ? "text-blue-700 dark:text-blue-300" : "text-slate-800 dark:text-slate-200"
                                 }`}
-                              >
-                                {dep.jobNo || dep.id}
-                              </span>
-                              <span className="text-[10px] text-slate-400 truncate leading-tight">
-                                {dep.name || "Unknown"}
-                              </span>
-                            </div>
+                            >
+                              {dep.jobNo || dep.id}
+                            </span>
+                            <span className="text-[10px] text-slate-400 truncate leading-tight">
+                              {dep.name || "Unknown"}
+                            </span>
                           </div>
-                          <div className="flex items-center gap-1.5 shrink-0">
-                            {isCompleted && (
-                              <span className="text-[8px] font-bold uppercase bg-slate-100 dark:bg-slate-800 text-slate-500 px-1.5 py-0.5 rounded-full">
-                                Done
-                              </span>
-                            )}
-                            {isActive && <Check className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />}
-                          </div>
-                        </DropdownMenuItem>
-                      );
-                    })
-                  ) : (
-                    <div className="px-2 py-3 text-center text-[10px] text-slate-400 font-bold uppercase">
-                      No {inspMethod === "DIVING" ? "dives" : "deployments"} recorded
-                    </div>
-                  )}
-                </DropdownMenuContent>
-              </DropdownMenu>
-            </div>
-
-            {/* In Water Time */}
-            <div className="shrink-0 flex flex-col items-end">
-              <span className="text-[9px] text-slate-400 dark:text-slate-500 font-black uppercase tracking-wider mb-1">
-                In Water
-              </span>
-              <div className="h-[34px] flex items-center px-2 bg-blue-50/60 dark:bg-blue-950/30 border border-blue-100 dark:border-blue-900/60 rounded-md">
-                <span className="font-black text-[#2563eb] dark:text-blue-400 text-xs tracking-tight">
-                  {timeInWater}
-                </span>
-              </div>
-            </div>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {depDiveMode && (
+                            <span
+                              className={`text-[8px] font-black uppercase px-1.5 py-0.5 rounded-full border ${depDiveMode === "Bell"
+                                ? "bg-purple-100 dark:bg-purple-950/60 text-purple-700 dark:text-purple-300 border-purple-200 dark:border-purple-800"
+                                : "bg-sky-100 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300 border-sky-200 dark:border-sky-800"
+                                }`}
+                            >
+                              {depDiveMode}
+                            </span>
+                          )}
+                          {isCompleted && (
+                            <span className="text-[8px] font-bold uppercase bg-slate-100 dark:bg-slate-800 text-slate-500 px-1.5 py-0.5 rounded-full">
+                              Done
+                            </span>
+                          )}
+                          {isActive && <Check className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />}
+                        </div>
+                      </DropdownMenuItem>
+                    );
+                  })
+                ) : (
+                  <div className="px-2 py-3 text-center text-[10px] text-slate-400 font-bold uppercase">
+                    No {inspMethod === "DIVING" ? "dives" : "deployments"} recorded
+                  </div>
+                )}
+              </DropdownMenuContent>
+            </DropdownMenu>
           </div>
 
-        <div className={`rounded-lg p-2.5 border shadow-sm relative overflow-hidden group/m transition-colors duration-500 ${
-          currentMovement.toLowerCase().includes('worksite') || currentMovement.toLowerCase().includes('bottom') 
-            ? 'bg-green-50/80 dark:bg-green-900/20 border-green-100 dark:border-green-800'
-            : currentMovement.toLowerCase().includes('surface') || currentMovement.toLowerCase().includes('back')
-              ? 'bg-blue-50/80 dark:bg-blue-900/20 border-blue-100 dark:border-blue-800'
-              : 'bg-slate-50 dark:bg-slate-950/50 border-slate-100 dark:border-slate-800'
-        }`}>
-          <div className={`absolute left-0 top-0 bottom-0 w-1 transition-colors duration-500 ${
-             currentMovement.toLowerCase().includes('worksite') || currentMovement.toLowerCase().includes('bottom') ? 'bg-green-500' :
-             currentMovement.toLowerCase().includes('surface') || currentMovement.toLowerCase().includes('back') ? 'bg-blue-500' :
-             'bg-slate-400'
-          }`} />
+          {/* In Water Time */}
+          <div className="shrink-0 flex flex-col items-end">
+            <span className="text-[9px] text-slate-400 dark:text-slate-500 font-black uppercase tracking-wider mb-1">
+              In Water
+            </span>
+            <div className="h-[34px] flex items-center px-2 bg-blue-50/60 dark:bg-blue-950/30 border border-blue-100 dark:border-blue-900/60 rounded-md">
+              <span className="font-black text-[#2563eb] dark:text-blue-400 text-xs tracking-tight">
+                {timeInWater}
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <div className={`rounded-lg p-2.5 border shadow-sm relative overflow-hidden group/m transition-colors duration-500 ${currentMovement.toLowerCase().includes('worksite') || currentMovement.toLowerCase().includes('bottom')
+          ? 'bg-green-50/80 dark:bg-green-900/20 border-green-100 dark:border-green-800'
+          : currentMovement.toLowerCase().includes('surface') || currentMovement.toLowerCase().includes('back')
+            ? 'bg-blue-50/80 dark:bg-blue-900/20 border-blue-100 dark:border-blue-800'
+            : 'bg-slate-50 dark:bg-slate-950/50 border-slate-100 dark:border-slate-800'
+          }`}>
+          <div className={`absolute left-0 top-0 bottom-0 w-1 transition-colors duration-500 ${currentMovement.toLowerCase().includes('worksite') || currentMovement.toLowerCase().includes('bottom') ? 'bg-green-500' :
+            currentMovement.toLowerCase().includes('surface') || currentMovement.toLowerCase().includes('back') ? 'bg-blue-500' :
+              'bg-slate-400'
+            }`} />
           <div className="flex justify-between items-start mb-2">
             <span className="text-[9px] font-black text-slate-400 dark:text-slate-500 uppercase tracking-widest">Current Action</span>
             {activeDep && (
-              <Badge variant="outline" className={`text-[8px] h-4 px-1.5 font-bold uppercase tracking-tighter ${
-                currentMovement.toLowerCase().includes('worksite') || currentMovement.toLowerCase().includes('bottom') 
-                  ? 'bg-green-100 text-green-700 border-green-200' 
-                  : 'bg-blue-50 text-blue-700 border-blue-200'
-              }`}>
+              <Badge variant="outline" className={`text-[8px] h-4 px-1.5 font-bold uppercase tracking-tighter ${currentMovement.toLowerCase().includes('worksite') || currentMovement.toLowerCase().includes('bottom')
+                ? 'bg-green-100 text-green-700 border-green-200'
+                : 'bg-blue-50 text-blue-700 border-blue-200'
+                }`}>
                 Live Session
               </Badge>
             )}
           </div>
-          <div className={`font-black text-base leading-tight tracking-tight uppercase line-clamp-2 ${
-            currentMovement.toLowerCase().includes('worksite') || currentMovement.toLowerCase().includes('bottom') 
-              ? 'text-green-700 dark:text-green-400' 
-              : currentMovement.toLowerCase().includes('surface') || currentMovement.toLowerCase().includes('back')
-                ? 'text-blue-700 dark:text-blue-400'
-                : 'text-slate-900 dark:text-slate-100'
-          }`}>
+          <div className={`font-black text-base leading-tight tracking-tight uppercase line-clamp-2 ${currentMovement.toLowerCase().includes('worksite') || currentMovement.toLowerCase().includes('bottom')
+            ? 'text-green-700 dark:text-green-400'
+            : currentMovement.toLowerCase().includes('surface') || currentMovement.toLowerCase().includes('back')
+              ? 'text-blue-700 dark:text-blue-400'
+              : 'text-slate-900 dark:text-slate-100'
+            }`}>
             {currentMovement}
           </div>
         </div>
@@ -594,103 +613,102 @@ export function DiverLogPanelPipeline({
 
         {/* Movement Controls (Navigation Buttons) */}
         <div className="flex gap-1.5 mt-1">
+          <Button
+            onClick={handleMovementPrev}
+            disabled={
+              currentMovement === "Awaiting Deployment" ||
+              (inspMethod === "DIVING" && currentMovement === diveActionsList[0]?.label)
+            }
+            variant="outline"
+            className="flex-1 h-8 text-[11px] font-black uppercase tracking-wider text-slate-500 dark:text-slate-400 border-slate-300 dark:border-slate-800 hover:text-slate-700 dark:hover:text-slate-200 bg-white dark:bg-slate-900 shadow-sm"
+          >
+            <ArrowLeft className="w-3.5 h-3.5 mr-1" /> Rollback
+          </Button>
+
+          {inspMethod === "DIVING" ? (
             <Button
-              onClick={handleMovementPrev}
-              disabled={
-                currentMovement === "Awaiting Deployment" ||
-                (inspMethod === "DIVING" && currentMovement === diveActionsList[0]?.label)
-              }
-              variant="outline"
-              className="flex-1 h-8 text-[11px] font-black uppercase tracking-wider text-slate-500 dark:text-slate-400 border-slate-300 dark:border-slate-800 hover:text-slate-700 dark:hover:text-slate-200 bg-white dark:bg-slate-900 shadow-sm"
+              onClick={handleMovementNext}
+              disabled={currentMovement === diveActionsList[diveActionsList.length - 1]?.label}
+              className="flex-[1.5] h-8 text-[11px] font-black uppercase tracking-wider bg-[#2563eb] hover:bg-blue-700 text-white shadow-sm"
             >
-              <ArrowLeft className="w-3.5 h-3.5 mr-1" /> Rollback
+              {currentMovement === "Awaiting Deployment"
+                ? "Next"
+                : diveActionsList.findIndex((a) => a.label === currentMovement) <
+                  diveActionsList.length - 1
+                  ? "Next Action"
+                  : "Completed"}{" "}
+              <ArrowRight className="w-3.5 h-3.5 ml-1" />
             </Button>
+          ) : (
+            (() => {
+              const options = ROV_MOVEMENT_BRANCHES[currentMovement || "Awaiting Deployment"] || [];
+              const isCompleted = options.length === 0;
 
-            {inspMethod === "DIVING" ? (
-              <Button
-                onClick={handleMovementNext}
-                disabled={currentMovement === diveActionsList[diveActionsList.length - 1]?.label}
-                className="flex-[1.5] h-8 text-[11px] font-black uppercase tracking-wider bg-[#2563eb] hover:bg-blue-700 text-white shadow-sm"
-              >
-                {currentMovement === "Awaiting Deployment"
-                  ? "Next"
-                  : diveActionsList.findIndex((a) => a.label === currentMovement) <
-                      diveActionsList.length - 1
-                    ? "Next Action"
-                    : "Completed"}{" "}
-                <ArrowRight className="w-3.5 h-3.5 ml-1" />
-              </Button>
-            ) : (
-              (() => {
-                const options = ROV_MOVEMENT_BRANCHES[currentMovement || "Awaiting Deployment"] || [];
-                const isCompleted = options.length === 0;
-
-                if (currentMovement === "Rov Recovered" || currentMovement === "ROV_RECOVERED") {
-                  return (
-                    <Button
-                      onClick={() => {
-                        setIsDiveSetupForNew(true);
-                        setIsDiveSetupOpen(true);
-                      }}
-                      className="flex-[1.5] h-8 text-[10px] font-black uppercase tracking-wider bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm flex items-center justify-center gap-1"
-                    >
-                      <Plus className="w-3.5 h-3.5" /> New ROV Dive
-                    </Button>
-                  );
-                }
-
-                if (isCompleted) {
-                  return (
-                    <Button
-                      disabled
-                      className="flex-[1.5] h-8 text-[11px] font-black uppercase tracking-wider bg-[#2563eb] hover:bg-blue-700 text-white shadow-sm"
-                    >
-                      Completed <ArrowRight className="w-3.5 h-3.5 ml-1" />
-                    </Button>
-                  );
-                }
-
-                if (options.length === 1) {
-                  const labelText = `Next: ${options[0]}`;
-                  const isLong = labelText.length > 18;
-                  return (
-                    <Button
-                      onClick={() => handleMovementLog && handleMovementLog(options[0])}
-                      className={`flex-[1.5] h-8 font-black uppercase bg-[#2563eb] hover:bg-blue-700 text-white shadow-sm flex items-center justify-center min-w-0 ${
-                        isLong 
-                          ? "text-[9px] tracking-tighter px-1.5 leading-tight whitespace-normal text-center" 
-                          : "text-[11px] tracking-wider whitespace-nowrap"
-                      }`}
-                    >
-                      <span className="line-clamp-2">{labelText}</span>
-                      <ArrowRight className="w-3.5 h-3.5 ml-1 shrink-0" />
-                    </Button>
-                  );
-                }
-
+              if (currentMovement === "Rov Recovered" || currentMovement === "ROV_RECOVERED") {
                 return (
-                  <DropdownMenu>
-                    <DropdownMenuTrigger asChild>
-                      <Button className="flex-[1.5] h-8 text-[11px] font-black uppercase tracking-wider bg-[#2563eb] hover:bg-blue-700 text-white shadow-sm">
-                        Next Action... <ChevronDown className="w-3.5 h-3.5 ml-1 shrink-0" />
-                      </Button>
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent className="bg-white dark:bg-slate-950 border-slate-300 dark:border-slate-800 shadow-xl min-w-[180px]">
-                      {options.map((opt) => (
-                        <DropdownMenuItem
-                          key={opt}
-                          onClick={() => handleMovementLog && handleMovementLog(opt)}
-                          className="text-[11px] font-bold uppercase tracking-wider cursor-pointer py-2"
-                        >
-                          Select: {opt}
-                        </DropdownMenuItem>
-                      ))}
-                    </DropdownMenuContent>
-                  </DropdownMenu>
+                  <Button
+                    onClick={() => {
+                      setIsDiveSetupForNew(true);
+                      setIsDiveSetupOpen(true);
+                    }}
+                    className="flex-[1.5] h-8 text-[10px] font-black uppercase tracking-wider bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm flex items-center justify-center gap-1"
+                  >
+                    <Plus className="w-3.5 h-3.5" /> New ROV Dive
+                  </Button>
                 );
-              })()
-            )}
-          </div>
+              }
+
+              if (isCompleted) {
+                return (
+                  <Button
+                    disabled
+                    className="flex-[1.5] h-8 text-[11px] font-black uppercase tracking-wider bg-[#2563eb] hover:bg-blue-700 text-white shadow-sm"
+                  >
+                    Completed <ArrowRight className="w-3.5 h-3.5 ml-1" />
+                  </Button>
+                );
+              }
+
+              if (options.length === 1) {
+                const labelText = `Next: ${options[0]}`;
+                const isLong = labelText.length > 18;
+                return (
+                  <Button
+                    onClick={() => handleMovementLog && handleMovementLog(options[0])}
+                    className={`flex-[1.5] h-8 font-black uppercase bg-[#2563eb] hover:bg-blue-700 text-white shadow-sm flex items-center justify-center min-w-0 ${isLong
+                      ? "text-[9px] tracking-tighter px-1.5 leading-tight whitespace-normal text-center"
+                      : "text-[11px] tracking-wider whitespace-nowrap"
+                      }`}
+                  >
+                    <span className="line-clamp-2">{labelText}</span>
+                    <ArrowRight className="w-3.5 h-3.5 ml-1 shrink-0" />
+                  </Button>
+                );
+              }
+
+              return (
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button className="flex-[1.5] h-8 text-[11px] font-black uppercase tracking-wider bg-[#2563eb] hover:bg-blue-700 text-white shadow-sm">
+                      Next Action... <ChevronDown className="w-3.5 h-3.5 ml-1 shrink-0" />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent className="bg-white dark:bg-slate-950 border-slate-300 dark:border-slate-800 shadow-xl min-w-[180px]">
+                    {options.map((opt) => (
+                      <DropdownMenuItem
+                        key={opt}
+                        onClick={() => handleMovementLog && handleMovementLog(opt)}
+                        className="text-[11px] font-bold uppercase tracking-wider cursor-pointer py-2"
+                      >
+                        Select: {opt}
+                      </DropdownMenuItem>
+                    ))}
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              );
+            })()
+          )}
+        </div>
       </div>
     </Card>
   );

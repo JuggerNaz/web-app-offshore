@@ -454,6 +454,7 @@ export const InspectionForm: React.FC<InspectionFormProps> = ({
                         thresholdValue: r.threshold_value,
                         thresholdOperator: r.threshold_operator,
                         thresholdText: r.threshold_text,
+                        customParameters: r.custom_parameters,
                         alertMessage: r.alert_message,
                         order: r.rule_order,
                         evaluationPriority: r.evaluation_priority,
@@ -664,13 +665,23 @@ export const InspectionForm: React.FC<InspectionFormProps> = ({
 
     const [lastFlaggedThreshold, setLastFlaggedThreshold] = React.useState<number | null>(null);
 
+    const lastMgiCalcKeyRef = React.useRef<string | null>(null);
+
     const getFormDepth = React.useCallback(() => {
-        const rawVal = dynamicProps?.elevation ?? dynamicProps?.depth ?? dynamicProps?.verification_depth ?? dynamicProps?.verified_depth;
-        if (rawVal !== undefined && rawVal !== null && String(rawVal).trim() !== '') {
-            return String(rawVal);
+        const candidates = [
+            dynamicProps?.verification_depth,
+            dynamicProps?.elevation,
+            dynamicProps?.depth,
+            dynamicProps?.verified_depth,
+        ];
+        for (const val of candidates) {
+            if (val !== undefined && val !== null && String(val).trim() !== '') {
+                return String(val);
+            }
         }
         if (selectedComp) {
             if (selectedComp.lowestElev && selectedComp.lowestElev !== '-') return selectedComp.lowestElev;
+            if (selectedComp.endElev && selectedComp.endElev !== '-') return selectedComp.endElev;
             if (selectedComp.depth && selectedComp.depth !== '-') return selectedComp.depth;
         }
         return '0';
@@ -692,10 +703,58 @@ export const InspectionForm: React.FC<InspectionFormProps> = ({
     React.useEffect(() => {
         if (!activeSpec || !['MGI', 'RMGI', 'DMGI', 'MGROW'].includes(activeSpec.toUpperCase())) return;
 
+        const vDepthRaw = getFormDepth();
+        const vDepthUnit = dynamicProps?.verification_depth_unit || 'm';
+        const waterDepth = resolveWaterDepth();
+        const editRecId = isEditing
+            ? (originalRecordContext?.insp_id || originalRecordContext?.id || originalRecordContext?.raw?.insp_id || 'editing')
+            : 'new';
+        const currentMgiKey = `${editRecId}|${activeSpec.toUpperCase()}|${activeMGIProfile?.id || 'none'}|${vDepthRaw}|${vDepthUnit}|${waterDepth}`;
+
+        const hasExistingSavedMax =
+            (dynamicProps?.max_allowable_thickness != null && dynamicProps.max_allowable_thickness !== "") ||
+            (dynamicProps?.mgi_profile != null && dynamicProps.mgi_profile !== "");
+
         let applicableMax: number | null = null;
 
-        // When viewing or editing an existing record, retrieve the max allowable MGI from the record
-        if (isEditing && (dynamicProps?.max_allowable_thickness != null || dynamicProps?.mgi_profile != null)) {
+        // On initial load of an existing record with a saved value, preserve it until elevation/unit/profile changes
+        const isInitialEditLoad =
+            isEditing &&
+            hasExistingSavedMax &&
+            (lastMgiCalcKeyRef.current === null || !lastMgiCalcKeyRef.current.startsWith(`${editRecId}|`));
+
+        if (isInitialEditLoad) {
+            if (dynamicProps?.max_allowable_thickness != null && dynamicProps.max_allowable_thickness !== "") {
+                const num = parseFloat(String(dynamicProps.max_allowable_thickness));
+                if (!isNaN(num)) applicableMax = num;
+            }
+            if (applicableMax === null && dynamicProps?.mgi_profile != null && dynamicProps.mgi_profile !== "") {
+                const num = parseFloat(String(dynamicProps.mgi_profile).replace(/[^\d.-]/g, ''));
+                if (!isNaN(num)) applicableMax = num;
+            }
+            lastMgiCalcKeyRef.current = currentMgiKey;
+        } else if (lastMgiCalcKeyRef.current !== currentMgiKey) {
+            // New record OR elevation/unit/waterDepth/profile changed: recalculate from active MGI profile
+            if (activeMGIProfile && activeMGIProfile.thresholds && activeMGIProfile.thresholds.length > 0) {
+                applicableMax = calculateInterpolatedMgiThreshold(vDepthRaw, waterDepth, activeMGIProfile.thresholds, vDepthUnit);
+                if (applicableMax !== null) {
+                    const roundedMax = parseFloat(applicableMax.toFixed(1));
+                    applicableMax = roundedMax;
+                    const formattedThreshold = `${roundedMax.toFixed(1)}mm`;
+                    if (dynamicProps?.mgi_profile !== formattedThreshold && handleDynamicPropChange) {
+                        handleDynamicPropChange('mgi_profile', formattedThreshold);
+                    }
+                    if (dynamicProps?.max_allowable_thickness !== roundedMax && handleDynamicPropChange) {
+                        handleDynamicPropChange('max_allowable_thickness', roundedMax);
+                    }
+                    if (activeMGIProfile?.id && dynamicProps?._mgi_profile_id !== activeMGIProfile.id && handleDynamicPropChange) {
+                        handleDynamicPropChange('_mgi_profile_id', activeMGIProfile.id);
+                    }
+                }
+            }
+            lastMgiCalcKeyRef.current = currentMgiKey;
+        } else {
+            // Same record & same elevation/profile: use current value (supports manual MAX override)
             if (dynamicProps?.max_allowable_thickness != null && dynamicProps.max_allowable_thickness !== "") {
                 const num = parseFloat(String(dynamicProps.max_allowable_thickness));
                 if (!isNaN(num)) applicableMax = num;
@@ -706,48 +765,152 @@ export const InspectionForm: React.FC<InspectionFormProps> = ({
             }
         }
 
-        // For a new record (or if existing record does not have a saved value), calculate from current active MGI profile settings
-        if (applicableMax === null) {
-            if (!activeMGIProfile || !activeMGIProfile.thresholds || activeMGIProfile.thresholds.length === 0) return;
-            const vDepthRaw = getFormDepth();
-            const vDepthUnit = dynamicProps?.verification_depth_unit || 'm';
-            const waterDepth = resolveWaterDepth();
-            applicableMax = calculateInterpolatedMgiThreshold(vDepthRaw, waterDepth, activeMGIProfile.thresholds, vDepthUnit);
-            if (applicableMax === null) return;
-            const formattedThreshold = `${applicableMax.toFixed(1)}mm`;
-            if (dynamicProps?.mgi_profile !== formattedThreshold && handleDynamicPropChange) {
-                handleDynamicPropChange('mgi_profile', formattedThreshold);
-            }
-            if (dynamicProps?.max_allowable_thickness !== applicableMax && handleDynamicPropChange) {
-                handleDynamicPropChange('max_allowable_thickness', applicableMax);
-            }
-            if (activeMGIProfile?.id && dynamicProps?._mgi_profile_id !== activeMGIProfile.id && handleDynamicPropChange) {
-                handleDynamicPropChange('_mgi_profile_id', activeMGIProfile.id);
-            }
-        }
+        const timer = setTimeout(() => {
+            const thicknessFields = [
+                'mgi_hard_thickness_at_12', 'mgi_hard_thickness_at_3', 'mgi_hard_thickness_at_6', 'mgi_hard_thickness_at_9'
+            ];
+            const maxHardClockT = Math.max(...thicknessFields.map(f => parseFloat(dynamicProps?.[f]) || 0));
+            const isRovMgi = Boolean(isRov) || activeSpec.toUpperCase() === 'RMGI';
+            const effThkVal = parseFloat(String(dynamicProps?.effective_thickness ?? dynamicProps?.effectiveThickness ?? ''));
+            const currentMaxT = isRovMgi
+                ? maxHardClockT
+                : (!isNaN(effThkVal) && effThkVal > 0 ? effThkVal : maxHardClockT);
+            if (applicableMax !== null && currentMaxT > applicableMax) {
+                const needsAnomalySwitch = findingType !== 'Anomaly';
+                const needsDetailsFill =
+                    !anomalyData?.defectCode ||
+                    !anomalyData?.defectType ||
+                    !anomalyData?.priority ||
+                    anomalyData?.defectCode === 'Marine Growth' ||
+                    anomalyData?.priority === 'Anomalous' ||
+                    Boolean(anomalyData?.rectify);
 
-        const thicknessFields = [
-            'mgi_hard_thickness_at_12', 'mgi_hard_thickness_at_3', 'mgi_hard_thickness_at_6', 'mgi_hard_thickness_at_9',
-            'marine_growth_hard', 'hard_growth', 'effective_thickness'
-        ];
-        const currentMaxT = Math.max(...thicknessFields.map(f => parseFloat(dynamicProps?.[f]) || 0));
-        if (applicableMax !== null && currentMaxT > applicableMax) {
-            if (lastFlaggedThreshold !== applicableMax && findingType !== 'Anomaly') {
-                setFindingType('Anomaly');
-                setLastFlaggedThreshold(applicableMax);
-                setAnomalyData((prev: any) => ({
-                    ...prev,
-                    defectCode: 'Marine Growth',
-                    description: `MGI Thickness threshold breached. Depth: ${getFormDepth()}${dynamicProps?.verification_depth_unit || 'm'}. Threshold: ${applicableMax!.toFixed(1)}mm. Measured: ${currentMaxT}mm.`,
-                    priority: 'Anomalous'
-                }));
-                toast.warning(`MGI Threshold Breached (${applicableMax.toFixed(1)}mm)! Switch to Anomaly detected.`, {
-                    description: `Measured ${currentMaxT}mm at ${getFormDepth()}${dynamicProps?.verification_depth_unit || 'm'} depth.`
-                });
+                if ((lastFlaggedThreshold !== applicableMax && needsAnomalySwitch) || (findingType === 'Anomaly' && needsDetailsFill)) {
+                    if (needsAnomalySwitch) {
+                        setFindingType('Anomaly');
+                    }
+                    setLastFlaggedThreshold(applicableMax);
+
+                    // First refer to Defect Criteria rules (activeCriteriaRules) for Anomaly details
+                    let matchedRule: any = null;
+                    if (Array.isArray(activeCriteriaRules) && activeCriteriaRules.length > 0) {
+                        const sortedRules = [...activeCriteriaRules].sort(
+                            (a: any, b: any) => (b.evaluationPriority || 0) - (a.evaluationPriority || 0)
+                        );
+
+                        // 1. Check rules whose field & threshold condition match current values
+                        for (const rule of sortedRules) {
+                            const fName = String(rule.fieldName || '*');
+                            const targetFields = fName === '*'
+                                ? thicknessFields
+                                : fName.split(',').map((f: string) => f.trim().toLowerCase().replace(/[^a-z0-9]/g, '')).filter(Boolean);
+
+                            const matchingKeys = fName === '*'
+                                ? thicknessFields
+                                : Object.keys(dynamicProps || {}).filter((k) => {
+                                    const kClean = k.toLowerCase().replace(/[^a-z0-9]/g, '');
+                                    return targetFields.some((tf: string) => tf === kClean);
+                                });
+
+                            const thresholdField = rule.customParameters?.thresholdField;
+                            const resolvedFieldTarget = (() => {
+                                if (!thresholdField) return null;
+                                let rawRef = dynamicProps?.[thresholdField];
+                                if ((rawRef === undefined || rawRef === null || rawRef === '') && thresholdField === 'max_allowable_thickness') {
+                                    rawRef = applicableMax ?? dynamicProps?.mgi_profile;
+                                }
+                                if (rawRef === undefined || rawRef === null || rawRef === '') return null;
+                                const parsedRef = parseFloat(String(rawRef).replace(/[^\d.-]/g, ''));
+                                return isNaN(parsedRef) ? null : parsedRef;
+                            })();
+
+                            let ruleMatched = false;
+                            for (const field of matchingKeys) {
+                                const rawVal = dynamicProps?.[field];
+                                if (rawVal === undefined || rawVal === null || rawVal === '') continue;
+                                const numVal = parseFloat(String(rawVal));
+                                if (!isNaN(numVal) && rule.thresholdOperator && (resolvedFieldTarget !== null || (rule.thresholdValue !== undefined && rule.thresholdValue !== null))) {
+                                    const target = resolvedFieldTarget !== null ? resolvedFieldTarget : Number(rule.thresholdValue);
+                                    if (rule.thresholdOperator === '>') ruleMatched = numVal > target;
+                                    else if (rule.thresholdOperator === '<') ruleMatched = numVal < target;
+                                    else if (rule.thresholdOperator === '>=') ruleMatched = numVal >= target;
+                                    else if (rule.thresholdOperator === '<=') ruleMatched = numVal <= target;
+                                    else if (rule.thresholdOperator === '==') ruleMatched = numVal === target;
+                                    else if (rule.thresholdOperator === '!=') ruleMatched = numVal !== target;
+                                }
+                                if (ruleMatched) break;
+                            }
+                            if (ruleMatched) {
+                                matchedRule = rule;
+                                break;
+                            }
+                        }
+
+                        // 2. If no static threshold matched (dynamic MGI profile threshold breached), pick MGI-targeted criteria rule
+                        if (!matchedRule) {
+                            const mgiKeywords = ['effective_thickness', 'effectivethickness', 'mgi_hard_thickness', 'mgihardthickness', 'marine_growth', 'marinegrowth', 'hard_growth', 'hardgrowth', 'mgi_profile', 'mgiprofile'];
+                            matchedRule = sortedRules.find((rule: any) => {
+                                if (rule.customParameters?.thresholdField === 'max_allowable_thickness') return true;
+                                const fClean = String(rule.fieldName || '').toLowerCase().replace(/\s+/g, '');
+                                if (mgiKeywords.some((kw) => fClean.includes(kw))) return true;
+                                const dcDesc = String(
+                                    defectCodes?.find((c: any) => String(c.lib_id) === String(rule.defectCodeId) || String(c.lib_desc).toLowerCase() === String(rule.defectCodeId || '').toLowerCase())?.lib_desc || ''
+                                ).toLowerCase();
+                                return dcDesc.includes('marine growth') || dcDesc.includes('mgi');
+                            }) || null;
+                        }
+                    }
+
+                    const resolvedCode = matchedRule?.defectCodeId
+                        ? (defectCodes?.find((c: any) => String(c.lib_id) === String(matchedRule.defectCodeId) || String(c.lib_desc).toLowerCase() === String(matchedRule.defectCodeId || '').toLowerCase())?.lib_desc || '')
+                        : (defectCodes?.find((c: any) => {
+                            const d = String(c.lib_desc || '').toLowerCase();
+                            return d.includes('marine growth') || d.includes('mgi');
+                        })?.lib_desc || '');
+
+                    const resolvedType = matchedRule?.defectTypeId
+                        ? (allDefectTypes?.find((t: any) => String(t.lib_id) === String(matchedRule.defectTypeId) || String(t.lib_desc).toLowerCase() === String(matchedRule.defectTypeId || '').toLowerCase())?.lib_desc || '')
+                        : '';
+
+                    const resolvedPriority = matchedRule?.priorityId
+                        ? (priorities?.find((p: any) => String(p.lib_id) === String(matchedRule.priorityId) || String(p.lib_desc).toLowerCase() === String(matchedRule.priorityId || '').toLowerCase())?.lib_desc || '')
+                        : '';
+
+                    if (matchedRule?.id && setLastAutoMatchedRuleId) {
+                        setLastAutoMatchedRuleId(matchedRule.id);
+                    }
+
+                    setAnomalyData((prev: any) => {
+                        const cleanRef = String(prev.referenceNo || '').trim().replace(/R$/, '');
+                        return {
+                            ...prev,
+                            defectCode: resolvedCode || (prev.defectCode === 'Marine Growth' ? '' : prev.defectCode),
+                            defectType: resolvedType || prev.defectType,
+                            priority: resolvedPriority || (prev.priority === 'Anomalous' ? '' : prev.priority),
+                            rectify: false,
+                            rectifiedDate: '',
+                            rectifiedRemarks: '',
+                            referenceNo: cleanRef,
+                            description: matchedRule?.alertMessage
+                                ? `${matchedRule.alertMessage} (Depth: ${getFormDepth()}${dynamicProps?.verification_depth_unit || 'm'}, Threshold: ${applicableMax!.toFixed(1)}mm, Measured: ${currentMaxT}mm)`
+                                : `MGI Thickness threshold breached. Depth: ${getFormDepth()}${dynamicProps?.verification_depth_unit || 'm'}. Threshold: ${applicableMax!.toFixed(1)}mm. Measured: ${currentMaxT}mm.`,
+                        };
+                    });
+                    if (needsAnomalySwitch) {
+                        toast.warning(`MGI Threshold Breached (${applicableMax.toFixed(1)}mm)! Switch to Anomaly detected.`, {
+                            description: `Measured ${currentMaxT}mm at ${getFormDepth()}${dynamicProps?.verification_depth_unit || 'm'} depth.`
+                        });
+                    }
+                }
+            } else if (
+                lastFlaggedThreshold === applicableMax &&
+                findingType === 'Anomaly' &&
+                (anomalyData.defectCode === 'Marine Growth' || String(anomalyData.description || '').includes('MGI Thickness threshold breached'))
+            ) {
+                setLastFlaggedThreshold(null);
             }
-        } else if (lastFlaggedThreshold === applicableMax && findingType === 'Anomaly' && anomalyData.defectCode === 'Marine Growth') {
-            setLastFlaggedThreshold(null);
-        }
+        }, 700);
+        return () => clearTimeout(timer);
     }, [
         dynamicProps?.mgi_hard_thickness_at_12,
         dynamicProps?.mgi_hard_thickness_at_3,
@@ -758,6 +921,9 @@ export const InspectionForm: React.FC<InspectionFormProps> = ({
         dynamicProps?.effective_thickness,
         dynamicProps?.verification_depth,
         dynamicProps?.verification_depth_unit,
+        dynamicProps?.elevation,
+        dynamicProps?.depth,
+        dynamicProps?.verified_depth,
         dynamicProps?.mgi_profile,
         dynamicProps?.max_allowable_thickness,
         activeMGIProfile,
@@ -765,7 +931,16 @@ export const InspectionForm: React.FC<InspectionFormProps> = ({
         activeSpec,
         selectedComp.depth,
         selectedComp.lowestElev,
-        isEditing
+        selectedComp.endElev,
+        isEditing,
+        originalRecordContext?.insp_id,
+        originalRecordContext?.id,
+        getFormDepth,
+        resolveWaterDepth,
+        activeCriteriaRules,
+        defectCodes,
+        allDefectTypes,
+        priorities
     ]);
 
     React.useEffect(() => {
@@ -845,26 +1020,40 @@ export const InspectionForm: React.FC<InspectionFormProps> = ({
         const keys = Object.keys(dynamicProps || {});
         const isMG = specStr.includes('MGROW') || specStr.includes('RMGI') || specStr.includes('MARINE GROWTH') || specName.includes('MARINE GROWTH') || keys.some(k => k.toLowerCase().includes('circumferential')) || keys.some(k => k.toLowerCase().replace(/[\s_]/g, '') === 'effectivethickness');
         if (!isMG) return;
-        const getVal = (baseName: string) => {
-            if (!dynamicProps) return 0;
-            const target = baseName.toLowerCase().replace(/[\s_]/g, '');
-            const matchingKeys = Object.keys(dynamicProps).filter(k => k.toLowerCase().replace(/[\s_]/g, '') === target);
-            if (matchingKeys.length === 0) return 0;
-            const preferredKey = matchingKeys.find(k => k !== baseName) || matchingKeys[0];
-            return parseFloat(dynamicProps[preferredKey]) || 0;
-        };
-        const c1 = getVal('circumferential_measurement_5m_above');
-        const c2 = getVal('circumferential_measurement_0m');
-        const c3 = getVal('circumferential_measurement_5m_below');
-        const nominalDia = getVal('nominal_diameter');
-        const avgC = (c1 + c2 + c3) / 3;
-        const etValue = avgC > 0 ? ((avgC / 3.142) - nominalDia) / 2 : 0;
-        const roundedET = parseFloat(etValue.toFixed(2));
-        const etKey = Object.keys(dynamicProps || {}).find(k => k.toLowerCase().replace(/[\s_]/g, '') === 'effectivethickness') || 'effective_thickness';
-        const currentETVal = parseFloat(dynamicProps?.[etKey]);
-        if (handleDynamicPropChange && (isNaN(currentETVal) || Math.abs(currentETVal - roundedET) > 0.01)) {
-            handleDynamicPropChange(etKey, roundedET);
-        }
+        const timer = setTimeout(() => {
+            const getVal = (baseName: string) => {
+                if (!dynamicProps) return 0;
+                const target = baseName.toLowerCase().replace(/[\s_]/g, '');
+                const matchingKeys = Object.keys(dynamicProps).filter(k => k.toLowerCase().replace(/[\s_]/g, '') === target);
+                if (matchingKeys.length === 0) return 0;
+                const preferredKey = matchingKeys.find(k => k !== baseName) || matchingKeys[0];
+                return parseFloat(dynamicProps[preferredKey]) || 0;
+            };
+            const c1 = getVal('circumferential_measurement_5m_above');
+            const c2 = getVal('circumferential_measurement_0m');
+            const c3 = getVal('circumferential_measurement_5m_below');
+            const nominalDia = getVal('nominal_diameter');
+            const enteredC = [c1, c2, c3].filter((v) => v > 0);
+            const avgC = enteredC.length > 0 ? enteredC.reduce((sum, v) => sum + v, 0) / enteredC.length : 0;
+            const h12 = getVal('mgi_hard_thickness_at_12');
+            const h3 = getVal('mgi_hard_thickness_at_3');
+            const h6 = getVal('mgi_hard_thickness_at_6');
+            const h9 = getVal('mgi_hard_thickness_at_9');
+            const maxHard = Math.max(h12, h3, h6, h9, 0);
+            // ROV / RMGI: always based on highest Hard thickness; Diving MGROW: Priority 1 circumference, Priority 2 max Hard thickness
+            const isRovMgi = Boolean(isRov) || specStr === 'RMGI';
+            const circEt = avgC > 0 ? Math.max(0, ((avgC / 3.142) - nominalDia) / 2) : 0;
+            const etValue = isRovMgi
+                ? maxHard
+                : (avgC > 0 ? circEt : maxHard);
+            const roundedET = parseFloat(etValue.toFixed(2));
+            const etKey = Object.keys(dynamicProps || {}).find(k => k.toLowerCase().replace(/[\s_]/g, '') === 'effectivethickness') || 'effective_thickness';
+            const currentETVal = parseFloat(dynamicProps?.[etKey]);
+            if (handleDynamicPropChange && (isNaN(currentETVal) || Math.abs(currentETVal - roundedET) > 0.01)) {
+                handleDynamicPropChange(etKey, roundedET);
+            }
+        }, 600);
+        return () => clearTimeout(timer);
     }, [dynamicProps, activeSpec, allInspectionTypes]);
 
     const isThicknessTask = React.useMemo(() => {
@@ -1331,8 +1520,17 @@ export const InspectionForm: React.FC<InspectionFormProps> = ({
                     const numVal = parseFloat(rawVal);
                     const isNumeric = !isNaN(numVal) && !isNaN(parseFloat(String(rawVal)));
 
-                    if (isNumeric && rule.thresholdOperator && rule.thresholdValue !== undefined && rule.thresholdValue !== null) {
-                        const target = Number(rule.thresholdValue);
+                    const thresholdField = rule.customParameters?.thresholdField;
+                    const resolvedFieldTarget = (() => {
+                        if (!thresholdField) return null;
+                        const rawRef = mergedProps[thresholdField];
+                        if (rawRef === undefined || rawRef === null || rawRef === "") return null;
+                        const parsedRef = parseFloat(String(rawRef).replace(/[^\d.-]/g, ""));
+                        return isNaN(parsedRef) ? null : parsedRef;
+                    })();
+
+                    if (isNumeric && rule.thresholdOperator && (resolvedFieldTarget !== null || (rule.thresholdValue !== undefined && rule.thresholdValue !== null))) {
+                        const target = resolvedFieldTarget !== null ? resolvedFieldTarget : Number(rule.thresholdValue);
                         if (rule.thresholdOperator === ">") isMatch = numVal > target;
                         else if (rule.thresholdOperator === "<") isMatch = numVal < target;
                         else if (rule.thresholdOperator === ">=") isMatch = numVal >= target;
@@ -2108,9 +2306,13 @@ export const InspectionForm: React.FC<InspectionFormProps> = ({
                                                                          const waterDepth = resolveWaterDepth();
                                                                          const profMax = calculateInterpolatedMgiThreshold(vDepthRaw, waterDepth, activeMGIProfile.thresholds, vDepthUnit);
                                                                          if (profMax !== null && handleDynamicPropChange) {
-                                                                             handleDynamicPropChange('max_allowable_thickness', profMax);
-                                                                             handleDynamicPropChange('mgi_profile', `${profMax.toFixed(1)}mm`);
-                                                                             toast.info(`Reset to active MGI profile: ${profMax.toFixed(1)}mm`);
+                                                                             const roundedProfMax = parseFloat(profMax.toFixed(1));
+                                                                             handleDynamicPropChange('max_allowable_thickness', roundedProfMax);
+                                                                             handleDynamicPropChange('mgi_profile', `${roundedProfMax.toFixed(1)}mm`);
+                                                                             if (activeMGIProfile?.id) {
+                                                                                 handleDynamicPropChange('_mgi_profile_id', activeMGIProfile.id);
+                                                                             }
+                                                                             toast.info(`Reset to active MGI profile: ${roundedProfMax.toFixed(1)}mm`);
                                                                          }
                                                                      }}
                                                                      className="text-teal-600 hover:text-teal-800 dark:text-teal-400 dark:hover:text-teal-200 p-0.5 rounded transition-colors"
@@ -2961,7 +3163,7 @@ export const InspectionForm: React.FC<InspectionFormProps> = ({
                                     </div>
                                 </div>
                                 <div className="p-2 border border-green-100 dark:border-green-900/30 bg-green-50/80 dark:bg-green-900/10 rounded-lg space-y-2">
-                                    <div className="flex items-center gap-2"><input type="checkbox" id="rectifyCheck" checked={anomalyData.rectify} onChange={(e) => setAnomalyData((prev: any) => ({ ...prev, rectify: e.target.checked }))} className="w-3.5 h-3.5 rounded text-green-600 focus:ring-green-500 border-green-300 dark:border-green-800 cursor-pointer" /><label htmlFor="rectifyCheck" className="text-[11px] font-bold text-green-800 dark:text-green-400 cursor-pointer">Rectify {categoryLabel}</label></div>
+                                    <div className="flex items-center gap-2"><input type="checkbox" id="rectifyCheck" checked={anomalyData.rectify} onChange={(e) => { const checked = e.target.checked; setAnomalyData((prev: any) => { const curRef = String(prev.referenceNo || '').trim(); const nextRef = checked ? (curRef && !curRef.endsWith('R') ? `${curRef}R` : curRef) : curRef.replace(/R$/, ''); return { ...prev, rectify: checked, referenceNo: nextRef }; }); }} className="w-3.5 h-3.5 rounded text-green-600 focus:ring-green-500 border-green-300 dark:border-green-800 cursor-pointer" /><label htmlFor="rectifyCheck" className="text-[11px] font-bold text-green-800 dark:text-green-400 cursor-pointer">Rectify {categoryLabel}</label></div>
                                     {anomalyData.rectify && (
                                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 animate-in fade-in zoom-in-95">
                                             <div className="space-y-0.5"><label className="text-[9px] font-bold text-green-700 uppercase">Rectified Date</label><Input type="date" value={anomalyData.rectifiedDate} onChange={(e) => setAnomalyData((prev: any) => ({ ...prev, rectifiedDate: e.target.value }))} className="h-7 text-xs bg-white dark:bg-slate-950 border-green-200 dark:border-green-900/30" /></div>

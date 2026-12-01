@@ -127,6 +127,7 @@ import { generateROVRGVIReport } from "@/utils/report-generators/rov-rgvi-report
 import { generateROVCasnReport } from "@/utils/report-generators/rov-rcasn-report";
 import { generateROVCasnSketchReport } from "@/utils/report-generators/rov-rcasn-sketch-report";
 import { generateROVCondReport } from "@/utils/report-generators/rov-rcond-report";
+import { getMGIProfileForJobpack, calculateInterpolatedMgiThreshold } from "@/utils/mgi-profile-helper";
 import dynamic from "next/dynamic";
 const Inspection3DViewer = dynamic(
   () => import("./_components/Inspection3DViewer").then((mod) => mod.Inspection3DViewer),
@@ -2307,6 +2308,14 @@ function V10PreviewLayout() {
     setIsUserInteraction(true);
   };
 
+  // Keep debouncedProps in sync with dynamicProps (covers auto-calculated fields like effective_thickness & max_allowable_thickness)
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedProps(dynamicProps);
+    }, 700);
+    return () => clearTimeout(timer);
+  }, [dynamicProps]);
+
   const handleRequiredPropChange = (name: string, value: any) => {
     setIsFormModified(true);
     setRequiredProps((prev) => ({ ...prev, [name]: value }));
@@ -2352,48 +2361,18 @@ function V10PreviewLayout() {
   const [isManualOverride, setIsManualOverride] = useState(false);
   const [activeMGIProfile, setActiveMGIProfile] = useState<any>(null);
 
-  // Fetch Active MGI Profile
+  // Fetch Active MGI Profile (jobpack assigned profile -> global active fallback)
   useEffect(() => {
+    let cancelled = false;
     async function fetchMGIProfile() {
       if (!jobPackId) return;
-
-      // 1. Try to fetch profile linked to jobpack
-      const { data: jobData } = await supabase
-        .from("jobpack")
-        .select("mgi_profile_id")
-        .eq("id", Number(jobPackId))
-        .single();
-
-      const profileId = jobData?.mgi_profile_id;
-
-      // 2. If no job-specific profile, fetch the global active profile
-      if (!profileId) {
-        const { data: globalProfile } = await supabase
-          .from("mgi_profiles")
-          .select("*")
-          .eq("is_active", true)
-          .eq("is_job_specific", false)
-          .eq("is_archived", false)
-          .maybeSingle();
-
-        if (globalProfile) {
-          setActiveMGIProfile(globalProfile);
-          return;
-        }
-      } else {
-        const { data: specificProfile } = await supabase
-          .from("mgi_profiles")
-          .select("*")
-          .eq("id", profileId)
-          .single();
-
-        if (specificProfile) {
-          setActiveMGIProfile(specificProfile);
-          return;
-        }
+      const profile = await getMGIProfileForJobpack(supabase, jobPackId);
+      if (!cancelled && profile) {
+        setActiveMGIProfile(profile);
       }
     }
     fetchMGIProfile();
+    return () => { cancelled = true; };
   }, [jobPackId, supabase]);
 
   // Anomaly Library Statesuto-update pending attachment titles for Anomaly/Finding
@@ -2427,12 +2406,18 @@ function V10PreviewLayout() {
       const { data } = await supabase
         .from("defect_criteria_rules")
         .select("*")
-        .or(`structure_group.eq.${group},structure_group.eq.All Structure Groups`)
         .order("rule_order");
       if (data) {
+        const targetGroup = (group || "").trim().toLowerCase();
+        const matched = data.filter((r: any) => {
+          const sg = (r.structure_group || "").trim().toLowerCase();
+          if (!sg || sg === "all structure groups" || sg === "*") return true;
+          const groups = sg.split(",").map((s: string) => s.trim().toLowerCase());
+          return groups.includes(targetGroup);
+        });
         // Map snake_case to camelCase
         setCriteriaRules(
-          data.map((r: any) => ({
+          matched.map((r: any) => ({
             id: String(r.id),
             fieldName: r.field_name,
             priorityId: r.priority_id,
@@ -2441,6 +2426,7 @@ function V10PreviewLayout() {
             thresholdValue: r.threshold_value,
             thresholdOperator: r.threshold_operator,
             thresholdText: r.threshold_text,
+            customParameters: r.custom_parameters,
             alertMessage: r.alert_message,
             order: r.rule_order,
             evaluationPriority: r.evaluation_priority,
@@ -7715,25 +7701,31 @@ function V10PreviewLayout() {
 
     // Map IDs to Descriptions from the fetched library lists
     const codeDesc =
-      defectCodes.find((c) => c.lib_id === pendingRule.defectCodeId)?.lib_desc ||
+      defectCodes.find((c) => String(c.lib_id) === String(pendingRule.defectCodeId) || String(c.lib_desc).toLowerCase() === String(pendingRule.defectCodeId || '').toLowerCase())?.lib_desc ||
       pendingRule.defectCodeId;
     const typeDesc =
-      allDefectTypes.find((t) => t.lib_id === pendingRule.defectTypeId)?.lib_desc ||
+      allDefectTypes.find((t) => String(t.lib_id) === String(pendingRule.defectTypeId) || String(t.lib_desc).toLowerCase() === String(pendingRule.defectTypeId || '').toLowerCase())?.lib_desc ||
       pendingRule.defectTypeId;
     const prioDesc =
-      priorities.find((p) => p.lib_id === pendingRule.priorityId)?.lib_desc ||
+      priorities.find((p) => String(p.lib_id) === String(pendingRule.priorityId) || String(p.lib_desc).toLowerCase() === String(pendingRule.priorityId || '').toLowerCase())?.lib_desc ||
       pendingRule.priorityId;
 
     setFindingType("Anomaly");
-    setAnomalyData((prev) => ({
-      ...prev,
-      defectCode: codeDesc,
-      defectType: typeDesc,
-      priority: prioDesc,
-      referenceNo: "",
-      description:
-        pendingRule.alertMessage || "Automatically detected anomaly based on defect criteria.",
-    }));
+    setAnomalyData((prev) => {
+      const cleanRef = String(prev.referenceNo || "").trim().replace(/R$/, "");
+      return {
+        ...prev,
+        defectCode: codeDesc,
+        defectType: typeDesc,
+        priority: prioDesc,
+        rectify: false,
+        rectifiedDate: "",
+        rectifiedRemarks: "",
+        referenceNo: cleanRef,
+        description:
+          pendingRule.alertMessage || "Automatically detected anomaly based on defect criteria.",
+      };
+    });
     if (pendingRule.findings) {
       const trimmedNotes = recordNotes ? String(recordNotes).trim() : "";
       if (trimmedNotes) {
@@ -7822,15 +7814,20 @@ function V10PreviewLayout() {
     } else {
       // Rule 2: Rectify
       setFindingType("Anomaly");
-      setAnomalyData((prev) => ({
-        ...prev,
-        priority: "NONE",
-        rectify: true,
-        rectifiedRemarks:
-          "Automatically rectified: entered value no longer meets defect criteria. Priority set to NONE to preserve event numbering.",
-        rectifiedDate: format(new Date(), "yyyy-MM-dd"),
-      }));
-      toast.info("Anomaly marked as Rectified (Priority NONE) to preserve sequence.");
+      setAnomalyData((prev) => {
+        const currentRef = String(prev.referenceNo || "").trim();
+        const rectifiedRef = currentRef && !currentRef.endsWith("R") ? `${currentRef}R` : currentRef;
+        return {
+          ...prev,
+          referenceNo: rectifiedRef,
+          priority: "NONE",
+          rectify: true,
+          rectifiedRemarks:
+            "Automatically rectified: entered value no longer meets defect criteria. Priority set to NONE to preserve event numbering.",
+          rectifiedDate: format(new Date(), "yyyy-MM-dd"),
+        };
+      });
+      toast.info("Anomaly marked as Rectified (Priority NONE, postfix R added) to preserve sequence.");
     }
     hasUserInteracted.current = false;
     setShowRemovalConfirm(false);
@@ -7840,7 +7837,12 @@ function V10PreviewLayout() {
     const runCheck = async () => {
       // Removed editingRecordId from early return so validation runs when editing existing records.
       // hasUserInteracted.current prevents validation from firing on initial load.
-      if (isManualOverride || !criteriaRules.length || !hasUserInteracted.current)
+      const specUpper = String(activeSpec || '').toUpperCase();
+      const isMgiSpec =
+        specUpper.includes('MGI') ||
+        specUpper.includes('MGROW') ||
+        specUpper.includes('MARINE GROWTH');
+      if (isManualOverride || !hasUserInteracted.current || (!criteriaRules.length && !isMgiSpec))
         return;
 
       const hasAnomaly = findingType === "Anomaly";
@@ -7890,8 +7892,20 @@ function V10PreviewLayout() {
           const val = parseFloat(rawVal);
           const isNumeric = !isNaN(val) && !isNaN(parseFloat(String(rawVal)));
 
-          if (isNumeric && rule.thresholdOperator && rule.thresholdValue !== undefined && rule.thresholdValue !== null) {
-            const target = rule.thresholdValue;
+          const thresholdField = rule.customParameters?.thresholdField;
+          const resolvedFieldTarget = (() => {
+            if (!thresholdField) return null;
+            let rawRef = debouncedProps[thresholdField];
+            if ((rawRef === undefined || rawRef === null || rawRef === "") && thresholdField === "max_allowable_thickness") {
+              rawRef = debouncedProps.mgi_profile;
+            }
+            if (rawRef === undefined || rawRef === null || rawRef === "") return null;
+            const parsedRef = parseFloat(String(rawRef).replace(/[^\d.-]/g, ""));
+            return isNaN(parsedRef) ? null : parsedRef;
+          })();
+
+          if (isNumeric && rule.thresholdOperator && (resolvedFieldTarget !== null || (rule.thresholdValue !== undefined && rule.thresholdValue !== null))) {
+            const target = resolvedFieldTarget !== null ? resolvedFieldTarget : rule.thresholdValue;
             if (rule.thresholdOperator === ">") isMatch = val > target;
             else if (rule.thresholdOperator === "<") isMatch = val < target;
             else if (rule.thresholdOperator === ">=") isMatch = val >= target;
@@ -7923,10 +7937,38 @@ function V10PreviewLayout() {
       }
 
       // 2. Decide what to do based on findings
+      const mgiThkFields = [
+        'mgi_hard_thickness_at_12', 'mgi_hard_thickness_at_3', 'mgi_hard_thickness_at_6', 'mgi_hard_thickness_at_9'
+      ];
+      const maxHardClockMgi = Math.max(...mgiThkFields.map((f) => parseFloat(String(debouncedProps?.[f] ?? '')) || 0));
+      const isRovMgi = inspMethod === 'ROV' || specUpper === 'RMGI';
+      const effThkVal = parseFloat(String(debouncedProps?.effective_thickness ?? debouncedProps?.effectiveThickness ?? ''));
+      const maxMeasuredMgi = isRovMgi
+        ? maxHardClockMgi
+        : (!isNaN(effThkVal) && effThkVal > 0 ? effThkVal : maxHardClockMgi);
+      const rawMaxAllow = debouncedProps?.max_allowable_thickness ?? debouncedProps?.mgi_profile;
+      const maxAllowNum =
+        rawMaxAllow !== undefined && rawMaxAllow !== null && rawMaxAllow !== ''
+          ? parseFloat(String(rawMaxAllow).replace(/[^\d.-]/g, ''))
+          : NaN;
+      const isStillAboveMgiThreshold = isMgiSpec && !isNaN(maxAllowNum) && maxMeasuredMgi > maxAllowNum;
+
       if (bestMatchedRule) {
         if (hasAnomaly) {
-          // Already an anomaly, check if it's the same rule
-          if (bestMatchedRule.id !== lastAutoMatchedRuleId) {
+          const ruleCodeDesc =
+            defectCodes.find((c) => String(c.lib_id) === String(bestMatchedRule.defectCodeId))?.lib_desc || '';
+          const ruleTypeDesc =
+            allDefectTypes.find((t) => String(t.lib_id) === String(bestMatchedRule.defectTypeId))?.lib_desc || '';
+          const isSameAnomalyType =
+            !anomalyData.rectify &&
+            (!ruleCodeDesc || String(anomalyData.defectCode || '').toLowerCase() === ruleCodeDesc.toLowerCase()) &&
+            (!ruleTypeDesc || String(anomalyData.defectType || '').toLowerCase() === ruleTypeDesc.toLowerCase());
+
+          if (isSameAnomalyType) {
+            if (bestMatchedRule.id !== lastAutoMatchedRuleId) {
+              setLastAutoMatchedRuleId(bestMatchedRule.id);
+            }
+          } else if (bestMatchedRule.id !== lastAutoMatchedRuleId) {
             // Different rule, suggest update
             setPendingRule(bestMatchedRule);
             setShowCriteriaConfirm(true);
@@ -7936,10 +7978,50 @@ function V10PreviewLayout() {
           setPendingRule(bestMatchedRule);
           setShowCriteriaConfirm(true);
         }
-      } else {
-        // No rules match. If we have an auto-detected anomaly, suggest removal
-        if (hasAnomaly && lastAutoMatchedRuleId) {
-          setShowRemovalConfirm(true);
+      } else if (!isStillAboveMgiThreshold) {
+        // No rules match and value is within threshold. If we have an auto-detected anomaly (or an existing MGI/effective-thickness anomaly), suggest removal
+        const descLower = String(anomalyData.description || '').toLowerCase();
+        const codeLower = String(anomalyData.defectCode || '').toLowerCase();
+        const typeLower = String(anomalyData.defectType || '').toLowerCase();
+        const isMgiThicknessAnomaly =
+          isMgiSpec &&
+          (descLower.includes('mgi') ||
+            descLower.includes('thickness') ||
+            descLower.includes('threshold') ||
+            descLower.includes('allowable') ||
+            descLower.includes('exceed') ||
+            codeLower.includes('marine growth') ||
+            codeLower.includes('mgi') ||
+            typeLower.includes('exceed') ||
+            typeLower.includes('allowable'));
+
+        const matchesAnyCriteriaDefectCode =
+          Boolean(anomalyData.defectCode) &&
+          criteriaRules.some((r) => {
+            const dc = defectCodes.find((c) => String(c.lib_id) === String(r.defectCodeId))?.lib_desc;
+            return dc && codeLower === dc.toLowerCase();
+          });
+
+        if (hasAnomaly && (lastAutoMatchedRuleId || isMgiThicknessAnomaly || matchesAnyCriteriaDefectCode)) {
+          if (editingRecordId) {
+            setShowRemovalConfirm(true);
+          } else if (lastAutoMatchedRuleId || isMgiThicknessAnomaly) {
+            // New unsaved record: silently reset to Complete without disturbing the user while typing
+            setFindingType("Complete");
+            setAnomalyData({
+              defectCode: "",
+              priority: "",
+              defectType: "",
+              description: "",
+              recommendedAction: "",
+              rectify: false,
+              rectifiedDate: "",
+              rectifiedRemarks: "",
+              severity: "Minor",
+              referenceNo: "",
+            });
+            setLastAutoMatchedRuleId(null);
+          }
         }
       }
     };
@@ -8196,34 +8278,48 @@ function V10PreviewLayout() {
         if (calcThk > 0) {
             activeProps.effective_thickness = parseFloat(calcThk.toFixed(1));
             activeProps.effectiveThickness = parseFloat(calcThk.toFixed(1));
+        } else if (!(parseFloat(String(activeProps.effective_thickness || activeProps.effectiveThickness || 0)) > 0)) {
+            const hardReadings = [
+                activeProps.mgi_hard_thickness_at_12,
+                activeProps.mgi_hard_thickness_at_3,
+                activeProps.mgi_hard_thickness_at_6,
+                activeProps.mgi_hard_thickness_at_9,
+            ]
+                .map((v) => parseFloat(String(v)))
+                .filter((n) => !isNaN(n) && n > 0);
+            if (hardReadings.length > 0) {
+                const maxHard = parseFloat(Math.max(...hardReadings).toFixed(2));
+                activeProps.effective_thickness = maxHard;
+                activeProps.effectiveThickness = maxHard;
+            }
         }
       }
 
-      // Synchronous auto-calculation for MGI Profile threshold
+      // Synchronous auto-calculation for MGI Profile threshold (if not already populated)
       if (['MGI', 'RMGI', 'DMGI', 'MGROW'].includes(specStr) && activeMGIProfile && activeMGIProfile.thresholds?.length > 0) {
-          const vDepthRaw = activeProps.verification_depth || (selectedComp.lowestElev && selectedComp.lowestElev !== '-' ? selectedComp.lowestElev : selectedComp.depth) || '0';
-          const vDepthUnit = activeProps.verification_depth_unit || 'm';
-          const waterDepth = Math.abs(headerData.waterDepth || 0);
-          
-          let val = parseFloat(vDepthRaw);
-          if (!isNaN(val)) {
-             if (vDepthUnit === 'ft') val = val * 0.3048;
-             const sorted = [...activeMGIProfile.thresholds].sort((a: any, b: any) => a.depth - b.depth);
-             let foundThreshold: any = null;
-             for (let i = 0; i < sorted.length; i++) {
-                 if (val <= sorted[i].depth) {
-                     foundThreshold = sorted[i].max_thickness;
-                     break;
-                 }
-             }
-             if (foundThreshold === null && sorted.length > 0) {
-                 foundThreshold = sorted[sorted.length - 1].max_thickness;
-             }
-             
-             if (foundThreshold !== null) {
-                 activeProps.mgi_profile = `${foundThreshold.toFixed(1)}mm`;
-                 activeProps.max_allowable_thickness = foundThreshold;
-             }
+          const hasExplicitMax =
+              activeProps.max_allowable_thickness !== undefined &&
+              activeProps.max_allowable_thickness !== null &&
+              activeProps.max_allowable_thickness !== "";
+          if (!hasExplicitMax) {
+              const vDepthRaw =
+                  activeProps.verification_depth ||
+                  activeProps.elevation ||
+                  activeProps.depth ||
+                  (selectedComp?.lowestElev && selectedComp.lowestElev !== '-' ? selectedComp.lowestElev : selectedComp?.depth) ||
+                  '0';
+              const vDepthUnit = activeProps.verification_depth_unit || 'm';
+              let waterDepth = Math.abs(headerData.waterDepth || 0);
+              if (waterDepth === 0 && selectedComp) {
+                  const lElev = Math.abs(parseFloat(String(selectedComp.lowestElev || selectedComp.depth || '0').replace(/[^\d.-]/g, '')));
+                  if (!isNaN(lElev) && lElev > 0) waterDepth = lElev;
+              }
+              const foundThreshold = calculateInterpolatedMgiThreshold(vDepthRaw, waterDepth, activeMGIProfile.thresholds, vDepthUnit);
+              if (foundThreshold !== null) {
+                  const roundedThreshold = parseFloat(foundThreshold.toFixed(1));
+                  activeProps.mgi_profile = `${roundedThreshold.toFixed(1)}mm`;
+                  activeProps.max_allowable_thickness = roundedThreshold;
+              }
           }
       }
 
