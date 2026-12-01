@@ -24,6 +24,11 @@ import {
     ANODE_DEPLETION_GROUPS 
 } from "../constants";
 import unitsData from "@/utils/types/units.json";
+import {
+    getPipelineEventNameOptions,
+    getPipelineEventTypeOptions,
+    getPipelineEventPositionOptions,
+} from "../utils/pipelineEventOptions";
 
 interface InspectionFieldProps {
     p: any;
@@ -38,6 +43,7 @@ interface InspectionFieldProps {
     unitSystem: "METRIC" | "IMPERIAL";
     dynamicProps: Record<string, any>;
     readOnly?: boolean;
+    isPipeline?: boolean;
 }
 
 const InspectionField = ({ 
@@ -52,7 +58,8 @@ const InspectionField = ({
     setDebouncedProps,
     unitSystem,
     dynamicProps,
-    readOnly = false
+    readOnly = false,
+    isPipeline = false
 }: InspectionFieldProps) => {
     const [searchTerm, setSearchTerm] = useState("");
     const fieldName = String(p.label || p.name || '').toLowerCase();
@@ -69,10 +76,13 @@ const InspectionField = ({
     const isDebrisMaterial = fieldName.includes('debris_material') || fieldName.includes('debris material') || fieldName === 'material' || fieldName.includes('material type');
     const isPlatformFace = fieldName === 'platform face' || fieldName === 'platform_face' || fieldName === 'face';
     const isCpField = fieldName.includes('cp');
+    const isEventName = p.name === 'event_name' || fieldName === 'event name' || fieldName === 'event_name';
+    const isEventType = p.name === 'event_type' || fieldName === 'event type' || fieldName === 'event_type';
+    const isEventPosition = p.name === 'event_position' || fieldName === 'event position' || fieldName === 'event_position';
 
     const isTimeField = fieldName.includes('time') || fieldName.includes('counter') || p.type === 'time' || p.name === 'tape_count_no' || p.name === 'inspection_time';
 
-    const isComboEligible = p.type !== 'number' && p.type !== 'time' && (isLocation || isPosition || isMarineGrowth || isCoating || isCompCondition || isAnodeType || isAnodeForm || isAnodeDep || isDebris || isDebrisMaterial || isPlatformFace || p.type === 'select' || p.type === 'combo' || !!p.lib_code || !!p.optionsSource);
+    const isComboEligible = p.type !== 'number' && p.type !== 'time' && (isLocation || isPosition || isMarineGrowth || isCoating || isCompCondition || isAnodeType || isAnodeForm || isAnodeDep || isDebris || isDebrisMaterial || isPlatformFace || (isPipeline && (isEventName || isEventType || isEventPosition)) || p.type === 'select' || p.type === 'combo' || !!p.lib_code || !!p.optionsSource);
     const borderClass = type === 'secondary' ? 'border-amber-300' : 'border-slate-300';
     const ringClass = type === 'secondary' ? 'focus-visible:ring-amber-500' : 'focus-visible:ring-slate-500';
 
@@ -126,7 +136,13 @@ const InspectionField = ({
             }
         }
 
-        if (isLocation && selectedComp) {
+        if (isPipeline && isEventName) {
+            options = Array.from(new Set([...options, ...getPipelineEventNameOptions()]));
+        } else if (isPipeline && isEventType) {
+            options = Array.from(
+                new Set([...options, ...getPipelineEventTypeOptions(dynamicProps?.event_name)])
+            );
+        } else if (isLocation && selectedComp) {
             const locOptions = [
                 selectedComp.startLeg && selectedComp.startLeg !== '-' ? `Leg : ${selectedComp.startLeg}` : null,
                 selectedComp.endLeg && selectedComp.endLeg !== '-' ? `Leg : ${selectedComp.endLeg}` : null,
@@ -135,11 +151,22 @@ const InspectionField = ({
                 "At Midpoint"
             ].filter(Boolean) as string[];
             options = Array.from(new Set([...options, ...locOptions]));
-        } else if (isPosition && options.length === 0) {
-            options = [
-                "AT 12 O'CLK", "AT 01 O'CLK", "AT 02 O'CLK", "AT 03 O'CLK", "AT 04 O'CLK", "AT 05 O'CLK",
-                "AT 06 O'CLK", "AT 07 O'CLK", "AT 08 O'CLK", "AT 09 O'CLK", "AT 10 O'CLK", "AT 11 O'CLK"
-            ];
+        } else if (isPosition) {
+            if (isPipeline && isEventPosition) {
+                const dynamicEventPositions = getPipelineEventPositionOptions(
+                    dynamicProps?.event_name,
+                    dynamicProps?.event_type
+                );
+                if (dynamicEventPositions.length > 0) {
+                    options = Array.from(new Set([...options, ...dynamicEventPositions]));
+                }
+            }
+            if (options.length === 0) {
+                options = [
+                    "AT 12 O'CLK", "AT 01 O'CLK", "AT 02 O'CLK", "AT 03 O'CLK", "AT 04 O'CLK", "AT 05 O'CLK",
+                    "AT 06 O'CLK", "AT 07 O'CLK", "AT 08 O'CLK", "AT 09 O'CLK", "AT 10 O'CLK", "AT 11 O'CLK"
+                ];
+            }
         } else if (isMarineGrowth) {
             options = Array.from(new Set([...options, ...MARINE_GROWTH_LIST]));
         } else if (isCoating) {

@@ -503,11 +503,18 @@ export const InspectionForm: React.FC<InspectionFormProps> = ({
 
     const shouldShowField = (p: any) => {
         if (p.hidden === true || p.visible === false || p.hiddenInForm === true) return false;
+        const isPipelineMode =
+            headerData?.structureType === 'pipeline' ||
+            String(selectedComp?.raw?.code || selectedComp?.type || '').toUpperCase() === 'PP' ||
+            ['NAVIG', 'RNAVIG'].includes(String(activeSpec || '').toUpperCase());
+        if (isPipelineMode && (p.name === 'marine_growth_soft' || p.name === 'marine_growth_hard')) {
+            return false;
+        }
         if (!p.condition) return true;
         const { field, value, values } = p.condition;
         let actualValue = dynamicProps[field];
-        if (field === 'event_type') {
-            actualValue = [dynamicProps.event_type, dynamicProps.eventCategory, dynamicProps.eventName].filter(Boolean).join(' ');
+        if (field === 'event_type' || field === 'event_name') {
+            actualValue = [dynamicProps.event_type, dynamicProps.eventCategory, dynamicProps.eventName, dynamicProps.event_name].filter(Boolean).join(' ');
         }
         if (!actualValue || actualValue === "") return false;
 
@@ -3074,7 +3081,8 @@ export const InspectionForm: React.FC<InspectionFormProps> = ({
                                                             )}
                                                             {Object.keys(groupedRest).map(groupName => {
                                                                 const isUngrouped = groupName === 'ungrouped';
-                                                                const fields = groupedRest[groupName];
+                                                                const fields = groupedRest[groupName].filter((p: any) => !(isAnomaly && (p.name === 'has_anomaly' || p.name === 'anomalydata')) && shouldShowField(p));
+                                                                if (fields.length === 0) return null;
                                                                 
                                                                 return (
                                                                     <div key={groupName} className={!isUngrouped ? "border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 rounded-lg p-1.5 space-y-1 shadow-sm" : "w-full"}>

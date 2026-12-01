@@ -210,6 +210,12 @@ import {
 } from "./constants";
 
 import InspectionField from "./components/InspectionField";
+import {
+  getPipelineEventTypeOptions,
+  getPipelineEventPositionOptions,
+  resolvePipelineEventDefault,
+  formatPipelineEventDescription,
+} from "./utils/pipelineEventOptions";
 import { TapeManagementCard } from "./components/TapeManagementCard";
 import { TapeLogEvents } from "./components/TapeLogEvents";
 import { VideoInterface } from "./components/VideoInterface";
@@ -2302,6 +2308,63 @@ function V10PreviewLayout() {
           }
         }
       }
+
+      if (
+        (isPipeline || headerData?.structureType === "pipeline") &&
+        (name === "event_name" || name === "event_type" || name === "event_position")
+      ) {
+        if (name === "event_name") {
+          if (!String(value || "").trim()) {
+            updated.event_type = "";
+            updated.event_position = "";
+          } else {
+            const validTypes = getPipelineEventTypeOptions(value);
+            const currentTypeNorm = String(updated.event_type || "").trim().toUpperCase();
+            if (!validTypes.some((t) => t.toUpperCase() === currentTypeNorm)) {
+              updated.event_type = validTypes.length === 1 ? validTypes[0] : "";
+              updated.event_position = "";
+            }
+            if (updated.event_type) {
+              const validPositions = getPipelineEventPositionOptions(value, updated.event_type);
+              const currentPosNorm = String(updated.event_position || "").trim().toUpperCase();
+              if (validPositions.length > 0 && !validPositions.some((pos) => pos.toUpperCase() === currentPosNorm)) {
+                updated.event_position = validPositions.length === 1 ? validPositions[0] : "";
+              }
+            }
+          }
+        } else if (name === "event_type") {
+          if (!String(value || "").trim()) {
+            updated.event_position = "";
+          } else {
+            const validPositions = getPipelineEventPositionOptions(updated.event_name, value);
+            const currentPosNorm = String(updated.event_position || "").trim().toUpperCase();
+            if (validPositions.length > 0 && !validPositions.some((pos) => pos.toUpperCase() === currentPosNorm)) {
+              updated.event_position = validPositions.length === 1 ? validPositions[0] : "";
+            }
+          }
+        }
+
+        const matchedDefault = resolvePipelineEventDefault(
+          updated.event_name,
+          updated.event_type,
+          updated.event_position
+        );
+        if (matchedDefault?.eventDescription) {
+          updated.event_description = formatPipelineEventDescription(
+            matchedDefault.eventDescription,
+            updated.kp || headerData?.kp,
+            inspMethod
+          );
+        }
+        if (matchedDefault?.findings) {
+          updated.findings = formatPipelineEventDescription(
+            matchedDefault.findings,
+            updated.kp || headerData?.kp,
+            inspMethod
+          );
+        }
+      }
+
       return updated;
     });
     hasUserInteracted.current = true;
@@ -2349,6 +2412,7 @@ function V10PreviewLayout() {
         unitSystem={unitSystem}
         dynamicProps={dynamicProps}
         readOnly={readOnly}
+        isPipeline={isPipeline || headerData?.structureType === "pipeline"}
       />
     );
   };
