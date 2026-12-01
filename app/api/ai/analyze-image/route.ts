@@ -1,7 +1,8 @@
 
 import { NextRequest, NextResponse } from "next/server";
+import { withTenant } from "@/utils/tenant-auth";
 
-export async function POST(req: NextRequest) {
+export const POST = withTenant(async (req: NextRequest) => {
     try {
         const { image, prompt } = await req.json();
 
@@ -27,7 +28,7 @@ export async function POST(req: NextRequest) {
         console.error("AI Handler Error:", error);
         return NextResponse.json({ error: "Internal Server Error" }, { status: 500 });
     }
-}
+});
 
 // --- Google Gemini Implementation (REST API) ---
 async function analyzeWithGemini(base64Image: string, prompt: string, apiKey: string) {

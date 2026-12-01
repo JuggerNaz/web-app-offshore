@@ -143,35 +143,37 @@ export function DiverLogPanel({
                         }`}
                       />
                       <div className="flex flex-col min-w-0">
-                        <div className="flex items-center gap-1.5">
-                          <span className="font-black text-xs uppercase tracking-tight text-slate-900 dark:text-slate-100 truncate">
-                            {activeDep?.jobNo || "None"}
-                          </span>
-                          {activeDiveMode && (
-                            <span
-                              className={`text-[8px] font-black uppercase px-1.5 py-0.2 rounded border shrink-0 ${
-                                activeDiveMode === "Bell"
-                                  ? "bg-purple-100 dark:bg-purple-950/60 text-purple-700 dark:text-purple-300 border-purple-200 dark:border-purple-800"
-                                  : "bg-sky-100 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300 border-sky-200 dark:border-sky-800"
-                              }`}
-                            >
-                              {activeDiveMode}
-                            </span>
-                          )}
-                          {activeDep?.raw?.status === "COMPLETED" ? (
-                            <span className="text-[8px] font-bold uppercase bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300 px-1 py-0.2 rounded">
-                              Done
-                            </span>
-                          ) : activeDep ? (
-                            <span className="text-[8px] font-bold uppercase bg-green-100 dark:bg-green-950 text-green-700 dark:text-green-300 px-1 py-0.2 rounded border border-green-200 dark:border-green-800">
-                              Active
-                            </span>
-                          ) : null}
-                        </div>
-                        {activeDep?.name && (
-                          <span className="text-[9px] text-slate-400 dark:text-slate-500 truncate leading-none mt-0.5">
-                            {activeDep.name}
-                          </span>
+                        <span className="font-black text-xs uppercase tracking-tight text-slate-900 dark:text-slate-100 truncate">
+                          {activeDep?.jobNo || "None"}
+                        </span>
+                        {(activeDep?.name || activeDiveMode || activeDep) && (
+                          <div className="flex items-center gap-1.5 mt-0.5 flex-wrap">
+                            {activeDep?.name && (
+                              <span className="text-[9px] text-slate-400 dark:text-slate-500 truncate leading-none">
+                                {activeDep.name}
+                              </span>
+                            )}
+                            {activeDiveMode && (
+                              <span
+                                className={`text-[8px] font-black uppercase px-1.5 py-0.2 rounded border shrink-0 ${
+                                  activeDiveMode === "Bell"
+                                    ? "bg-purple-100 dark:bg-purple-950/60 text-purple-700 dark:text-purple-300 border-purple-200 dark:border-purple-800"
+                                    : "bg-sky-100 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300 border-sky-200 dark:border-sky-800"
+                                }`}
+                              >
+                                {activeDiveMode}
+                              </span>
+                            )}
+                            {activeDep?.raw?.status === "COMPLETED" ? (
+                              <span className="text-[8px] font-bold uppercase bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300 px-1 py-0.2 rounded shrink-0">
+                                Done
+                              </span>
+                            ) : activeDep ? (
+                              <span className="text-[8px] font-bold uppercase bg-green-100 dark:bg-green-950 text-green-700 dark:text-green-300 px-1 py-0.2 rounded border border-green-200 dark:border-green-800 shrink-0">
+                                Active
+                              </span>
+                            ) : null}
+                          </div>
                         )}
                       </div>
                     </div>

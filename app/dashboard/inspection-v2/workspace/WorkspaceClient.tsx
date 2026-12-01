@@ -5109,7 +5109,14 @@ function V10PreviewLayout() {
           const t = parseClientDate(m.movement_time || m.event_time || m.timestamp || 0).getTime();
 
           const isLaunch = type.includes("launched") || type.includes("left surface") || type.includes("deployed");
-          const isPauseOrEnd = type.includes("tms") || type.includes("recovered") || type.includes("arrived surface") || type.includes("off hire");
+          const isPauseOrEnd =
+            type.includes("tms") ||
+            type.includes("recovered") ||
+            type.includes("arrived surface") ||
+            type.includes("bell on surface") ||
+            type.includes("bell_at_surface") ||
+            type.includes("tup complete") ||
+            type.includes("off hire");
 
           if (isLaunch) {
             segmentStartMs = t;
@@ -5451,6 +5458,9 @@ function V10PreviewLayout() {
           const type = (m.activity || m.movement_type || "").toLowerCase();
           return (
             type.includes("arrived surface") ||
+            type.includes("bell on surface") ||
+            type.includes("bell_at_surface") ||
+            type.includes("tup complete") ||
             type.includes("recovered") ||
             type.includes("back to surface") ||
             type === "back_to_surface" ||
@@ -5459,7 +5469,7 @@ function V10PreviewLayout() {
         });
         
         const endTime = inspMethod === "DIVING" 
-          ? (recoveryEvent?.timestamp || recoveryEvent?.event_time) 
+          ? (recoveryEvent?.movement_time || recoveryEvent?.timestamp || recoveryEvent?.event_time) 
           : (recoveryEvent?.movement_time || recoveryEvent?.event_time);
           
         setDiveEndTime(endTime || null);
@@ -7569,6 +7579,9 @@ function V10PreviewLayout() {
       }
       if (
         actionLabel.toLowerCase().includes("arrived surface") ||
+        actionLabel.toLowerCase().includes("bell on surface") ||
+        actionLabel.toLowerCase().includes("bell_at_surface") ||
+        actionLabel.toLowerCase().includes("tup complete") ||
         actionLabel.toLowerCase().includes("recovered") ||
         actionLabel.toLowerCase().includes("off hire")
       )
@@ -7588,6 +7601,16 @@ function V10PreviewLayout() {
         ].includes(actionLabel)
       ) {
         await supabase.from(jobTable).update({ status: "COMPLETED" }).eq(mvtCol, depJobId);
+        setActiveDep((prev: any) =>
+          prev ? { ...prev, raw: { ...prev.raw, status: "COMPLETED" } } : prev
+        );
+        setDeployments((prev: any[]) =>
+          prev.map((d: any) =>
+            String(d.id) === String(activeDep?.id)
+              ? { ...d, raw: { ...d.raw, status: "COMPLETED" } }
+              : d
+          )
+        );
       }
 
       // Check if we need to alert or auto-stop video recording
