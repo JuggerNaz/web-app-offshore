@@ -3,6 +3,7 @@ import autoTable from "jspdf-autotable";
 import { format, min, max } from "date-fns";
 import { loadLogoWithTransparency, drawLogo, draw3SectionHeader, applyWatermarkAndSignaturesGlobal, formatPdfDate, normalizeReportRecords, getInspectionDateRange, formatReportFindingText, applyRecordCellStyling, REPORT_FOOTER_APP_TEXT } from "./shared-logo";
 import { createClient } from "@/utils/supabase/client";
+import { resolveRiserSketchGeometry, isRiserBendRecord } from "./riser-sketch-helpers";
 
 interface CompanySettings {
     company_name?: string;
@@ -358,22 +359,20 @@ export const generateROVRRISIReport = async (
             const dX = margin + gW + 4;
             const isPF = config.printFriendly;
 
-            // --- Elev Processing ---
-            const rMeta = riser?.metadata || {};
-            const designStart = parseFloat(rMeta.start_elevation ?? rMeta.start_elev ?? 5);
-            const designEnd = parseFloat(rMeta.end_elevation ?? rMeta.end_elev ?? platformDepth);
-            
-            const suspRec = recordsInGroup.find(r => r.inspection_data?.suspension_gap || r.description?.toLowerCase().includes('suspension'));
-            const suspGap = suspRec ? parseFloat(suspRec.inspection_data?.suspension_gap || 0) : 0;
-            const mudTouchDist = suspRec ? parseFloat(suspRec.inspection_data?.mud_touch_distance || 15) : 0;
+            // --- Elev Processing (uses Riser elv_2 / lowest elevation & Riser Bend data if specified) ---
+            const geom = resolveRiserSketchGeometry(riser, recordsInGroup, platformDepth);
+            const designStart = geom.designStart;
+            const designEnd = geom.seabedElev;
+            const suspGap = geom.suspGap;
+            const mudTouchDist = geom.mudTouchDist;
 
             const rWidth = 8; const bRadius = 10;
-            const bottomElev = designEnd;
-            const mudlineElev = designEnd - suspGap;
+            const bottomElev = geom.seabedElev;
+            const mudlineElev = geom.mudlineElev;
 
-            const sMax = Math.max(designStart + 2, 5);
-            const sMin = Math.min(mudlineElev - 10, -40);
-            const eRange = sMax - sMin;
+            const sMax = geom.sMax;
+            const sMin = geom.sMin;
+            const eRange = geom.eRange;
 
             const gTopY = currentY + 15;
             const gMudlineY = gTopY + 115;
@@ -390,10 +389,10 @@ export const generateROVRRISIReport = async (
 
             const pipeCenterX = gX + (gW * 0.38);
             const cX = pipeCenterX;
-            const pipeY = eToY(bottomElev); 
-            const mudY = eToY(mudlineElev) + (rWidth / 2);
+            const mudY = eToY(mudlineElev);
+            const pipeY = eToY(geom.pipeElev) - (rWidth / 2);
             const isStraight = rType === 'I';
-            const bY = isStraight ? pipeY : eToY(bottomElev + bRadius);
+            const bY = isStraight ? pipeY : Math.min(pipeY - 4, eToY(geom.bendTopElev));
 
             // 1. Sea Level Line (0m)
             if (sMax >= 0 && sMin <= 0) {
@@ -487,26 +486,46 @@ export const generateROVRRISIReport = async (
                 doc.line(cX + rx, pipeBottomY, rightTermLineEnd, pipeBottomY);
                 doc.text("TERMINATOR GRILL", rightTermLineEnd + 1, pipeBottomY + 1.2);
             } else {
-                drawP(cX, eToY(designStart), cX, bY, true);
-                const endX = cX + bRadius; 
-                if (!isStraight) {
-                    const drawC = (color: [number, number, number], width: number, off: number) => {
-                        const segs = 20; let lx = cX + off; let ly = bY;
-                        const cx = cX + off; const cy = bY; const ex = endX; const ey = pipeY + off;
-                        doc.setDrawColor(...color); doc.setLineWidth(width);
+                const endX = cX + bRadius;
+                const drawPipeline = (rType as string) !== 'J' && (rType as string) !== 'I';
+                const pipeEndX = Math.min(gX + gW - 4, endX + 25);
+                const topY = eToY(designStart);
+
+                // Draw each shading layer continuously (vertical -> bend -> horizontal) so there is zero seam at the bend joint
+                const drawContinuousLayer = (color: [number, number, number], width: number, off: number) => {
+                    doc.setDrawColor(...color);
+                    doc.setLineWidth(width);
+                    doc.setLineCap('butt');
+                    // 1. Vertical segment
+                    doc.line(cX + off, topY, cX + off, bY);
+                    // 2. Smooth 90° bend segment
+                    if (!isStraight) {
+                        const segs = 28;
+                        const p0x = cX + off; const p0y = bY;
+                        const p1x = cX + off; const p1y = pipeY + off;
+                        const p2x = endX;     const p2y = pipeY + off;
+                        let lx = p0x; let ly = p0y;
+                        doc.setLineCap('round');
                         for (let j = 1; j <= segs; j++) {
                             const t = j / segs;
-                            const tx = Math.pow(1 - t, 2) * cx + 2 * (1 - t) * t * cx + Math.pow(t, 2) * ex;
-                            const ty = Math.pow(1 - t, 2) * cy + 2 * (1 - t) * t * ey + Math.pow(t, 2) * ey;
+                            const tx = Math.pow(1 - t, 2) * p0x + 2 * (1 - t) * t * p1x + Math.pow(t, 2) * p2x;
+                            const ty = Math.pow(1 - t, 2) * p0y + 2 * (1 - t) * t * p1y + Math.pow(t, 2) * p2y;
                             doc.line(lx, ly, tx, ty); lx = tx; ly = ty;
                         }
-                    };
-                    drawC([120, 130, 150], rWidth, 0); drawC([160, 175, 195], rWidth * 0.7, 0); drawC([220, 230, 240], rWidth * 0.2, -rWidth * 0.15);
-                }
-                if ((rType as string) !== 'J' && (rType as string) !== 'I') {
-                    const pipeEndX = Math.min(gX + gW - 4, endX + 25);
-                    drawP(endX, pipeY, pipeEndX, pipeY, false);
-                    doc.setFontSize(5); doc.setTextColor(120, 130, 150); doc.text("PIPELINE", Math.min(endX + 6, gX + gW - 14), pipeY + 6);
+                        doc.setLineCap('butt');
+                    }
+                    // 3. Horizontal pipeline segment
+                    if (drawPipeline) {
+                        doc.line(endX, pipeY + off, pipeEndX, pipeY + off);
+                    }
+                };
+
+                drawContinuousLayer([120, 130, 150], rWidth, 0);
+                drawContinuousLayer([160, 175, 195], rWidth * 0.7, 0);
+                drawContinuousLayer([220, 230, 240], rWidth * 0.22, -rWidth * 0.15);
+
+                if (drawPipeline) {
+                    doc.setFontSize(5); doc.setTextColor(120, 130, 150); doc.text("PIPELINE", Math.min(endX + 6, gX + gW - 14), pipeY + (rWidth / 2) + 3.5);
                 }
             }
 
@@ -534,12 +553,30 @@ export const generateROVRRISIReport = async (
             const drawnElevations = new Set<string>();
             sortedForDrawing.forEach(r => {
                 const c = r.structure_components || {}; const d = r.inspection_data || {};
-                const el = parseFloat(r.elevation ?? d.elevation); if (isNaN(el)) return;
-                const py = eToY(el);
+                const isBend = !isStraight && isRiserBendRecord(r);
+                const rawEl = parseFloat(r.elevation ?? d.elevation);
+                if (isNaN(rawEl) && !isBend) return;
+                const el = isNaN(rawEl) ? geom.bendTopElev : rawEl;
                 const isA = r.has_anomaly || (r.insp_anomalies && r.insp_anomalies.length > 0);
                 const col = isA ? colors.anomaly : colors.navy;
                 const isClamp = c.code === 'CL' || d.clamp_type || c.q_id?.includes('SUPP') || c.q_id?.includes('CLP') || (c.name || '').toLowerCase().includes('clamp');
                 const elevKey = el.toFixed(1);
+
+                if (isBend && !isClamp) {
+                    // Plot Riser Bend marker right on the midpoint of the bend curve (t = 0.5)
+                    const bendMidX = 0.25 * cX + 0.5 * cX + 0.25 * (cX + bRadius);
+                    const bendMidY = 0.25 * bY + 0.5 * pipeY + 0.25 * pipeY;
+                    doc.setFillColor(...col); doc.circle(bendMidX, bendMidY, 1.6, 'F');
+                    doc.setDrawColor(...col); doc.setLineWidth(0.2);
+                    const lblX = Math.min(bendMidX + 6, gX + gW - 22);
+                    doc.line(bendMidX + 1.5, bendMidY, lblX, bendMidY - 2);
+                    doc.setFontSize(5.2); doc.setTextColor(...col); doc.setFont("helvetica", "bold");
+                    const bendLabel = isNaN(rawEl) ? "RISER BEND" : `BEND (${rawEl.toFixed(1)}m)`;
+                    doc.text(bendLabel, lblX + 1, bendMidY - 1);
+                    return;
+                }
+
+                const py = eToY(el);
 
                 if (isClamp) {
                     const cw = rWidth + 4; const ch = 2.8; const fw = 1.4;

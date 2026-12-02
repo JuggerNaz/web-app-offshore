@@ -36,12 +36,12 @@ export const GET = withAuth(
       .maybeSingle();
 
     const { data: elevations } = await (supabase as any)
-      .from("platform_elevation")
+      .from("str_elv")
       .select("*")
       .eq("plat_id", structureIdNum);
 
     const { data: faces } = await (supabase as any)
-      .from("platform_faces")
+      .from("str_faces")
       .select("*")
       .eq("plat_id", structureIdNum);
 
@@ -76,12 +76,28 @@ export const GET = withAuth(
 
     const rawComponents = await fetchAllRawComponents(supabase, structureIdNum);
 
-    // 2. Try fetching from webapp_3d database table first
-    // 2. Try fetching from webapp_3d database table first
-    const { data: webapp3d, error } = await (adminSupabase as any)
-      .from("webapp_3d")
-      .select("*")
-      .eq("structure_id", structureIdNum);
+    // 2. Try fetching from webapp_3d database table first (paginated so structures with >1000 rows are never truncated)
+    async function fetchAllWebapp3d(supabaseClient: any, platId: number) {
+      let allRows: any[] = [];
+      let page = 0;
+      const pageSize = 1000;
+      while (true) {
+        const from = page * pageSize;
+        const to = from + pageSize - 1;
+        const { data, error } = await (supabaseClient as any)
+          .from("webapp_3d")
+          .select("*")
+          .eq("structure_id", platId)
+          .range(from, to);
+        if (error || !data || data.length === 0) break;
+        allRows = allRows.concat(data);
+        if (data.length < pageSize) break;
+        page++;
+      }
+      return allRows;
+    }
+
+    const webapp3d = await fetchAllWebapp3d(adminSupabase, structureIdNum);
 
     let componentsToEnrich: any[] = [];
     let foundationMembers: any[] = [];
@@ -90,7 +106,8 @@ export const GET = withAuth(
     const rawCompMap = new Map<number, any>();
     (rawComponents || []).forEach((c: any) => rawCompMap.set(Number(c.id), c));
 
-    const excludeCodes = ["IT", "FV", "HS", "GP", "PG", "PC", "RC", "RB", "SD", "FA"];
+    // FV (Flood Valve), HS (Hose / Flexible Riser) and RB (Riser Support Beam) are drawn in 3D, so they are no longer excluded
+    const excludeCodes = ["IT", "GP", "PG", "PC", "RC", "SD", "FA"];
     const webapp3dMap = new Map<number, any>();
     if (webapp3d) {
       webapp3d.forEach((w: any) => {
@@ -409,20 +426,19 @@ export const GET = withAuth(
       .map((item: any) => typeof item.component_id === "number" ? item.component_id : parseInt(item.component_id, 10))
       .filter((id: any) => typeof id === "number" && !isNaN(id));
 
-    // 3. Fetch Inspection Records & Anomalies
-    const { data: inspRecords } = componentIds.length > 0
-      ? await (supabase as any)
-          .from("insp_records")
-          .select("component_id, has_anomaly")
-          .in("component_id", componentIds)
-      : { data: [] };
-
-    const { data: anomalies } = componentIds.length > 0
-      ? await (supabase as any)
-          .from("v_anomaly_details")
-          .select("component_id, status")
-          .in("component_id", componentIds)
-      : { data: [] };
+    // 3. Fetch Inspection Records & Anomalies (batched so >1000 component IDs never fail URL length or row limits)
+    const inspRecords: any[] = [];
+    const anomalies: any[] = [];
+    const batchSize = 250;
+    for (let i = 0; i < componentIds.length; i += batchSize) {
+      const batch = componentIds.slice(i, i + batchSize);
+      const [{ data: ir }, { data: an }] = await Promise.all([
+        (supabase as any).from("insp_records").select("component_id, has_anomaly").in("component_id", batch),
+        (supabase as any).from("v_anomaly_details").select("component_id, status").in("component_id", batch),
+      ]);
+      if (ir) inspRecords.push(...ir);
+      if (an) anomalies.push(...an);
+    }
 
     const inspectedSet = new Set();
     const anomalySet = new Set();
@@ -464,7 +480,9 @@ export const GET = withAuth(
     return apiSuccess({
       components: enrichedData,
       foundationMembers,
-      elvMarkers
+      elvMarkers,
+      platformDetails: platformDetails || null,
+      faces: faces || []
     });
   }
 );

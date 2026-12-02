@@ -70,6 +70,7 @@ export default function DiveJobSetupDialog({
 
     const [loading, setLoading] = useState(false);
     const [diveHistory, setDiveHistory] = useState<any[]>([]);
+    const [usedDiveNos, setUsedDiveNos] = useState<Set<string>>(new Set());
 
     useEffect(() => {
         if (!open) return; // Only run when opening
@@ -112,24 +113,28 @@ export default function DiveJobSetupDialog({
         }
     }, [existingJob, open]);
 
-    // AI Treatment: Intelligent Auto-Increment for Dive Number
+    // AI Treatment: Intelligent Auto-Increment for Dive Number (skipping any existing dive_no in DB)
     useEffect(() => {
         if (existingJob || !open || diveHistory.length === 0) return;
 
         // 1. Find the relevant last dive number
-        // We prioritize history of the SAME type to preserve type-specific formatting (e.g. AIR-01 vs SAT-01)
+        // We prioritize history of the SAME type to preserve type-specific formatting (e.g. AIR-01 vs BELL-01)
         // If no same-type history, we fallback to the latest global job to respect global sequencing (e.g. D-01, D-02)
         const sameTypeJobs = diveHistory.filter(j => j.dive_type === formData.dive_type);
         const lastJob = sameTypeJobs.length > 0 ? sameTypeJobs[0] : diveHistory[0];
 
         if (lastJob && lastJob.dive_no) {
-            const nextNo = generateNextDiveNumber(lastJob.dive_no);
-            if (nextNo) {
-                setFormData(prev => ({ ...prev, dive_no: nextNo }));
-                // toast.info(`Auto-generated Dive No: ${nextNo}`);
+            let candidate = generateNextDiveNumber(lastJob.dive_no);
+            let attempts = 0;
+            while (candidate && usedDiveNos.has(candidate.toUpperCase()) && attempts < 500) {
+                candidate = generateNextDiveNumber(candidate);
+                attempts++;
+            }
+            if (candidate) {
+                setFormData(prev => ({ ...prev, dive_no: candidate! }));
             }
         }
-    }, [diveHistory, formData.dive_type, open, existingJob]);
+    }, [diveHistory, usedDiveNos, formData.dive_type, open, existingJob]);
 
     function generateNextDiveNumber(current: string): string | null {
         // Regex to find the LAST numeric sequence in the string
@@ -190,8 +195,18 @@ export default function DiveJobSetupDialog({
             //    query = query.eq("sow_report_no", sowId);
             // }
 
-            const { data, error } = await query;
+            const [{ data, error }, { data: allDiveNosData }] = await Promise.all([
+                query,
+                supabase.from("insp_dive_jobs").select("dive_no"),
+            ]);
             if (error) throw error;
+
+            const usedSet = new Set<string>(
+                (allDiveNosData || [])
+                    .map((r: any) => String(r.dive_no || "").trim().toUpperCase())
+                    .filter(Boolean)
+            );
+            setUsedDiveNos(usedSet);
 
             if (data && data.length > 0) {
                 setDiveHistory(data); // Store for Auto-Increment logic
@@ -649,8 +664,6 @@ export default function DiveJobSetupDialog({
                                 <SelectContent>
                                     <SelectItem value="AIR">Air Dive</SelectItem>
                                     <SelectItem value="BELL">Bell Dive</SelectItem>
-                                    <SelectItem value="SATURATION">Saturation Dive</SelectItem>
-                                    <SelectItem value="SCUBA">SCUBA</SelectItem>
                                 </SelectContent>
                             </Select>
                         </div>

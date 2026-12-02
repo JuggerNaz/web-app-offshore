@@ -77,6 +77,31 @@ export const GET = withTenant(async (request, { companyId }) => {
       return !(md.del === 1 || md.del === "1" || md.del === true || md.status === "archived" || md.status === "deleted");
     });
 
+    // Also include any Riser components associated with this pipeline structure
+    try {
+      const { data: assocRisers } = await (supabase as any)
+        .from("structure_components")
+        .select("id, q_id, id_no, code, comp_id, metadata, is_deleted")
+        .or("code.ilike.RS,code.ilike.rs")
+        .or("is_deleted.is.null,is_deleted.eq.false");
+
+      if (assocRisers && assocRisers.length > 0) {
+        assocRisers.forEach((r: any) => {
+          let md: any = r.metadata;
+          if (typeof md === "string") {
+            try { md = JSON.parse(md); } catch { md = {}; }
+          }
+          if (md && (Number(md.associated_pipeline_id) === structure_id || String(md.associated_pipeline_id) === String(structure_id))) {
+            if (!rawComps.some((c: any) => c.id === r.id)) {
+              rawComps.push(r);
+            }
+          }
+        });
+      }
+    } catch (riserErr) {
+      console.warn("Could not query associated risers in workspace-components:", riserErr);
+    }
+
     // 4. Fetch SOW Items if SOW exists
     let sowItems: any[] = [];
     const sowId = sowRes.data?.id;
@@ -184,6 +209,53 @@ export const GET = withTenant(async (request, { companyId }) => {
             status: realStatus,
             count: finalCount,
             recordCount: finalCount,
+          });
+        }
+      }
+    });
+
+    // 6b. Also include any recorded inspection types from insp_records that were not in u_sow_items
+    (recsRes.data || []).forEach((r: any) => {
+      const rCode = String(r.inspection_type_code || "").trim().toUpperCase();
+      if (!rCode) return;
+
+      let matchingComp: any = null;
+      if (r.component_id) {
+        matchingComp = compById.get(r.component_id);
+      }
+      if (!matchingComp && r.component_qid) {
+        matchingComp = compByQid.get(String(r.component_qid).trim().toUpperCase());
+      }
+      if (matchingComp) {
+        if (!assignedCompsMap.has(matchingComp.id)) {
+          assignedCompsMap.set(matchingComp.id, []);
+        }
+        const existingTasks = assignedCompsMap.get(matchingComp.id)!;
+        const alreadyExists = existingTasks.some(
+          (t) => String(t.code).trim().toUpperCase() === rCode
+        );
+
+        if (!alreadyExists) {
+          const cQidUpper = String(matchingComp.q_id || matchingComp.name || "").trim().toUpperCase();
+          const dynKey1 = `${matchingComp.id}_${rCode}`;
+          const dynKey3 = cQidUpper ? `${cQidUpper}_${rCode}` : "";
+
+          const realStatus =
+            trueStatusMap.get(dynKey1) ||
+            (dynKey3 ? trueStatusMap.get(dynKey3) : undefined) ||
+            "completed";
+
+          const recCount = Math.max(
+            recordCountMap.get(dynKey1) || 0,
+            dynKey3 ? (recordCountMap.get(dynKey3) || 0) : 0,
+            1
+          );
+
+          existingTasks.push({
+            code: rCode,
+            status: realStatus,
+            count: recCount,
+            recordCount: recCount,
           });
         }
       }

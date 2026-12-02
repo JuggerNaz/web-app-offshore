@@ -2,6 +2,7 @@ import { jsPDF } from "jspdf";
 import autoTable from "jspdf-autotable";
 import { format, min, max } from "date-fns";
 import { createClient } from "@/utils/supabase/client";
+import { resolveRiserSketchGeometry, isRiserBendRecord } from "./riser-sketch-helpers";
 import { loadLogoWithTransparency, drawLogo, draw3SectionHeader, applyWatermarkAndSignaturesGlobal, formatPdfDate, normalizeReportRecords, formatReportFindingText, applyRecordCellStyling, REPORT_FOOTER_APP_TEXT } from "./shared-logo";
 
 interface CompanySettings {
@@ -73,7 +74,7 @@ export const generateDivingRRISIReport = async (
 
         // Fetch all components to build parent component lookup registry
         const effectiveStructureId = config.structureId || records.find(r => r.structure_id)?.structure_id;
-        const { data: allComps } = effectiveStructureId 
+        const { data: allComps } = effectiveStructureId
             ? await supabase.from('structure_components').select('id, q_id, code, metadata').eq('structure_id', effectiveStructureId)
             : { data: null };
 
@@ -210,7 +211,7 @@ export const generateDivingRRISIReport = async (
             if (bestMatchOriginal) return bestMatchOriginal;
 
             // F) Fallback prefix check & regex pattern matching (only when no registered parent QID matched)
-            const isMatchPrefix = qidUpper.startsWith(targetPrefix) || 
+            const isMatchPrefix = qidUpper.startsWith(targetPrefix) ||
                 (targetPrefix === 'R' && qidUpper.startsWith('RIS')) ||
                 (targetPrefix === 'J' && qidUpper.startsWith('JT')) ||
                 (targetPrefix === 'I' && qidUpper.startsWith('IT'));
@@ -239,6 +240,10 @@ export const generateDivingRRISIReport = async (
         const filteredRecords: any[] = [];
 
         records.forEach(r => {
+            // Exclude BSINS (Bolted Support Inspection) records from Diving Riser reports
+            const inspCode = String(r.inspection_type?.code || r.inspection_type_code || '').toUpperCase().trim();
+            if (inspCode === 'BSINS') return;
+
             const pQid = getParentQid(r);
             if (pQid) {
                 if (!risersMap.has(pQid)) {
@@ -291,10 +296,10 @@ export const generateDivingRRISIReport = async (
         let companyLogo: any = null;
         let contractorLogo: any = null;
         if (companySettings.logo_url) {
-            try { companyLogo = await loadLogoWithTransparency(companySettings.logo_url); } catch (_) {}
+            try { companyLogo = await loadLogoWithTransparency(companySettings.logo_url); } catch (_) { }
         }
         if (headerData.contractorLogoUrl) {
-            try { contractorLogo = await loadLogoWithTransparency(headerData.contractorLogoUrl); } catch (_) {}
+            try { contractorLogo = await loadLogoWithTransparency(headerData.contractorLogoUrl); } catch (_) { }
         }
 
         let startDate: Date | null = null;
@@ -306,7 +311,7 @@ export const generateDivingRRISIReport = async (
                 endDate = max(dates);
             }
         }
-        const dateRangeStr = startDate && endDate 
+        const dateRangeStr = startDate && endDate
             ? `${format(startDate, 'dd MMM yyyy')} to ${format(endDate, 'dd MMM yyyy')}`
             : 'N/A';
 
@@ -333,13 +338,13 @@ export const generateDivingRRISIReport = async (
             const tableY = y;
             const colW = contentWidth / 2;
             const isPF = config.printFriendly;
-            
+
             const drawBox = (label: string, value: string, x: number, w: number, ty: number) => {
                 d.setDrawColor(...colors.border);
-                d.setLineWidth(0.2); 
+                d.setLineWidth(0.2);
                 if (!isPF) d.setFillColor(...colors.lightGray);
-                d.rect(x, ty, w, rowH, config?.printFriendly ? 'S' : 'FD'); 
-                
+                d.rect(x, ty, w, rowH, config?.printFriendly ? 'S' : 'FD');
+
                 d.setTextColor(...colors.text); d.setFontSize(7.5); d.setFont("helvetica", "bold");
                 d.text(label, x + 3, ty + 4.8); d.setFont("helvetica", "normal");
                 d.text(String(value), x + 36, ty + 4.8);
@@ -353,7 +358,7 @@ export const generateDivingRRISIReport = async (
             d.setDrawColor(...colors.darkBorder);
             d.setLineWidth(0.3);
             d.rect(margin, tableY, contentWidth, rowH * 2, 'S');
-            
+
             return tableY + (rowH * 2) + 5;
         };
 
@@ -387,7 +392,7 @@ export const generateDivingRRISIReport = async (
                 data.cp_readings.forEach((c: any, i: number) => {
                     if (c != null && String(c).trim() !== '') {
                         readings.push(`${c} mV`);
-                        details.push(`CP #${i+1}: ${c}mV`);
+                        details.push(`CP #${i + 1}: ${c}mV`);
                     }
                 });
             }
@@ -421,7 +426,7 @@ export const generateDivingRRISIReport = async (
                 data.ut_readings.forEach((u: any, i: number) => {
                     if (u != null && String(u).trim() !== '') {
                         readings.push(`${u} mm`);
-                        details.push(`UT #${i+1}: ${u}mm`);
+                        details.push(`UT #${i + 1}: ${u}mm`);
                     }
                 });
             }
@@ -473,7 +478,7 @@ export const generateDivingRRISIReport = async (
             // ── Draw Graphical Diagram Sketch with Bottom Bend ─────────────────
             const drawRiserSketch = (d: jsPDF, sx: number, sy: number, sw: number, recordsInGroup: any[]) => {
                 const isPF = config.printFriendly;
-                
+
                 // Panel Border
                 d.setDrawColor(...colors.darkBorder); d.setLineWidth(0.3);
                 d.setFillColor(config?.printFriendly ? 255 : 252, config?.printFriendly ? 255 : 253, config?.printFriendly ? 255 : 254);
@@ -482,33 +487,36 @@ export const generateDivingRRISIReport = async (
                 d.setFontSize(7.5); d.setFont("helvetica", "bold"); d.setTextColor(...colors.navy);
                 d.text(`${typeConfig.sketchTitle} (${parentQid})`, sx + (sw / 2), sy + 5, { align: 'center' });
 
-                // Scale bounds & Elevation processing
-                const elevs = recordsInGroup.map(r => parseFloat(r.elevation ?? r.verification_depth ?? r.inspection_data?.verification_depth ?? r.inspection_data?.elevation ?? 0)).filter(e => !isNaN(e));
-                const maxElev = elevs.length > 0 ? Math.max(...elevs, 5) : 5;
-                const minElev = elevs.length > 0 ? Math.min(...elevs, platformDepth - 5) : platformDepth;
+                // Look up parent Riser component from allComps / compRegistry so its elv_1 / elv_2 metadata is always used
+                const parentQidUpper = String(parentQid || '').trim().toUpperCase();
+                const parentComp =
+                    (allComps || []).find((c: any) => String(c.q_id || '').trim().toUpperCase() === parentQidUpper) ||
+                    Array.from(compRegistry.values()).find((c: any) => String(c.q_id || '').trim().toUpperCase() === parentQidUpper) ||
+                    null;
 
-                const suspRec = recordsInGroup.find(r => r.inspection_data?.suspension_gap || r.description?.toLowerCase().includes('suspension'));
-                const suspGap = suspRec ? parseFloat(suspRec.inspection_data?.suspension_gap || 0) : 0;
-                const mudTouchDist = suspRec ? parseFloat(suspRec.inspection_data?.mud_touch_distance || 15) : 0;
+                // Scale bounds & Elevation processing (uses Riser elv_2 / lowest elevation & Riser Bend data if specified)
+                const geom = resolveRiserSketchGeometry(parentComp, recordsInGroup, platformDepth);
+                const suspGap = geom.suspGap;
+                const mudTouchDist = geom.mudTouchDist;
 
                 const rWidth = 8;
                 const bRadius = 10;
-                const bottomElev = platformDepth;
-                const mudlineElev = platformDepth - suspGap;
+                const bottomElev = geom.seabedElev;
+                const mudlineElev = geom.mudlineElev;
 
-                const sMax = Math.max(maxElev + 2, 5);
-                const sMin = Math.min(mudlineElev - 10, -40);
-                const eRange = sMax - sMin;
+                const sMax = geom.sMax;
+                const sMin = geom.sMin;
+                const eRange = geom.eRange;
 
                 const gTopY = sy + 15;
                 const gMudlineY = gTopY + 115;
                 const elevToY = (elev: number) => gTopY + ((sMax - elev) / eRange) * (gMudlineY - gTopY);
 
                 const pipeCenterX = sx + (sw * 0.38);
-                const pipeY = elevToY(bottomElev);
-                const mudY = elevToY(mudlineElev) + (rWidth / 2);
+                const mudY = elevToY(mudlineElev);
+                const pipeY = elevToY(geom.pipeElev) - (rWidth / 2);
                 const isITube = targetPrefix === 'I';
-                const bY = isITube ? pipeY : elevToY(bottomElev + bRadius);
+                const bY = isITube ? pipeY : Math.min(pipeY - 4, elevToY(geom.bendTopElev));
 
                 // 1. Sea Level Line (0m)
                 if (sMax >= 0 && sMin <= 0) {
@@ -519,12 +527,12 @@ export const generateDivingRRISIReport = async (
                     d.text("SEA LEVEL (0.00m)", sx + 12, seaY - 1.5);
                 }
 
-                // 2. Seabed Mudline Line
+                // 2. Seabed Mudline Line (aligned directly to Riser lowest elevation / elv_2)
                 d.setDrawColor(...colors.mudline); d.setLineWidth(1.2);
                 if (suspGap === 0) {
                     d.line(sx + 11, mudY, sx + sw - 2, mudY);
                     d.setFontSize(5); d.setTextColor(...colors.mudline); d.setFont("helvetica", "bold");
-                    d.text(`SEABED (${platformDepth.toFixed(1)}m)`, sx + 12, mudY - 1.5);
+                    d.text(`SEABED (${bottomElev.toFixed(1)}m)`, sx + 12, mudY - 1.5);
                 } else {
                     const startMudY = mudY;
                     const endMudY = pipeY + (rWidth / 2);
@@ -542,7 +550,7 @@ export const generateDivingRRISIReport = async (
                     d.line(lx, ly, sx + sw - 2, ly);
                     d.setFontSize(5); d.setTextColor(...colors.mudline); d.setFont("helvetica", "bold");
                     d.text(`SUSPENSION (${suspGap}m)`, pipeCenterX, startMudY + 4, { align: 'center' });
-                    d.text(`SEABED (${platformDepth.toFixed(1)}m)`, sx + 12, startMudY - 1.5);
+                    d.text(`SEABED (${bottomElev.toFixed(1)}m)`, sx + 12, startMudY - 1.5);
                 }
 
                 // Helper pipe cylinder renderer
@@ -569,13 +577,13 @@ export const generateDivingRRISIReport = async (
 
                     if (foundElv2 != null) {
                         itubeEndElev = foundElv2;
-                    } else if (elevs.length > 0) {
-                        itubeEndElev = Math.min(...elevs);
+                    } else {
+                        itubeEndElev = geom.seabedElev;
                     }
 
                     const pipeTopY = elevToY(sMax);
                     const pipeBottomY = elevToY(itubeEndElev);
-                    
+
                     // Draw vertical straight pipe
                     drawPipeSegment(pipeCenterX, pipeTopY, pipeCenterX, pipeBottomY);
 
@@ -614,42 +622,42 @@ export const generateDivingRRISIReport = async (
                     d.line(pipeCenterX + rx, pipeBottomY, rightTermLineEnd, pipeBottomY);
                     d.text("TERMINATOR GRILL", rightTermLineEnd + 1, pipeBottomY + 1.2);
                 } else {
-                    // Vertical Riser down to bY (which is bRadius meters above bottomElev)
-                    const pipeTopY = elevToY(sMax);
-                    drawPipeSegment(pipeCenterX, pipeTopY, pipeCenterX, bY);
-
+                    // Draw each shading layer continuously (vertical -> bend -> horizontal) so there is zero seam at the bend joint
+                    const pipeTopY = elevToY(geom.designStart);
                     const bendEndX = pipeCenterX + bRadius;
+                    const pipeRightX = Math.min(sx + sw - 4, bendEndX + 25);
 
-                    const drawCurveSegment = (color: [number, number, number], width: number, offset: number) => {
-                        const segs = 20;
-                        let lx = pipeCenterX + offset;
-                        let ly = bY;
-                        const cx = pipeCenterX + offset;
-                        const cy = bY;
-                        const ex = bendEndX;
-                        const ey = pipeY + offset;
-                        d.setDrawColor(...color); d.setLineWidth(width);
+                    const drawContinuousLayer = (color: [number, number, number], width: number, offset: number) => {
+                        d.setDrawColor(...color);
+                        d.setLineWidth(width);
+                        d.setLineCap('butt');
+                        // 1. Vertical Riser
+                        d.line(pipeCenterX + offset, pipeTopY, pipeCenterX + offset, bY);
+                        // 2. Smooth 90° Bend
+                        const segs = 28;
+                        const p0x = pipeCenterX + offset; const p0y = bY;
+                        const p1x = pipeCenterX + offset; const p1y = pipeY + offset;
+                        const p2x = bendEndX; const p2y = pipeY + offset;
+                        let lx = p0x; let ly = p0y;
+                        d.setLineCap('round');
                         for (let j = 1; j <= segs; j++) {
                             const t = j / segs;
-                            const tx = Math.pow(1 - t, 2) * cx + 2 * (1 - t) * t * cx + Math.pow(t, 2) * ex;
-                            const ty = Math.pow(1 - t, 2) * cy + 2 * (1 - t) * t * ey + Math.pow(t, 2) * ey;
+                            const tx = Math.pow(1 - t, 2) * p0x + 2 * (1 - t) * t * p1x + Math.pow(t, 2) * p2x;
+                            const ty = Math.pow(1 - t, 2) * p0y + 2 * (1 - t) * t * p1y + Math.pow(t, 2) * p2y;
                             d.line(lx, ly, tx, ty);
                             lx = tx; ly = ty;
                         }
+                        d.setLineCap('butt');
+                        // 3. Horizontal Pipeline sitting on the seabed
+                        d.line(bendEndX, pipeY + offset, pipeRightX, pipeY + offset);
                     };
 
-                    drawCurveSegment([120, 130, 150], rWidth, 0);
-                    drawCurveSegment([160, 175, 195], rWidth * 0.7, 0);
-                    drawCurveSegment([220, 230, 240], rWidth * 0.25, -rWidth * 0.15);
-
-                    // Horizontal Pipeline extending right sitting on the seabed
-                    const pipeRightX = Math.min(sx + sw - 4, bendEndX + 25);
-                    d.setLineWidth(rWidth); d.setDrawColor(120, 130, 150); d.line(bendEndX, pipeY, pipeRightX, pipeY);
-                    d.setLineWidth(rWidth * 0.7); d.setDrawColor(160, 175, 195); d.line(bendEndX, pipeY, pipeRightX, pipeY);
-                    d.setLineWidth(rWidth * 0.25); d.setDrawColor(220, 230, 240); d.line(bendEndX, pipeY - rWidth * 0.15, pipeRightX, pipeY - rWidth * 0.15);
+                    drawContinuousLayer([120, 130, 150], rWidth, 0);
+                    drawContinuousLayer([160, 175, 195], rWidth * 0.7, 0);
+                    drawContinuousLayer([220, 230, 240], rWidth * 0.25, -rWidth * 0.15);
 
                     d.setFontSize(5); d.setTextColor(100, 115, 130); d.setFont("helvetica", "bold");
-                    d.text("PIPELINE", Math.min(bendEndX + 6, sx + sw - 14), pipeY + 6);
+                    d.text("PIPELINE", Math.min(bendEndX + 6, sx + sw - 14), pipeY + (rWidth / 2) + 3.5);
                 }
 
                 // 5. Elevation Scale Ticks on Far Left
@@ -684,46 +692,63 @@ export const generateDivingRRISIReport = async (
                     const qid = (c.q_id || r.q_id || r.component_qid || '').toUpperCase();
                     const compCode = (c.code || r.component_code || '').toUpperCase();
                     const inspData = r.inspection_data || {};
+                    const isBend = !isITube && isRiserBendRecord(r);
                     const elevRaw = r.elevation ?? r.verification_depth ?? inspData.verification_depth ?? inspData.elevation ?? inspData.depth ?? null;
-                    if (elevRaw == null || isNaN(parseFloat(String(elevRaw)))) return;
-                    const elev = parseFloat(elevRaw);
-                    const py = elevToY(elev);
-                    if (py < gTopY || py > gMudlineY + 15) return;
+                    const parsedElev = elevRaw != null && !isNaN(parseFloat(String(elevRaw))) ? parseFloat(String(elevRaw)) : NaN;
+                    if (isNaN(parsedElev) && !isBend) return;
+                    const elev = isNaN(parsedElev) ? geom.bendTopElev : parsedElev;
 
                     const linkedAnom = r.insp_anomalies && r.insp_anomalies.length > 0 ? r.insp_anomalies[0] : null;
                     const isAnomaly = r.has_anomaly || !!linkedAnom || (r.description && r.description.toLowerCase().includes('anomaly'));
                     const markerColor = isAnomaly ? colors.anomaly : colors.navy;
 
-                    const isClamp = compCode === 'CL' || compCode === 'CLP' || compCode === 'CLAMP' || 
-                                    qid.includes('CLP') || qid.includes('CLAMP') || qid.includes('SUPP') || 
-                                    (r.description && r.description.toLowerCase().includes('clamp'));
+                    const isClamp = compCode === 'CL' || compCode === 'CLP' || compCode === 'CLAMP' ||
+                        qid.includes('CLP') || qid.includes('CLAMP') || qid.includes('SUPP') ||
+                        (r.description && r.description.toLowerCase().includes('clamp'));
+
+                    if (isBend && !isClamp) {
+                        const bendMidX = 0.25 * pipeCenterX + 0.5 * pipeCenterX + 0.25 * (pipeCenterX + bRadius);
+                        const bendMidY = 0.25 * bY + 0.5 * pipeY + 0.25 * pipeY;
+                        d.setFillColor(...markerColor);
+                        d.circle(bendMidX, bendMidY, 1.6, 'F');
+                        d.setDrawColor(...markerColor); d.setLineWidth(0.2);
+                        const lblX = Math.min(bendMidX + 6, sx + sw - 22);
+                        d.line(bendMidX + 1.5, bendMidY, lblX, bendMidY - 2);
+                        d.setFontSize(5.2); d.setTextColor(...markerColor); d.setFont("helvetica", "bold");
+                        const bendLabel = isNaN(parsedElev) ? "RISER BEND" : `BEND (${parsedElev.toFixed(1)}m)`;
+                        d.text(bendLabel, lblX + 1, bendMidY - 1);
+                        return;
+                    }
+
+                    const py = elevToY(elev);
+                    if (py < gTopY || py > gMudlineY + 15) return;
                     const elevKey = elev.toFixed(1);
 
                     if (isClamp) {
                         // Clamp Shape: Bracket rectangle with bolt ears
                         const cw = rWidth + 4; const ch = 2.8; const fw = 1.4;
                         d.setFillColor(255, 255, 255);
-                        d.rect(pipeCenterX - cw/2, py - ch/2, cw, ch, 'F');
+                        d.rect(pipeCenterX - cw / 2, py - ch / 2, cw, ch, 'F');
                         d.setDrawColor(...colors.navy); d.setLineWidth(0.5);
-                        d.rect(pipeCenterX - cw/2, py - ch/2, cw, ch, 'S');
+                        d.rect(pipeCenterX - cw / 2, py - ch / 2, cw, ch, 'S');
 
                         // Left & Right bolt ears
-                        d.rect(pipeCenterX - cw/2 - fw, py - 0.7, fw, 1.4, 'S');
-                        d.rect(pipeCenterX + cw/2, py - 0.7, fw, 1.4, 'S');
+                        d.rect(pipeCenterX - cw / 2 - fw, py - 0.7, fw, 1.4, 'S');
+                        d.rect(pipeCenterX + cw / 2, py - 0.7, fw, 1.4, 'S');
 
                         // Left Side: Elevation Value
                         d.setDrawColor(...colors.navy); d.setLineWidth(0.2);
                         if (!drawnElevations.has(elevKey)) {
                             drawnElevations.add(elevKey);
-                            const leftLineEnd = pipeCenterX - cw/2 - fw - 4;
-                            d.line(pipeCenterX - cw/2 - fw, py, leftLineEnd, py);
+                            const leftLineEnd = pipeCenterX - cw / 2 - fw - 4;
+                            d.line(pipeCenterX - cw / 2 - fw, py, leftLineEnd, py);
                             d.setFontSize(5.5); d.setTextColor(...colors.navy); d.setFont("helvetica", "bold");
                             d.text(`${elev.toFixed(1)}m`, leftLineEnd - 1, py + 1, { align: "right" });
                         }
 
                         // Right Side: Object Name / QID
-                        const rightLineEnd = Math.min(pipeCenterX + cw/2 + fw + 4, sx + sw - 20);
-                        d.line(pipeCenterX + cw/2 + fw, py, rightLineEnd, py);
+                        const rightLineEnd = Math.min(pipeCenterX + cw / 2 + fw + 4, sx + sw - 20);
+                        d.line(pipeCenterX + cw / 2 + fw, py, rightLineEnd, py);
                         d.setFontSize(5.5); d.setTextColor(...colors.navy); d.setFont("helvetica", "bold");
                         let displayQid = c.q_id || r.q_id || 'Clamp';
                         const maxW = (sx + sw - 2) - (rightLineEnd + 1);
@@ -759,13 +784,13 @@ export const generateDivingRRISIReport = async (
             const tableRows = sortedGroupRecords.map((r, idx) => {
                 const itemNo = idx + 1;
                 const qid = r.structure_components?.q_id || r.q_id || r.component_qid || 'N/A';
-                
+
                 const elevRaw = r.elevation ?? r.verification_depth ?? r.inspection_data?.verification_depth ?? r.inspection_data?.elevation ?? null;
                 const elevVal = elevRaw != null && !isNaN(parseFloat(elevRaw)) ? `${parseFloat(elevRaw).toFixed(2)} m` : (elevRaw ? `${elevRaw} m` : 'N/A');
 
-                const diveNo = r.insp_dive_jobs?.job_no || r.insp_dive_jobs?.name || 
-                               r.insp_rov_jobs?.job_no || r.insp_rov_jobs?.name || 
-                               r.dive_job_id || r.rov_job_id || r.inspection_data?.dive_no || 'N/A';
+                const diveNo = r.insp_dive_jobs?.job_no || r.insp_dive_jobs?.name ||
+                    r.insp_rov_jobs?.job_no || r.insp_rov_jobs?.name ||
+                    r.dive_job_id || r.rov_job_id || r.inspection_data?.dive_no || 'N/A';
 
                 const data = r.inspection_data || {};
 
@@ -807,19 +832,19 @@ export const generateDivingRRISIReport = async (
                 ],
                 body: tableRows.map(tr => tr.rowCells),
                 theme: 'grid',
-                headStyles: { 
-                    fillColor: config?.printFriendly ? [255, 255, 255] : colors.navy, 
-                    textColor: config?.printFriendly ? colors.navy : 255, 
-                    fontSize: 7, 
-                    fontStyle: 'bold', 
+                headStyles: {
+                    fillColor: config?.printFriendly ? [255, 255, 255] : colors.navy,
+                    textColor: config?.printFriendly ? colors.navy : 255,
+                    fontSize: 7,
+                    fontStyle: 'bold',
                     halign: 'center',
                     lineWidth: 0.3,
                     lineColor: colors.border
                 },
-                styles: { 
-                    fontSize: 7, 
-                    cellPadding: 2, 
-                    textColor: colors.text, 
+                styles: {
+                    fontSize: 7,
+                    cellPadding: 2,
+                    textColor: colors.text,
                     lineColor: colors.border,
                     lineWidth: 0.2
                 },

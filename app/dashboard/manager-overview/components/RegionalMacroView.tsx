@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useRef, useMemo } from "react";
 import {
     MapPin,
     AlertTriangle,
@@ -12,7 +12,10 @@ import {
     TrendingUp,
     Anchor,
     Compass,
-    Waves
+    Waves,
+    ZoomIn,
+    ZoomOut,
+    RotateCcw
 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
@@ -22,8 +25,12 @@ interface RegionalMacroViewProps {
     kpiData: any;
     predictions: any;
     summaries: any[];
+    selectedFieldId?: string | null;
+    fieldPlatforms?: any[];
+    fieldPipelines?: any[];
     onSelectField: (fieldId: string) => void;
     onSelectPlatform: (structureId: string) => void;
+    onClearField?: () => void;
 }
 
 export function RegionalMacroView({
@@ -31,17 +38,108 @@ export function RegionalMacroView({
     kpiData,
     predictions,
     summaries,
+    selectedFieldId,
+    fieldPlatforms = [],
+    fieldPipelines = [],
     onSelectField,
     onSelectPlatform,
+    onClearField,
 }: RegionalMacroViewProps) {
     const [hoveredField, setHoveredField] = useState<any | null>(null);
     const [selectedBasin, setSelectedBasin] = useState<string>("ALL");
-
-    // Filter fields by basin if selected
-    const displayedFields = gisFields.filter(f => {
-        if (selectedBasin === "ALL") return true;
-        return f.basin === selectedBasin;
+    const [mapZoom, setMapZoom] = useState<number>(1);
+    const [mapCenter, setMapCenter] = useState<{ x: number; y: number }>({ x: 500, y: 300 });
+    const [isDraggingMap, setIsDraggingMap] = useState<boolean>(false);
+    const dragStartRef = useRef<{ clientX: number; clientY: number; centerX: number; centerY: number }>({
+        clientX: 0, clientY: 0, centerX: 500, centerY: 300,
     });
+    const mapContainerRef = useRef<HTMLDivElement | null>(null);
+
+    const vbWidth = 1000 / mapZoom;
+    const vbHeight = 600 / mapZoom;
+    const vbX = Math.max(0, Math.min(1000 - vbWidth, mapCenter.x - vbWidth / 2));
+    const vbY = Math.max(0, Math.min(600 - vbHeight, mapCenter.y - vbHeight / 2));
+
+    const handleZoomIn = () => setMapZoom(z => Math.min(5, Number((z * 1.4).toFixed(2))));
+    const handleZoomOut = () => setMapZoom(z => Math.max(1, Number((z / 1.4).toFixed(2))));
+    const handleResetMap = () => {
+        setMapZoom(1);
+        setMapCenter({ x: 500, y: 300 });
+    };
+
+    const handleMapWheel = (e: React.WheelEvent<HTMLDivElement>) => {
+        e.preventDefault();
+        const factor = e.deltaY < 0 ? 1.18 : 1 / 1.18;
+        setMapZoom(z => Math.max(1, Math.min(5, Number((z * factor).toFixed(2)))));
+    };
+
+    const handleMapMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
+        if (e.button !== 0) return;
+        setIsDraggingMap(true);
+        dragStartRef.current = {
+            clientX: e.clientX,
+            clientY: e.clientY,
+            centerX: vbX + vbWidth / 2,
+            centerY: vbY + vbHeight / 2,
+        };
+    };
+
+    const handleMapMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
+        if (!isDraggingMap || !mapContainerRef.current) return;
+        const rect = mapContainerRef.current.getBoundingClientRect();
+        const scaleX = vbWidth / (rect.width || 1);
+        const scaleY = vbHeight / (rect.height || 1);
+        const dx = (e.clientX - dragStartRef.current.clientX) * scaleX;
+        const dy = (e.clientY - dragStartRef.current.clientY) * scaleY;
+        setMapCenter({
+            x: Math.max(vbWidth / 2, Math.min(1000 - vbWidth / 2, dragStartRef.current.centerX - dx)),
+            y: Math.max(vbHeight / 2, Math.min(600 - vbHeight / 2, dragStartRef.current.centerY - dy)),
+        });
+    };
+
+    const handleMapMouseUp = () => setIsDraggingMap(false);
+
+    const isFieldDetailMode = Boolean(selectedFieldId);
+
+    // Filter fields by basin if selected, or show platforms in the selected field
+    const displayedFields = isFieldDetailMode
+        ? fieldPlatforms
+        : gisFields.filter(f => {
+            if (selectedBasin === "ALL") return true;
+            return f.basin === selectedBasin;
+        });
+
+    // Inverse zoom scale so pins and text stay compact when zooming in, plus overlap separation
+    const invScale = 1 / Math.pow(mapZoom, 0.8);
+    const positionedFields = useMemo(() => {
+        const items = displayedFields.map(f => ({
+            ...f,
+            render_x: Number(f.map_x ?? 500),
+            render_y: Number(f.map_y ?? 300),
+        }));
+
+        const minDx = 62 * invScale;
+        const minDy = 24 * invScale;
+        for (let iter = 0; iter < 14; iter++) {
+            for (let i = 0; i < items.length; i++) {
+                for (let j = i + 1; j < items.length; j++) {
+                    const a = items[i];
+                    const b = items[j];
+                    const dx = b.render_x - a.render_x;
+                    const dy = b.render_y - a.render_y;
+                    if (Math.abs(dx) < minDx && Math.abs(dy) < minDy) {
+                        const pushX = dx === 0 && dy === 0 ? 12 * invScale : (dx >= 0 ? 1 : -1) * ((minDx - Math.abs(dx)) * 0.25);
+                        const pushY = (dy >= 0 ? 1 : -1) * ((minDy - Math.abs(dy)) * 0.45);
+                        a.render_x = Math.max(40, Math.min(920, a.render_x - pushX));
+                        b.render_x = Math.max(40, Math.min(920, b.render_x + pushX));
+                        a.render_y = Math.max(40, Math.min(540, a.render_y - pushY));
+                        b.render_y = Math.max(40, Math.min(540, b.render_y + pushY));
+                    }
+                }
+            }
+        }
+        return items;
+    }, [displayedFields, invScale]);
 
     const capex5yr = predictions?.capex_forecast_5yr || [];
     const maxCapex = Math.max(...capex5yr.map((c: any) => c.total_m || 1), 5);
@@ -175,15 +273,27 @@ export function RegionalMacroView({
                         <div className="flex items-center gap-2">
                             <Compass className="w-5 h-5 text-blue-500" />
                             <CardTitle className="text-base font-black uppercase tracking-tight text-slate-900 dark:text-white">
-                                Offshore Regional Asset Map (South China Sea Basin)
+                                {isFieldDetailMode
+                                    ? `${selectedFieldId} Field — Structures & Connected Pipelines`
+                                    : "Offshore Regional Asset Map (South China Sea Basin)"}
                             </CardTitle>
                         </div>
                         <p className="text-xs text-slate-400 font-medium mt-0.5">
-                            Real-time Red / Amber / Green asset health status pins across regional offshore fields
+                            {isFieldDetailMode
+                                ? `Showing ${fieldPlatforms.length} structure(s) and ${fieldPipelines.length} connected pipeline(s) in ${selectedFieldId}`
+                                : "Real-time Red / Amber / Green asset health status pins across regional offshore fields"}
                         </p>
                     </div>
 
                     <div className="flex items-center gap-3">
+                        {isFieldDetailMode && onClearField && (
+                            <button
+                                onClick={onClearField}
+                                className="px-3 py-1.5 rounded-xl text-[10px] font-black uppercase tracking-wider bg-blue-600 text-white hover:bg-blue-700 shadow-sm transition-all cursor-pointer"
+                            >
+                                ← All Fields
+                            </button>
+                        )}
                         {/* Map Basin selector */}
                         <div className="flex p-1 bg-slate-100 dark:bg-slate-800 rounded-xl text-[10px] font-black uppercase tracking-wider">
                             {["ALL", "SKO", "PMO"].map(b => (
@@ -222,9 +332,48 @@ export function RegionalMacroView({
 
                 <CardContent className="p-6 relative">
                     {/* SVG Marine Chart */}
-                    <div className="relative w-full h-[460px] bg-gradient-to-b from-slate-950 via-[#071329] to-[#040c1a] rounded-2xl overflow-hidden border border-slate-800/80 shadow-inner">
+                    <div
+                        ref={mapContainerRef}
+                        onWheel={handleMapWheel}
+                        onMouseDown={handleMapMouseDown}
+                        onMouseMove={handleMapMouseMove}
+                        onMouseUp={handleMapMouseUp}
+                        onMouseLeave={handleMapMouseUp}
+                        className="relative w-full h-[460px] bg-gradient-to-b from-slate-950 via-[#071329] to-[#040c1a] rounded-2xl overflow-hidden border border-slate-800/80 shadow-inner cursor-grab active:cursor-grabbing select-none"
+                    >
+                        {/* Floating Zoom / Pan Controls */}
+                        <div
+                            className="absolute top-3 right-3 z-20 flex items-center gap-1 p-1 bg-slate-900/90 backdrop-blur-md rounded-xl border border-slate-700/80 shadow-lg"
+                            onMouseDown={(e) => e.stopPropagation()}
+                        >
+                            <button
+                                onClick={handleZoomIn}
+                                className="p-1.5 rounded-lg hover:bg-slate-800 text-slate-200 transition-colors"
+                                title="Zoom In"
+                            >
+                                <ZoomIn className="w-4 h-4" />
+                            </button>
+                            <button
+                                onClick={handleZoomOut}
+                                className="p-1.5 rounded-lg hover:bg-slate-800 text-slate-200 transition-colors"
+                                title="Zoom Out"
+                            >
+                                <ZoomOut className="w-4 h-4" />
+                            </button>
+                            <span className="px-1.5 text-[10px] font-black text-slate-400">
+                                {Math.round(mapZoom * 100)}%
+                            </span>
+                            <button
+                                onClick={handleResetMap}
+                                className="p-1.5 rounded-lg hover:bg-slate-800 text-slate-200 transition-colors"
+                                title="Reset Zoom & Pan"
+                            >
+                                <RotateCcw className="w-3.5 h-3.5" />
+                            </button>
+                        </div>
+
                         {/* Sea Grid & Bathymetry Lines */}
-                        <svg className="w-full h-full" viewBox="0 0 1000 600">
+                        <svg className="w-full h-full" viewBox={`${vbX} ${vbY} ${vbWidth} ${vbHeight}`}>
                             <defs>
                                 <pattern id="gisGrid" width="40" height="40" patternUnits="userSpaceOnUse">
                                     <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#1e293b" strokeWidth="0.5" strokeOpacity="0.4" />
@@ -272,59 +421,138 @@ export function RegionalMacroView({
                             <text x="890" y="40" fill="#475569" fontSize="9" fontFamily="monospace">LAT 04°45'N</text>
                             <text x="890" y="55" fill="#475569" fontSize="9" fontFamily="monospace">LNG 113°55'E</text>
 
-                            {/* Render Field Pins */}
-                            {displayedFields.map((field, idx) => {
+                            {/* Render Connected Pipelines when a Field is selected */}
+                            {isFieldDetailMode && fieldPipelines.map((pl, pIdx) => {
+                                const findNode = (loc: string) => {
+                                    const clean = String(loc || "").toUpperCase().trim();
+                                    if (!clean) return undefined;
+                                    return positionedFields.find(p =>
+                                        String(p.name || p.title || "").toUpperCase().trim() === clean ||
+                                        String(p.plat_id || "") === clean ||
+                                        String(p.name || "").toUpperCase().includes(clean) ||
+                                        clean.includes(String(p.name || "").toUpperCase())
+                                    );
+                                };
+                                const fromNode = findNode(pl.from_loc);
+                                const toNode = findNode(pl.to_loc);
+                                if (!fromNode && !toNode) return null;
+
+                                const x1 = fromNode ? fromNode.render_x : (toNode!.render_x - (110 + (pIdx % 3) * 35));
+                                const y1 = fromNode ? fromNode.render_y : (toNode!.render_y + 70 + (pIdx % 2) * 30);
+                                const x2 = toNode ? toNode.render_x : (fromNode!.render_x + (110 + (pIdx % 3) * 35));
+                                const y2 = toNode ? toNode.render_y : (fromNode!.render_y + 70 + (pIdx % 2) * 30);
+                                const mx = (x1 + x2) / 2;
+                                const my = (y1 + y2) / 2;
+                                const extLabel = !fromNode ? pl.from_loc : (!toNode ? pl.to_loc : null);
+
+                                return (
+                                    <g key={`field-pipe-${pl.pipe_id || pIdx}-${pIdx}`}>
+                                        <line
+                                            x1={x1}
+                                            y1={y1}
+                                            x2={x2}
+                                            y2={y2}
+                                            stroke="#06b6d4"
+                                            strokeWidth={3 * invScale}
+                                            strokeDasharray={`${6 * invScale},${3 * invScale}`}
+                                            opacity="0.85"
+                                        />
+                                        {extLabel && (
+                                            <g>
+                                                <circle
+                                                    cx={!fromNode ? x1 : x2}
+                                                    cy={!fromNode ? y1 : y2}
+                                                    r={5 * invScale}
+                                                    fill="#06b6d4"
+                                                    stroke="#0f172a"
+                                                    strokeWidth={1.5 * invScale}
+                                                />
+                                                <text
+                                                    x={(!fromNode ? x1 : x2) + 8 * invScale}
+                                                    y={(!fromNode ? y1 : y2) + 3 * invScale}
+                                                    fill="#67e8f9"
+                                                    fontSize={8.5 * invScale}
+                                                    fontWeight="800"
+                                                >
+                                                    &rarr; {extLabel}
+                                                </text>
+                                            </g>
+                                        )}
+                                        <text
+                                            x={mx}
+                                            y={my - 6 * invScale}
+                                            textAnchor="middle"
+                                            fill="#22d3ee"
+                                            fontSize={8.5 * invScale}
+                                            fontWeight="900"
+                                            style={{ paintOrder: "stroke", stroke: "#020617", strokeWidth: 3 * invScale }}
+                                        >
+                                            {pl.title}{pl.diameter ? ` (${pl.diameter}")` : ""}
+                                        </text>
+                                    </g>
+                                );
+                            })}
+
+                            {/* Render Field Pins (or Platform Structure Pins in Field Detail Mode) */}
+                            {positionedFields.map((field, idx) => {
                                 const isCritical = field.pin_color === "RED";
                                 const isAmber = field.pin_color === "AMBER";
                                 const pinColor = isCritical ? "#f43f5e" : isAmber ? "#f59e0b" : "#10b981";
+                                const labelText = isFieldDetailMode ? (field.name || field.title) : field.field_name;
+                                const isHovered = isFieldDetailMode
+                                    ? (hoveredField?.plat_id === field.plat_id && hoveredField?.name === field.name)
+                                    : hoveredField?.field_name === field.field_name;
 
                                 return (
                                     <g
-                                        key={`gis-field-pin-${field.field_name || field.id || idx}-${idx}`}
-                                        className="cursor-pointer transition-transform hover:scale-125"
-                                        onClick={() => onSelectField(field.field_name)}
+                                        key={`gis-field-pin-${labelText || field.id || idx}-${idx}`}
+                                        className="cursor-pointer"
+                                        onClick={() => isFieldDetailMode ? onSelectPlatform(String(field.plat_id)) : onSelectField(field.field_name)}
                                         onMouseEnter={() => setHoveredField(field)}
                                         onMouseLeave={() => setHoveredField(null)}
                                     >
+                                        {/* Stable transparent hit target so hover never flickers */}
+                                        <circle cx={field.render_x} cy={field.render_y} r={18 * invScale} fill="transparent" />
+
                                         {/* Outer pulse wave */}
                                         <circle
-                                            cx={field.map_x}
-                                            cy={field.map_y}
-                                            r={isCritical ? "18" : "14"}
+                                            cx={field.render_x}
+                                            cy={field.render_y}
+                                            r={(isHovered ? 20 : isCritical ? 18 : 14) * invScale}
                                             fill={pinColor}
-                                            opacity="0.2"
+                                            opacity={isHovered ? "0.35" : "0.2"}
                                             className={isCritical ? "animate-ping" : ""}
                                         />
 
                                         {/* Glow circle */}
                                         <circle
-                                            cx={field.map_x}
-                                            cy={field.map_y}
-                                            r="10"
+                                            cx={field.render_x}
+                                            cy={field.render_y}
+                                            r={(isHovered ? 12 : 10) * invScale}
                                             fill={pinColor}
                                             filter="url(#glow)"
-                                            opacity="0.8"
+                                            opacity={isHovered ? "1" : "0.8"}
                                         />
 
                                         {/* Core Pin */}
                                         <circle
-                                            cx={field.map_x}
-                                            cy={field.map_y}
-                                            r="5"
+                                            cx={field.render_x}
+                                            cy={field.render_y}
+                                            r={(isHovered ? 6 : 5) * invScale}
                                             fill="#ffffff"
                                         />
 
-                                        {/* Field Label */}
+                                        {/* Field or Platform Label */}
                                         <text
-                                            x={field.map_x + 12}
-                                            y={field.map_y + 4}
-                                            fill="#f8fafc"
-                                            fontSize="10"
+                                            x={field.render_x + 12 * invScale}
+                                            y={field.render_y + 4 * invScale}
+                                            fill={isHovered ? "#38bdf8" : "#f8fafc"}
+                                            fontSize={10 * invScale}
                                             fontWeight="800"
                                             letterSpacing="0.05em"
                                             className="drop-shadow-md select-none"
                                         >
-                                            {field.field_name}
+                                            {labelText}
                                         </text>
                                     </g>
                                 );
@@ -336,13 +564,13 @@ export function RegionalMacroView({
                             <div
                                 className="absolute pointer-events-none z-30 p-4 rounded-2xl bg-slate-900/95 border border-slate-700/80 shadow-2xl backdrop-blur-md w-64 text-white animate-in fade-in zoom-in-95 duration-200"
                                 style={{
-                                    left: `${Math.min(80, Math.max(5, (hoveredField.map_x / 1000) * 100 - 10))}%`,
-                                    top: `${Math.min(70, Math.max(5, (hoveredField.map_y / 600) * 100 - 5))}%`,
+                                    left: `${Math.min(72, Math.max(4, (((hoveredField.render_x ?? hoveredField.map_x) - vbX) / vbWidth) * 100 + 2))}%`,
+                                    top: `${Math.min(62, Math.max(4, (((hoveredField.render_y ?? hoveredField.map_y) - vbY) / vbHeight) * 100 - 5))}%`,
                                 }}
                             >
                                 <div className="flex items-center justify-between pb-2 mb-2 border-b border-slate-800">
                                     <span className="text-xs font-black uppercase text-blue-400">
-                                        {hoveredField.field_name} Field
+                                        {isFieldDetailMode ? (hoveredField.name || hoveredField.title) : `${hoveredField.field_name} Field`}
                                     </span>
                                     <span
                                         className={cn(
@@ -358,10 +586,25 @@ export function RegionalMacroView({
                                     </span>
                                 </div>
                                 <div className="space-y-1.5 text-[11px] font-bold">
-                                    <div className="flex justify-between text-slate-400">
-                                        <span>Platforms:</span>
-                                        <span className="text-white">{hoveredField.platform_count} Assets</span>
-                                    </div>
+                                    {isFieldDetailMode ? (
+                                        <div className="flex justify-between text-slate-400">
+                                            <span>Water Depth:</span>
+                                            <span className="text-white">{hoveredField.water_depth ?? 55} m</span>
+                                        </div>
+                                    ) : (
+                                        <>
+                                            <div className="flex justify-between text-slate-400">
+                                                <span>Platforms:</span>
+                                                <span className="text-white">{hoveredField.platform_count} Assets</span>
+                                            </div>
+                                            {Array.isArray(hoveredField.platforms) && hoveredField.platforms.length > 0 && (
+                                                <div className="text-[10px] text-slate-300 bg-slate-800/70 rounded-lg px-2 py-1 leading-snug">
+                                                    {hoveredField.platforms.slice(0, 6).join(", ")}
+                                                    {hoveredField.platforms.length > 6 ? ` +${hoveredField.platforms.length - 6} more` : ""}
+                                                </div>
+                                            )}
+                                        </>
+                                    )}
                                     <div className="flex justify-between text-slate-400">
                                         <span>Open Anomalies:</span>
                                         <span className={hoveredField.open_anomalies > 0 ? "text-rose-400" : "text-emerald-400"}>
@@ -374,7 +617,7 @@ export function RegionalMacroView({
                                     </div>
                                 </div>
                                 <div className="mt-3 pt-2 border-t border-slate-800 text-[9px] text-blue-300 font-extrabold text-center uppercase tracking-wider">
-                                    Click pin to filter this field
+                                    {isFieldDetailMode ? "Click pin to open Structure Micro View" : "Click pin to filter this field"}
                                 </div>
                             </div>
                         )}

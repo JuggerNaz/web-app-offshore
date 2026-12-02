@@ -94,6 +94,7 @@ interface ReportConfig {
     showPageNumbers: boolean;
     printFriendly: boolean;
     showSignatures: boolean;
+    show3DViews?: boolean;
 }
 
 interface SelectionState {
@@ -312,6 +313,7 @@ export function ReportWizard({ onClose }: ReportWizardProps) {
         showPageNumbers: true,
         printFriendly: false,
         showSignatures: true,
+        show3DViews: false,
     });
 
     useEffect(() => {
@@ -2436,6 +2438,20 @@ export function ReportWizard({ onClose }: ReportWizardProps) {
                                     onCheckedChange={(c: boolean) => setConfig({ ...config, printFriendly: c })}
                                 />
                             </div>
+                            {(selections.templateId === "defect-anomaly-report" ||
+                                (selections.templateId === "final-inspection-datasheet" && selectedTemplates.includes("defect-anomaly-report"))) && (
+                                <div className="flex items-center justify-between pt-2 border-t border-dashed border-slate-200 dark:border-slate-700">
+                                    <div className="space-y-0.5">
+                                        <Label className="cursor-pointer" htmlFor="show-3d-views">Add 3D Elevation &amp; Face View</Label>
+                                        <p className="text-[10px] text-muted-foreground">Include the 3D face view and framing plan (as in the Debris Location report) on each anomaly page</p>
+                                    </div>
+                                    <Switch
+                                        id="show-3d-views"
+                                        checked={config.show3DViews === true}
+                                        onCheckedChange={(c: boolean) => setConfig({ ...config, show3DViews: c })}
+                                    />
+                                </div>
+                            )}
                         </CardContent>
                     </Card>
 
@@ -4650,11 +4666,11 @@ export function ReportWizard({ onClose }: ReportWizardProps) {
             const jobPack = await fetchJobPackData();
             if (!structure || !jobPack) return null;
 
-            // Fetch type IDs for Splash Zone inspection types to query efficiently in SQL
+            // Fetch type IDs strictly for ROV Splash Zone (RSZCI)
             const { data: typeRows } = await supabase
                 .from('inspection_type')
                 .select('id, code')
-                .or('code.ilike.%SZ%,code.ilike.%SPLASH%,code.ilike.%SZONE%');
+                .ilike('code', 'RSZCI');
 
             const szTypeIds = typeRows ? typeRows.map(t => t.id) : [];
 
@@ -4693,8 +4709,7 @@ export function ReportWizard({ onClose }: ReportWizardProps) {
                 return null;
             }
 
-            // FILTER MANUALLY
-            const szCodes = ['RSZCI', 'SZCI', 'SZONE', 'SPLASH', 'DSZCI'];
+            // FILTER MANUALLY — strictly RSZCI (ROV) records only
             const szciRecords = records?.filter(r => {
                 const sowMatches = !selections.sowReportNo || 
                     selections.sowReportNo === "all" ||
@@ -4702,9 +4717,10 @@ export function ReportWizard({ onClose }: ReportWizardProps) {
                     String(r.sow_report_no || '').toLowerCase().includes(selections.sowReportNo.toLowerCase()) ||
                     String(selections.sowReportNo).toLowerCase().includes(String(r.sow_report_no || '').toLowerCase());
                 const jobPackMatches = !selections.jobPackId || String(r.jobpack_id) === String(selections.jobPackId);
-                const code = String(r.inspection_type?.code || r.inspection_type_code || '').toUpperCase();
-                const isSZ = szCodes.includes(code);
-                return sowMatches && jobPackMatches && isSZ;
+                const code = String(r.inspection_type?.code || r.inspection_type_code || '').toUpperCase().trim();
+                const isRszci = code === 'RSZCI';
+                const notDiving = !(r.dive_job_id && !r.rov_job_id);
+                return sowMatches && jobPackMatches && isRszci && notDiving;
             });
 
             if (!szciRecords || szciRecords.length === 0) {

@@ -36,7 +36,8 @@ export default function DefectCriteriaPage() {
     const [showNewProcedure, setShowNewProcedure] = useState(false);
     const [showEditProcedure, setShowEditProcedure] = useState(false);
     const [editingRule, setEditingRule] = useState<DefectCriteriaRule | null>(null);
-    const [valueType, setValueType] = useState<'number' | 'text'>('number');
+    const [valueType, setValueType] = useState<'number' | 'text' | 'field'>('number');
+    const [useCustomThresholdField, setUseCustomThresholdField] = useState(false);
     const [searchTerm, setSearchTerm] = useState('');
     const [structureGroupSearch, setStructureGroupSearch] = useState('');
     const [structureGroupOpen, setStructureGroupOpen] = useState(false);
@@ -368,7 +369,10 @@ export default function DefectCriteriaPage() {
 
     // Edit rule
     const handleEditRule = (rule: DefectCriteriaRule) => {
-        const isTextRule = Boolean(rule.thresholdText || rule.thresholdOperator === 'LIKE');
+        const isFieldRule = Boolean(rule.customParameters?.thresholdField || rule.customParameters?.valueType === 'field');
+        const isTextRule = !isFieldRule && Boolean(rule.thresholdText || rule.thresholdOperator === 'LIKE');
+        const presetFields = ['max_allowable_thickness', 'nominal_thickness', 'nom_wt_12_percent', 'nom_wt_25_percent'];
+        const existingField = rule.customParameters?.thresholdField || '';
         setEditingRule(rule);
         setRuleForm({
             structureGroup: rule.structureGroup,
@@ -389,7 +393,8 @@ export default function DefectCriteriaPage() {
             evaluationPriority: rule.evaluationPriority,
             findings: rule.findings || '',
         });
-        setValueType(isTextRule ? 'text' : 'number');
+        setValueType(isFieldRule ? 'field' : (isTextRule ? 'text' : 'number'));
+        setUseCustomThresholdField(Boolean(isFieldRule && existingField && !presetFields.includes(existingField)));
         loadDefectTypes(rule.defectCodeId);
         setShowRuleBuilder(true);
     };
@@ -410,6 +415,7 @@ export default function DefectCriteriaPage() {
             findings: '',
         });
         setValueType('number');
+        setUseCustomThresholdField(false);
         setDefectTypes([]);
         setStructureGroupSearch('');
         setStructureGroupOpen(false);
@@ -718,11 +724,16 @@ export default function DefectCriteriaPage() {
                                                                     {getLibraryLabel(defectCodes, rule.defectCodeId)} - {getLibraryLabel(allDefectTypes, rule.defectTypeId)}
                                                                 </span>
                                                             </div>
-                                                            {((rule.thresholdOperator && (rule.thresholdValue !== undefined || rule.thresholdText)) || rule.thresholdText) && (
+                                                            {((rule.thresholdOperator && (rule.thresholdValue !== undefined || rule.thresholdText || rule.customParameters?.thresholdField)) || rule.thresholdText) && (
                                                                 <div>
                                                                     <span className="text-muted-foreground">Condition:</span>{' '}
                                                                     <span className="font-medium">
-                                                                        {rule.fieldName || 'Value'} {rule.thresholdOperator || 'LIKE'} {rule.thresholdValue !== undefined && rule.thresholdValue !== null ? rule.thresholdValue : `"${rule.thresholdText}"`}
+                                                                        {rule.fieldName || 'Value'} {rule.thresholdOperator || 'LIKE'}{' '}
+                                                                        {rule.customParameters?.thresholdField
+                                                                            ? `[${rule.customParameters.thresholdField}]`
+                                                                            : (rule.thresholdValue !== undefined && rule.thresholdValue !== null
+                                                                                ? rule.thresholdValue
+                                                                                : `"${rule.thresholdText}"`)}
                                                                     </span>
                                                                 </div>
                                                             )}
@@ -1153,22 +1164,47 @@ export default function DefectCriteriaPage() {
                                         <Label>Value Type</Label>
                                         <Select
                                             value={valueType}
-                                            onValueChange={(value: 'number' | 'text') => {
+                                            onValueChange={(value: 'number' | 'text' | 'field') => {
                                                 setValueType(value);
-                                                // Clear the other value when switching
                                                 if (value === 'number') {
+                                                    setUseCustomThresholdField(false);
                                                     setRuleForm({
                                                         ...ruleForm,
-                                                        thresholdText: undefined,
+                                                        thresholdText: null as any,
                                                         thresholdOperator: ruleForm.thresholdOperator === 'LIKE' ? '>' : ruleForm.thresholdOperator,
+                                                        customParameters: {
+                                                            ...(ruleForm.customParameters || {}),
+                                                            valueType: undefined,
+                                                            thresholdField: undefined,
+                                                        },
+                                                    });
+                                                } else if (value === 'field') {
+                                                    const defaultField = ruleForm.customParameters?.thresholdField || 'max_allowable_thickness';
+                                                    setUseCustomThresholdField(false);
+                                                    setRuleForm({
+                                                        ...ruleForm,
+                                                        thresholdValue: null as any,
+                                                        thresholdText: null as any,
+                                                        thresholdOperator: (!ruleForm.thresholdOperator || ruleForm.thresholdOperator === 'LIKE') ? '>' : ruleForm.thresholdOperator,
+                                                        customParameters: {
+                                                            ...(ruleForm.customParameters || {}),
+                                                            valueType: 'field',
+                                                            thresholdField: defaultField,
+                                                        },
                                                     });
                                                 } else {
+                                                    setUseCustomThresholdField(false);
                                                     setRuleForm({
                                                         ...ruleForm,
-                                                        thresholdValue: undefined,
+                                                        thresholdValue: null as any,
                                                         thresholdOperator: ['==', '!=', 'LIKE'].includes(ruleForm.thresholdOperator || '')
                                                             ? ruleForm.thresholdOperator
                                                             : 'LIKE',
+                                                        customParameters: {
+                                                            ...(ruleForm.customParameters || {}),
+                                                            valueType: undefined,
+                                                            thresholdField: undefined,
+                                                        },
                                                     });
                                                 }
                                             }}
@@ -1178,6 +1214,7 @@ export default function DefectCriteriaPage() {
                                             </SelectTrigger>
                                             <SelectContent>
                                                 <SelectItem value="number">Number</SelectItem>
+                                                <SelectItem value="field">Field Reference (Dynamic)</SelectItem>
                                                 <SelectItem value="text">Text / String</SelectItem>
                                             </SelectContent>
                                         </Select>
@@ -1212,20 +1249,77 @@ export default function DefectCriteriaPage() {
                                         </Select>
                                     </div>
                                     <div className="col-span-5 space-y-2">
-                                        <Label htmlFor="thresholdValue">Threshold Value</Label>
+                                        <Label htmlFor="thresholdValue">
+                                            {valueType === 'field' ? 'Reference Field' : 'Threshold Value'}
+                                        </Label>
                                         {valueType === 'number' ? (
                                             <Input
                                                 id="thresholdValue"
                                                 type="number"
                                                 step="0.01"
                                                 placeholder="Numeric Value"
-                                                value={ruleForm.thresholdValue !== undefined ? ruleForm.thresholdValue : ''}
+                                                value={ruleForm.thresholdValue !== undefined && ruleForm.thresholdValue !== null ? ruleForm.thresholdValue : ''}
                                                 onChange={(e) => setRuleForm({
                                                     ...ruleForm,
                                                     thresholdValue: e.target.value ? Number(e.target.value) : undefined,
                                                     thresholdText: undefined
                                                 })}
                                             />
+                                        ) : valueType === 'field' ? (
+                                            <div className="space-y-2">
+                                                <Select
+                                                    value={useCustomThresholdField ? '__custom__' : (ruleForm.customParameters?.thresholdField || 'max_allowable_thickness')}
+                                                    onValueChange={(val) => {
+                                                        if (val === '__custom__') {
+                                                            setUseCustomThresholdField(true);
+                                                            setRuleForm({
+                                                                ...ruleForm,
+                                                                customParameters: {
+                                                                    ...(ruleForm.customParameters || {}),
+                                                                    valueType: 'field',
+                                                                    thresholdField: '',
+                                                                },
+                                                            });
+                                                        } else {
+                                                            setUseCustomThresholdField(false);
+                                                            setRuleForm({
+                                                                ...ruleForm,
+                                                                customParameters: {
+                                                                    ...(ruleForm.customParameters || {}),
+                                                                    valueType: 'field',
+                                                                    thresholdField: val,
+                                                                },
+                                                            });
+                                                        }
+                                                    }}
+                                                >
+                                                    <SelectTrigger id="thresholdValue">
+                                                        <SelectValue placeholder="Select reference field" />
+                                                    </SelectTrigger>
+                                                    <SelectContent>
+                                                        <SelectItem value="max_allowable_thickness">Max Allowable Thickness (max_allowable_thickness)</SelectItem>
+                                                        <SelectItem value="nominal_thickness">Nominal Wall Thickness (nominal_thickness)</SelectItem>
+                                                        <SelectItem value="nom_wt_12_percent">12.5% Nominal Thickness (nom_wt_12_percent)</SelectItem>
+                                                        <SelectItem value="nom_wt_25_percent">25% Nominal Thickness (nom_wt_25_percent)</SelectItem>
+                                                        <SelectItem value="__custom__">Custom Field Name...</SelectItem>
+                                                    </SelectContent>
+                                                </Select>
+                                                {useCustomThresholdField && (
+                                                    <Input
+                                                        type="text"
+                                                        placeholder="Enter field key (e.g. max_allowable_thickness)"
+                                                        value={ruleForm.customParameters?.thresholdField || ''}
+                                                        onChange={(e) => setRuleForm({
+                                                            ...ruleForm,
+                                                            customParameters: {
+                                                                ...(ruleForm.customParameters || {}),
+                                                                valueType: 'field',
+                                                                thresholdField: e.target.value,
+                                                            },
+                                                        })}
+                                                    />
+                                                )}
+                                            </div>
                                         ) : (
                                             <Input
                                                 id="thresholdValue"

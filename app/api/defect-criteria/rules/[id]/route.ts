@@ -1,17 +1,19 @@
 import { createClient } from '@/utils/supabase/server';
 import { NextResponse } from 'next/server';
+import { withTenant } from '@/utils/tenant-auth';
 
 /**
  * PATCH /api/defect-criteria/rules/[id]
  * Update a defect criteria rule
  */
-export async function PATCH(
-    request: Request,
-    { params }: { params: Promise<{ id: string }> }
-) {
+export const PATCH = withTenant(async (request, { companyId, params }) => {
     try {
         const supabase = await createClient();
         const { id } = await params;
+        const numId = Number(id);
+        if (isNaN(numId)) {
+            return NextResponse.json({ error: 'Invalid rule ID' }, { status: 400 });
+        }
         const body = await request.json();
 
         const {
@@ -63,7 +65,8 @@ export async function PATCH(
         let { data, error } = await (supabase as any)
             .from('defect_criteria_rules')
             .update(updateData)
-            .eq('id', Number(id))
+            .eq('id', numId)
+            .eq('company_id', companyId)
             .select()
             .single();
 
@@ -74,7 +77,8 @@ export async function PATCH(
             const retry = await (supabase as any)
                 .from('defect_criteria_rules')
                 .update(updateData)
-                .eq('id', Number(id))
+                .eq('id', numId)
+                .eq('company_id', companyId)
                 .select()
                 .single();
             data = retry.data;
@@ -92,24 +96,26 @@ export async function PATCH(
             { status: 500 }
         );
     }
-}
+});
 
 /**
  * DELETE /api/defect-criteria/rules/[id]
  * Delete a defect criteria rule
  */
-export async function DELETE(
-    request: Request,
-    { params }: { params: Promise<{ id: string }> }
-) {
+export const DELETE = withTenant(async (request, { companyId, params }) => {
     try {
         const supabase = await createClient();
         const { id } = await params;
+        const numId = Number(id);
+        if (isNaN(numId)) {
+            return NextResponse.json({ error: 'Invalid rule ID' }, { status: 400 });
+        }
 
         const { error } = await (supabase as any)
             .from('defect_criteria_rules')
             .delete()
-            .eq('id', Number(id));
+            .eq('id', numId)
+            .eq('company_id', companyId);
 
         if (error) {
             return NextResponse.json({ error: error.message }, { status: 500 });
@@ -122,4 +128,4 @@ export async function DELETE(
             { status: 500 }
         );
     }
-}
+});
