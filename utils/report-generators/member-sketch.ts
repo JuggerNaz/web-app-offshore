@@ -166,6 +166,16 @@ export const isPileMember = (m: SketchMember): boolean => {
     return ["PL", "PILE"].includes(code) || /^(PL|PILE)\b/.test(qid);
 };
 
+/** True for skirt/pile sleeves, pile guides, yoke plates, mudmat/seabed foundation items (secondary to main jacket leg nodes) */
+const isPileOrSkirtComponent = (m: SketchMember): boolean => {
+    const code = (m.code || "").trim().toUpperCase();
+    const qid = (m.qid || "").trim().toUpperCase();
+    if (["PL", "PILE", "PG", "YP", "PC", "SD"].includes(code)) return true;
+    if (/^(?:PL|PILE|PG|SKIRT|SLEEVE|YOKE|YP|MUDMAT|S\/BED)\b/.test(qid)) return true;
+    if (/\b(?:PILE\s*LEG|SKIRT\s*PG|YOKE\s*PLT)\b/.test(qid)) return true;
+    return false;
+};
+
 export const isRiserMember = (m: SketchMember): boolean => {
     const code = (m.code || "").toUpperCase();
     const qid = (m.qid || "").trim().toUpperCase();
@@ -348,6 +358,12 @@ export const synthesizeFallbackMember = (
     const findNodePt = (nodeTokRaw: string): Vec3 | null => {
         const tok = normalizeNodeToken(nodeTokRaw);
         if (!tok) return null;
+        for (const m of allMembers) {
+            if (isAnodeMember(m) || isClampMember(m)) continue;
+            if (isWeldMember(m) && normalizeNodeToken(m.sNode) !== normalizeNodeToken(m.fNode) && memberLength(m) < 2.0) continue;
+            if (normalizeNodeToken(m.sNode) === tok) return [...m.start] as Vec3;
+            if (normalizeNodeToken(m.fNode) === tok) return [...m.end] as Vec3;
+        }
         for (const m of allMembers) {
             if (normalizeNodeToken(m.sNode) === tok) return [...m.start] as Vec3;
             if (normalizeNodeToken(m.fNode) === tok) return [...m.end] as Vec3;
@@ -665,7 +681,28 @@ export const filterPlanContextForElevations = (
 
     // 2. Cross-sections of vertical / battered jacket legs at the primary framing elevation (at most 1 per leg ID)
     const columnCandidates = context.filter(m => isLegMember(m));
-    const colsToUse = columnCandidates.length > 0 ? columnCandidates : context.filter(m => isColumnOrPipeMember(m));
+    const jacketVmCandidates = columnCandidates.length > 0
+        ? []
+        : context.filter(m => {
+            const code = (m.code || "").toUpperCase();
+            const qid = (m.qid || "").toUpperCase();
+            const sL = cleanLegLabel(m.sLeg);
+            const fL = cleanLegLabel(m.fLeg);
+            return (code === "VM" || code === "VEM" || /^VEM\b/.test(qid))
+                && !isPileOrSkirtComponent(m)
+                && memberLength(m) >= 2.5
+                && (!sL || !fL || sL === fL);
+        });
+    const nonPileColumns = columnCandidates.length > 0 || jacketVmCandidates.length > 0
+        ? []
+        : context.filter(m => isColumnOrPipeMember(m) && !isPileOrSkirtComponent(m) && !isRiserMember(m) && !isAppurtenanceMember(m));
+    const colsToUse = columnCandidates.length > 0
+        ? columnCandidates
+        : jacketVmCandidates.length > 0
+            ? jacketVmCandidates
+            : nonPileColumns.length > 0
+                ? nonPileColumns
+                : context.filter(m => isColumnOrPipeMember(m));
     const seenLegLabels = new Set<string>();
 
     for (const m of colsToUse) {
@@ -2324,25 +2361,215 @@ export const resolveFaceSubtitle = (
     return `ROW ${axis === "x" ? "A" : "1"}`;
 };
 
-/** Find a weld node label near a 3D point (within tolerance) */
-const findWeldNodeNearPoint = (
-    pt: Vec3,
-    members: SketchMember[],
-    tol = 2.2
-): string => {
-    for (const m of members) {
-        const dStart = Math.hypot(m.start[0] - pt[0], m.start[1] - pt[1], m.start[2] - pt[2]);
-        if (dStart <= tol) {
-            const lbl = formatWeldNodeLabel(m.sNode || (/^(WN|WP|ND)\b/i.test(m.qid) ? m.qid : ""));
-            if (lbl) return lbl;
+interface NodeAuthority {
+    tok: string;
+    label: string;
+    primaryFramingCount: number;
+    mainLegColumnCount: number;
+    shortFramingCount: number;
+    secondaryCount: number;
+    minPointWeldOffset: number | null;
+    legs: Set<string>;
+}
+
+const nodeAuthorityCache = new WeakMap<SketchMember[], Map<string, NodeAuthority>>();
+
+const getNodeAuthorityMap = (members: SketchMember[]): Map<string, NodeAuthority> => {
+    const cached = nodeAuthorityCache.get(members);
+    if (cached) return cached;
+
+    const map = new Map<string, NodeAuthority>();
+    const ensure = (raw?: string): NodeAuthority | null => {
+        const tok = normalizeNodeToken(raw);
+        const label = formatWeldNodeLabel(raw);
+        if (!tok || !label) return null;
+        let rec = map.get(tok);
+        if (!rec) {
+            rec = {
+                tok,
+                label,
+                primaryFramingCount: 0,
+                mainLegColumnCount: 0,
+                shortFramingCount: 0,
+                secondaryCount: 0,
+                minPointWeldOffset: null,
+                legs: new Set<string>()
+            };
+            map.set(tok, rec);
         }
-        const dEnd = Math.hypot(m.end[0] - pt[0], m.end[1] - pt[1], m.end[2] - pt[2]);
-        if (dEnd <= tol) {
-            const lbl = formatWeldNodeLabel(m.fNode);
-            if (lbl) return lbl;
+        return rec;
+    };
+
+    for (const m of members) {
+        if (isAnodeMember(m) || isClampMember(m)) continue;
+        const code = (m.code || "").trim().toUpperCase();
+        const qid = (m.qid || "").trim().toUpperCase();
+        const len = memberLength(m);
+
+        if (isWeldMember(m)) {
+            const sTok = normalizeNodeToken(m.sNode);
+            const fTok = normalizeNodeToken(m.fNode);
+            if (!sTok || !fTok || sTok === fTok) {
+                const rec = ensure(m.sNode || m.fNode || (/^(WN|WP|ND|NODE)\b/i.test(m.qid) ? m.qid : ""));
+                if (rec) {
+                    if (m.dist !== null && m.dist !== undefined && Number.isFinite(Number(m.dist))) {
+                        const d = Math.abs(Number(m.dist));
+                        rec.minPointWeldOffset = rec.minPointWeldOffset === null ? d : Math.min(rec.minPointWeldOffset, d);
+                    }
+                    const sL = cleanLegLabel(m.sLeg);
+                    const fL = cleanLegLabel(m.fLeg);
+                    if (sL && (!fL || sL === fL)) rec.legs.add(sL);
+                }
+            }
+            continue;
+        }
+
+        const isPile = isPileOrSkirtComponent(m);
+        const isApp = isAppurtenanceMember(m) || isRiserMember(m);
+        const isSecondary = isPile || isApp;
+        const sL = cleanLegLabel(m.sLeg);
+        const fL = cleanLegLabel(m.fLeg);
+        const isMainCol = !isSecondary && (
+            isLegMember(m) ||
+            ((["VM", "VEM"].includes(code) || /^VEM\b/.test(qid)) && len >= 2.5 && (!sL || !fL || sL === fL))
+        );
+        const isPrimaryBrace = !isSecondary && (isMainCol || len >= 3.2);
+        const isShortBrace = !isSecondary && !isPrimaryBrace && len >= 0.25;
+
+        const addEndpoint = (nodeRaw?: string, legRaw?: string) => {
+            const rec = ensure(nodeRaw);
+            if (!rec) return;
+            if (isSecondary) {
+                rec.secondaryCount++;
+            } else if (isPrimaryBrace) {
+                rec.primaryFramingCount++;
+                if (isMainCol) rec.mainLegColumnCount++;
+                const l = cleanLegLabel(legRaw);
+                if (l) rec.legs.add(l);
+            } else if (isShortBrace) {
+                rec.shortFramingCount++;
+            }
+        };
+
+        addEndpoint(m.sNode, m.sLeg);
+        if (normalizeNodeToken(m.fNode) !== normalizeNodeToken(m.sNode) || !isSecondary) {
+            addEndpoint(m.fNode, m.fLeg);
         }
     }
-    return "";
+
+    nodeAuthorityCache.set(members, map);
+    return map;
+};
+
+/**
+ * Find the authoritative structural node label near a 3D point (within tolerance).
+ * Prioritizes primary jacket structural joint nodes (where bay-spanning framing & jacket legs meet)
+ * over nearby skirt pile sleeves, pile guides, yoke plates, mudmats, standoffs, or appurtenances.
+ */
+export const findWeldNodeNearPoint = (
+    pt: Vec3,
+    members: SketchMember[],
+    tol = 2.2,
+    legHint?: string
+): string => {
+    if (!members || members.length === 0) return "";
+    const authMap = getNodeAuthorityMap(members);
+    const cleanLeg = cleanLegLabel(legHint);
+    const isLegQuery = Boolean(cleanLeg);
+
+    const cands = new Map<string, { tok: string; lbl: string; minDist: number; matchedLeg: boolean }>();
+    const recordCand = (rawNode: string | undefined, dist: number, rawLeg?: string) => {
+        const tok = normalizeNodeToken(rawNode);
+        const lbl = formatWeldNodeLabel(rawNode);
+        if (!tok || !lbl) return;
+        let c = cands.get(tok);
+        if (!c) {
+            c = { tok, lbl, minDist: dist, matchedLeg: false };
+            cands.set(tok, c);
+        } else if (dist < c.minDist) {
+            c.minDist = dist;
+        }
+        if (cleanLeg && cleanLegLabel(rawLeg) === cleanLeg) {
+            c.matchedLeg = true;
+        }
+    };
+
+    for (const m of members) {
+        // Anodes and clamps carry host-member span nodes while sitting mid-span; never treat their symbol ends as node coordinates
+        if (isAnodeMember(m) || isClampMember(m)) continue;
+
+        const dStart = Math.hypot(m.start[0] - pt[0], m.start[1] - pt[1], m.start[2] - pt[2]);
+        const dEnd = Math.hypot(m.end[0] - pt[0], m.end[1] - pt[1], m.end[2] - pt[2]);
+
+        if (isWeldMember(m)) {
+            const sTok = normalizeNodeToken(m.sNode);
+            const fTok = normalizeNodeToken(m.fNode);
+            // Skip short intermediate span-weld symbols whose sNode !== fNode
+            if (sTok && fTok && sTok !== fTok && memberLength(m) < 2.0) continue;
+            if (!sTok || !fTok || sTok === fTok) {
+                if (dStart <= tol) {
+                    recordCand(
+                        m.sNode || m.fNode || (/^(WN|WP|ND|NODE)\b/i.test(m.qid) ? m.qid : ""),
+                        dStart,
+                        m.sLeg || m.fLeg
+                    );
+                }
+                continue;
+            }
+        }
+
+        const isSwappedVert =
+            m.elv1 !== null && m.elv1 !== undefined &&
+            m.elv2 !== null && m.elv2 !== undefined &&
+            Math.abs(m.elv1 - m.elv2) > 1.5 &&
+            Math.abs(m.start[1] - m.elv2) < Math.abs(m.start[1] - m.elv1) - 0.5;
+
+        if (dStart <= tol) {
+            recordCand(isSwappedVert ? m.fNode : m.sNode, dStart, isSwappedVert ? m.fLeg : m.sLeg);
+        }
+        if (dEnd <= tol) {
+            recordCand(isSwappedVert ? m.sNode : m.fNode, dEnd, isSwappedVert ? m.sLeg : m.fLeg);
+        }
+    }
+
+    let bestLabel = "";
+    let bestScore = -Infinity;
+
+    cands.forEach(c => {
+        const auth = authMap.get(c.tok);
+        const primaryFramingCount = auth?.primaryFramingCount ?? 0;
+        const mainLegColumnCount = auth?.mainLegColumnCount ?? 0;
+        const shortFramingCount = auth?.shortFramingCount ?? 0;
+        const secondaryCount = auth?.secondaryCount ?? 0;
+        const minPointWeldOffset = auth?.minPointWeldOffset ?? null;
+
+        const isSecondaryNode =
+            primaryFramingCount === 0 && (
+                secondaryCount > 0 ||
+                (minPointWeldOffset !== null && minPointWeldOffset > 0.35) ||
+                /^[SMCR]\d+$/i.test(c.tok)
+            );
+
+        let score = 0;
+        if (isLegQuery) {
+            score += Math.min(primaryFramingCount, 8) * 20;
+            if (mainLegColumnCount > 0) score += 35;
+            if (c.matchedLeg || auth?.legs.has(cleanLeg)) score += 35;
+            if (isSecondaryNode) score -= 140;
+            score += -c.minDist * 45 + (c.minDist <= 0.35 ? 25 : 0);
+        } else {
+            score += -c.minDist * 90 + (c.minDist <= 0.35 ? 40 : 0);
+            score += Math.min(primaryFramingCount, 4) * 12 + (shortFramingCount > 0 ? 4 : 0);
+            if (isSecondaryNode) score -= 140;
+        }
+
+        if (score > bestScore) {
+            bestScore = score;
+            bestLabel = c.lbl;
+        }
+    });
+
+    return bestLabel;
 };
 
 /**
@@ -2621,7 +2848,7 @@ export const drawElevationView = (
             const p3 = lerp3(col.member.start, col.member.end, t);
             const [jx, jy] = view.toPage(...projectElevation(p3, axis));
             if (nodeBadges.some(nb => nb.side === side && Math.abs(nb.jy - jy) < 3.4)) return;
-            const text = findWeldNodeNearPoint(p3, nodeSource);
+            const text = findWeldNodeNearPoint(p3, nodeSource, 2.2, col.label);
             if (!text) return;
             doc.setFont("helvetica", "bold");
             doc.setFontSize(4.4);
@@ -2731,11 +2958,22 @@ export const drawPlanView = (
     const legCans: { label: string; pos3: Vec3; px: number; py: number; isTarget: boolean; hasAnomaly: boolean }[] = [];
     const framingLines: { m: SketchMember; a: Pt2; b: Pt2 }[] = [];
 
+    const hasTrueLegSlices = structuralInPlan.some(
+        m => !isPointMember(m) && isLegMember(m)
+    );
+
     structuralInPlan.forEach(m => {
         if (isPointMember(m)) return;
         const a = view.toPage(...projectPlan(m.start));
         const b = view.toPage(...projectPlan(m.end));
-        if ((isLegMember(m) || isColumnOrPipeMember(m)) && Math.hypot(a[0] - b[0], a[1] - b[1]) < 0.35) {
+        const isEligibleLegSlice = isLegMember(m) || (
+            !hasTrueLegSlices &&
+            isColumnOrPipeMember(m) &&
+            !isPileOrSkirtComponent(m) &&
+            !isRiserMember(m) &&
+            !isAppurtenanceMember(m)
+        );
+        if (isEligibleLegSlice && Math.hypot(a[0] - b[0], a[1] - b[1]) < 0.35) {
             const lbl = cleanLegLabel(m.sLeg || m.fLeg || m.qid);
             const existing = legCans.find(
                 c => (lbl && c.label && c.label === lbl) || Math.hypot(c.px - a[0], c.py - a[1]) < 3.5
@@ -2759,10 +2997,12 @@ export const drawPlanView = (
     });
 
     // Fallback only if no leg members were present in context: infer at most ONE leg can per unique leg ID,
-    // picking the outermost perimeter endpoint for each leg label so internal framing nodes are never plotted as legs.
+    // picking the outermost primary jacket framing endpoint (ignoring short <=3m pile-guide standoffs when bay framing exists).
     if (legCans.length === 0) {
         const midX = (bounds.minU + bounds.maxU) / 2;
         const midZ = (bounds.minV + bounds.maxV) / 2;
+        const primaryPlanBraces = structuralInPlan.filter(m => !isPileOrSkirtComponent(m) && memberLength(m) >= 3.2);
+        const legEndpointPool = primaryPlanBraces.length > 0 ? primaryPlanBraces : structuralInPlan;
         const candidatesByLeg = new Map<string, { pos3: Vec3; px: number; py: number; score: number }>();
         const considerEndpoint = (lblRaw: string | undefined, pt: Vec3) => {
             const lbl = cleanLegLabel(lblRaw);
@@ -2774,7 +3014,7 @@ export const drawPlanView = (
                 candidatesByLeg.set(lbl, { pos3: pt, px, py, score });
             }
         };
-        structuralInPlan.forEach(m => {
+        legEndpointPool.forEach(m => {
             considerEndpoint(m.sLeg, m.start);
             considerEndpoint(m.fLeg, m.end);
         });
@@ -2894,7 +3134,7 @@ export const drawPlanView = (
         const isLeft = can.px <= centerX;
         const isTop = can.py <= centerY;
         const isOuterCol = sortedCans.length <= 4 || xSpan < 8 || Math.abs(can.px - minCanX) < 3.0 || Math.abs(can.px - maxCanX) < 3.0;
-        const nodeText = findWeldNodeNearPoint(can.pos3, allSource);
+        const nodeText = findWeldNodeNearPoint(can.pos3, allSource, 2.2, can.label);
         const legText = can.label || `L${idx + 1}`;
         doc.setFont("helvetica", "bold");
         doc.setFontSize(4.8);
@@ -3066,8 +3306,8 @@ export const drawMemberDetail = (
             if (!rawSLeg) rawSLeg = cleanLegLabel(hostEp.sLeg);
             if (!rawFLeg) rawFLeg = cleanLegLabel(hostEp.fLeg);
         }
-        if (!rawSNode) rawSNode = findWeldNodeNearPoint(target.start, allMembers);
-        if (!rawFNode) rawFNode = findWeldNodeNearPoint(target.end, allMembers);
+        if (!rawSNode) rawSNode = findWeldNodeNearPoint(target.start, allMembers, 2.2, rawSLeg);
+        if (!rawFNode) rawFNode = findWeldNodeNearPoint(target.end, allMembers, 2.2, rawFLeg);
     }
 
     // Show the higher end on the left so "top" reads left to right

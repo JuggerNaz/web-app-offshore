@@ -171,14 +171,6 @@ export function isDegenerateFootprint(legCoords: Array<{ x: number; z: number }>
 }
 
 export function generatePlatform3DCoordinates(platformDetails: any, elevations: any[], faces: any[], components: any[]) {
-    // [HOTFIX] In-memory data patch for HOM N758-N764 to bypass Row 1 naming collision
-    components.forEach(c => {
-        if (c.q_id === "HOM N758-N764" && c.metadata) {
-            c.metadata.s_node = "758_B2";
-            c.metadata.f_node = "764_A2";
-        }
-    });
-
     const sanitizeElevation = (elvVal: any): number => {
         if (elvVal === undefined || elvVal === null) return 0;
         const val = typeof elvVal === "number" ? elvVal : parseFloat(elvVal);
@@ -932,6 +924,11 @@ export function generatePlatform3DCoordinates(platformDetails: any, elevations: 
         >();
 
         // PASS 1.7: Interpolate and register child node welds (WN) on parent members
+        const compById = new Map<number, any>();
+        components.forEach((c) => {
+            if (c.id !== undefined && c.id !== null) compById.set(c.id, c);
+        });
+
         const childWeldGroups = new Map<number, typeof components>();
         components.forEach((c) => {
             const md = c.metadata || {};
@@ -945,12 +942,85 @@ export function generatePlatform3DCoordinates(platformDetails: any, elevations: 
             }
         });
 
-        // Run interpolation multiple times (3 iterations) to resolve dependency ordering
-        // (e.g. child welds whose parent endpoints themselves depend on other child welds)
-        for (let iter = 0; iter < 3; iter++) {
+        // Pre-index nodeMap vectors by base alias (before "|") so updateNodePosition is O(1)
+        const nodeVectorsByBase = new Map<string, Set<THREE.Vector3>>();
+        const indexVector = (key: string, vec: THREE.Vector3) => {
+            const sep = key.indexOf("|");
+            const base = sep > 0 ? key.slice(0, sep) : key;
+            let set = nodeVectorsByBase.get(base);
+            if (!set) {
+                set = new Set<THREE.Vector3>();
+                nodeVectorsByBase.set(base, set);
+            }
+            set.add(vec);
+        };
+        nodeMap.forEach((v, k) => indexVector(k, v));
+
+        const updateNodePosition = (nodeName: string, pos: THREE.Vector3, qId?: string): number => {
+            const normalized = nodeName.toUpperCase().trim();
+            if (!normalized) return 0;
+            const aliases = new Set<string>([normalized]);
+            if (/^N\d+$/.test(normalized)) aliases.add(normalized.slice(1));
+            if (/^\d+$/.test(normalized)) aliases.add(`N${normalized}`);
+            if (!normalized.startsWith("WN")) {
+                aliases.add(`WN ${normalized}`);
+                aliases.add(`WN${normalized}`);
+                if (/^\d+$/.test(normalized)) {
+                    aliases.add(`WN N${normalized}`);
+                    aliases.add(`WNN${normalized}`);
+                }
+            }
+            if (qId) aliases.add(qId.toUpperCase().trim());
+
+            let maxDelta = 0;
+            const updatedVecs = new Set<THREE.Vector3>();
+            const primaryVec = lookupNode(normalized, "");
+            if (primaryVec) {
+                maxDelta = Math.max(maxDelta, primaryVec.distanceTo(pos));
+                primaryVec.copy(pos);
+                updatedVecs.add(primaryVec);
+            } else {
+                const fresh = pos.clone();
+                registerNodeAlias(normalized, fresh, "");
+                indexVector(normalized, fresh);
+                if (qId) {
+                    const qUpper = qId.toUpperCase().trim();
+                    registerNodeAlias(qUpper, fresh, "");
+                    indexVector(qUpper, fresh);
+                }
+                updatedVecs.add(fresh);
+                maxDelta = Math.max(maxDelta, 1);
+            }
+
+            // Ensure any alias or leg-qualified composite entry for this node stays in sync
+            aliases.forEach((alias) => {
+                const vecSet = nodeVectorsByBase.get(alias);
+                if (!vecSet) return;
+                vecSet.forEach((v) => {
+                    if (updatedVecs.has(v)) return;
+                    maxDelta = Math.max(maxDelta, v.distanceTo(pos));
+                    v.copy(pos);
+                    updatedVecs.add(v);
+                });
+            });
+
+            return maxDelta;
+        };
+
+        // Identify cantilever/protruding members with clk_pos & dist
+        const cantileverMembers = components.filter((c) => {
+            const md = c.metadata || {};
+            const code = (c.code || "").toUpperCase();
+            const isMember = ["HM", "HOM", "HD", "HDM", "VM", "VD", "VDM"].includes(code);
+            return isMember && md.clk_pos && md.clk_pos !== "N/A" && md.dist;
+        });
+
+        const runChildWeldPass = (skipNodeNames?: Set<string>): number => {
+            let maxDelta = 0;
+
             childWeldGroups.forEach((children, parentId) => {
                 // Find parent component
-                const parentComp = components.find((c) => c.id === parentId);
+                const parentComp = compById.get(parentId);
                 if (!parentComp) return;
 
                 const parentMd = parentComp.metadata || {};
@@ -971,7 +1041,7 @@ export function generatePlatform3DCoordinates(platformDetails: any, elevations: 
                 // Determine the real physical length of the parent member.
                 let realParentLength = parseFloat(parentMd.length || parentMd.dist || "0");
                 if (realParentLength <= 0 && children.length > 0) {
-                     const endNodeWeld = children.find(c => {
+                    const endNodeWeld = children.find(c => {
                         const cNode = (c.metadata?.s_node || "").toUpperCase().trim();
                         const parentFNode = (parentMd.f_node || "").toUpperCase().trim();
                         return cNode === parentFNode && parentFNode !== "";
@@ -982,6 +1052,7 @@ export function generatePlatform3DCoordinates(platformDetails: any, elevations: 
                 }
                 const count = children.length;
                 children.forEach((c, idx) => {
+                    const nodeName = (c.metadata?.s_node || "").toUpperCase().trim();
                     let t = (idx + 1) / (count + 1);
                     const distVal = parseFloat(c.metadata?.dist || c.metadata?.length);
                     if (!isNaN(distVal) && distVal > 0) {
@@ -997,16 +1068,9 @@ export function generatePlatform3DCoordinates(platformDetails: any, elevations: 
                     }
                     const pos = pStart.clone().lerp(pEnd, t);
 
-                    // Update position in nodeMap
-                    const nodeName = (c.metadata?.s_node || "").toUpperCase();
-                    if (nodeName) {
-                        const nodeVec = lookupNode(nodeName, "");
-                        if (nodeVec) {
-                            nodeVec.copy(pos);
-                        } else {
-                            registerNodeAlias(nodeName, pos, "");
-                            registerNodeAlias(c.q_id, pos, "");
-                        }
+                    // Update position in nodeMap across all aliases (unless locked by cantilever projection)
+                    if (nodeName && (!skipNodeNames || !skipNodeNames.has(nodeName))) {
+                        maxDelta = Math.max(maxDelta, updateNodePosition(nodeName, pos, c.q_id));
                     }
 
                     // Add layout to intermediateLayouts immediately
@@ -1020,8 +1084,11 @@ export function generatePlatform3DCoordinates(platformDetails: any, elevations: 
                         else if (parentCode.includes("VM") || parentCode.includes("VD")) parentThickness = 0.16;
                         thickness = parentThickness * 1.15;
                     }
-                    const start = pos.clone();
-                    const end = pos.clone();
+                    const finalPos = (nodeName && skipNodeNames?.has(nodeName))
+                        ? (lookupNode(nodeName, "")?.clone() || pos)
+                        : pos;
+                    const start = finalPos.clone();
+                    const end = finalPos.clone();
                     if (direction.lengthSq() > 0.1) {
                         end.add(direction.clone().multiplyScalar(0.1));
                     }
@@ -1029,82 +1096,101 @@ export function generatePlatform3DCoordinates(platformDetails: any, elevations: 
                 });
             });
 
-            // Project cantilever/protruding members with clk_pos & dist
-            components.forEach((c) => {
+            return maxDelta;
+        };
+
+        const runCantileverPass = (): Set<string> => {
+            const projectedNodes = new Set<string>();
+            cantileverMembers.forEach((c) => {
                 const md = c.metadata || {};
-                const code = (c.code || "").toUpperCase();
-                const isMember = ["HM", "HOM", "HD", "HDM", "VM", "VD", "VDM"].includes(code);
-                if (isMember && md.clk_pos && md.clk_pos !== "N/A" && md.dist) {
-                    const sNodePos = lookupNode(md.s_node, md.s_leg);
-                    if (!sNodePos) return;
+                const sNodePos = lookupNode(md.s_node, md.s_leg);
+                if (!sNodePos) return;
 
-                    // Find parent component to get direction reference
-                    let parentComp: any = null;
-                    const parentWeld = components.find(
-                        (w) =>
-                            (w.code || "").toUpperCase() === "WN" &&
-                            (w.metadata?.s_node || "").toUpperCase() === (md.s_node || "").toUpperCase() &&
-                            w.metadata?.associated_comp_id
-                    );
-                    if (parentWeld) {
-                        parentComp = components.find((pc) => pc.id === parentWeld.metadata.associated_comp_id);
+                // Find parent component to get direction reference
+                let parentComp: any = null;
+                const parentWeld = components.find(
+                    (w) =>
+                        (w.code || "").toUpperCase() === "WN" &&
+                        (w.metadata?.s_node || "").toUpperCase() === (md.s_node || "").toUpperCase() &&
+                        w.metadata?.associated_comp_id
+                );
+                if (parentWeld) {
+                    parentComp = compById.get(parentWeld.metadata.associated_comp_id) || null;
+                }
+
+                const dir = new THREE.Vector3(0, 0, -1); // default fallback direction
+                if (parentComp) {
+                    const pStart = lookupNode(parentComp.metadata.s_node, parentComp.metadata.s_leg);
+                    const pEnd = lookupNode(parentComp.metadata.f_node, parentComp.metadata.f_leg);
+                    if (pStart && pEnd && pStart.distanceTo(pEnd) > 0.01) {
+                        dir.copy(pEnd).sub(pStart).normalize();
+                    }
+                }
+
+                // Compute orthogonal plane vectors
+                const up = new THREE.Vector3(0, 1, 0);
+                if (Math.abs(dir.y) > 0.99) {
+                    up.set(0, 0, -1);
+                }
+                up.sub(dir.clone().multiplyScalar(up.dot(dir))).normalize();
+                const right = new THREE.Vector3().crossVectors(up, dir).normalize();
+
+                // Calculate offset direction using clock position
+                const clockPos = parseFloat(md.clk_pos);
+                if (!isNaN(clockPos)) {
+                    const angle = getEffectiveClockAngle(clockPos);
+
+                    let offsetDir = new THREE.Vector3();
+                    if (Math.abs(dir.y) <= 0.8) {
+                        // Horizontal parent member: rotate horizontally (compass style) around Global Y-axis
+                        // 12 o'clock is along the member (dir), 3 is right, 6 is back, 9 is left
+                        const rotAxis = new THREE.Vector3(0, 1, 0);
+                        offsetDir = dir.clone().applyAxisAngle(rotAxis, -angle).normalize();
+                    } else {
+                        // Vertical parent member: rotate in the horizontal plane (orthogonal to vertical dir)
+                        offsetDir = right
+                            .clone()
+                            .multiplyScalar(Math.sin(angle))
+                            .add(up.clone().multiplyScalar(Math.cos(angle)))
+                            .normalize();
                     }
 
-                    const dir = new THREE.Vector3(0, 0, -1); // default fallback direction
-                    if (parentComp) {
-                        const pStart = lookupNode(parentComp.metadata.s_node, parentComp.metadata.s_leg);
-                        const pEnd = lookupNode(parentComp.metadata.f_node, parentComp.metadata.f_leg);
-                        if (pStart && pEnd && pStart.distanceTo(pEnd) > 0.01) {
-                            dir.copy(pEnd).sub(pStart).normalize();
-                        }
-                    }
+                    const distance = parseFloat(md.dist);
+                    if (!isNaN(distance)) {
+                        const fNodePos = sNodePos.clone().add(offsetDir.multiplyScalar(distance));
 
-                    // Compute orthogonal plane vectors
-                    const up = new THREE.Vector3(0, 1, 0);
-                    if (Math.abs(dir.y) > 0.99) {
-                        up.set(0, 0, -1);
-                    }
-                    up.sub(dir.clone().multiplyScalar(up.dot(dir))).normalize();
-                    const right = new THREE.Vector3().crossVectors(up, dir).normalize();
-
-                    // Calculate offset direction using clock position
-                    const clockPos = parseFloat(md.clk_pos);
-                    if (!isNaN(clockPos)) {
-                        const angle = getEffectiveClockAngle(clockPos);
-                        
-                        let offsetDir = new THREE.Vector3();
-                        if (Math.abs(dir.y) <= 0.8) {
-                            // Horizontal parent member: rotate horizontally (compass style) around Global Y-axis
-                            // 12 o'clock is along the member (dir), 3 is right, 6 is back, 9 is left
-                            const rotAxis = new THREE.Vector3(0, 1, 0);
-                            offsetDir = dir.clone().applyAxisAngle(rotAxis, -angle).normalize();
-                        } else {
-                            // Vertical parent member: rotate in the horizontal plane (orthogonal to vertical dir)
-                            offsetDir = right
-                                .clone()
-                                .multiplyScalar(Math.sin(angle))
-                                .add(up.clone().multiplyScalar(Math.cos(angle)))
-                                .normalize();
-                        }
-
-                        const distance = parseFloat(md.dist);
-                        if (!isNaN(distance)) {
-                            const fNodePos = sNodePos.clone().add(offsetDir.multiplyScalar(distance));
-
-                            // Update/register f_node in nodeMap
-                            const fNodeName = (md.f_node || "").toUpperCase();
-                            if (fNodeName) {
-                                const fNodeVec = lookupNode(fNodeName, "");
-                                if (fNodeVec) {
-                                    fNodeVec.copy(fNodePos);
-                                } else {
-                                    registerNodeAlias(fNodeName, fNodePos, "");
-                                }
+                        // Update/register f_node in nodeMap
+                        const fNodeName = (md.f_node || "").toUpperCase().trim();
+                        if (fNodeName) {
+                            const fNodeVec = lookupNode(fNodeName, "");
+                            if (fNodeVec) {
+                                fNodeVec.copy(fNodePos);
+                            } else {
+                                registerNodeAlias(fNodeName, fNodePos, "");
+                                indexVector(fNodeName, fNodePos);
                             }
+                            projectedNodes.add(fNodeName);
                         }
                     }
                 }
             });
+            return projectedNodes;
+        };
+
+        // Stage A (passes 0..2): Run child-weld interpolation + cantilever projection (3 passes),
+        // preserving exact cantilever precedence and chained-cantilever behavior across all platforms.
+        let cantileverLockedNodes = new Set<string>();
+        for (let iter = 0; iter < 3; iter++) {
+            runChildWeldPass();
+            cantileverLockedNodes = runCantileverPass();
+        }
+
+        // Stage B (passes 3..24): Continue converging deep multi-level parent -> child weld chains
+        // (>3 levels deep, e.g. multi-tier conductor frames) without disturbing cantilever-projected endpoints.
+        const MAX_EXTRA_ITERS = 22;
+        for (let iter = 0; iter < MAX_EXTRA_ITERS; iter++) {
+            const maxDelta = runChildWeldPass(cantileverLockedNodes);
+            if (maxDelta < 1e-5) break;
         }
 
         const getConductorPositionAtElv = (conductorComp: any, targetY: number): THREE.Vector3 => {
@@ -2674,13 +2760,13 @@ export async function syncWebapp3D(supabase: any, structureId: number) {
 
     // 2. Fetch Elevations
     const { data: elevations } = await (supabase as any)
-      .from("platform_elevation")
+      .from("str_elv")
       .select("*")
       .eq("plat_id", structureId);
 
     // 3. Fetch Faces
     const { data: faces } = await (supabase as any)
-      .from("platform_faces")
+      .from("str_faces")
       .select("*")
       .eq("plat_id", structureId);
 

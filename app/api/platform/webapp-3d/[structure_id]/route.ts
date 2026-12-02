@@ -36,12 +36,12 @@ export const GET = withAuth(
       .maybeSingle();
 
     const { data: elevations } = await (supabase as any)
-      .from("platform_elevation")
+      .from("str_elv")
       .select("*")
       .eq("plat_id", structureIdNum);
 
     const { data: faces } = await (supabase as any)
-      .from("platform_faces")
+      .from("str_faces")
       .select("*")
       .eq("plat_id", structureIdNum);
 

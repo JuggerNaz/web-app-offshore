@@ -10,6 +10,7 @@ import {
     drawPlanView,
     filterElevationContextForElevations,
     filterPlanContextForElevations,
+    findWeldNodeNearPoint,
     isAnodeMember,
     isLegMember,
     isMemberOnFace,
@@ -219,6 +220,58 @@ describe("Debris Location Report 3D Face View & 3D Framing Plan", () => {
         expect(members.some(m => m.qid === "PILE LEG B2-1")).toBe(true);
         expect(members.some(m => m.qid === "PILE LEG B2")).toBe(false);
         expect(members.some(m => m.qid === "R1-SK067-BODP-A")).toBe(true);
+    });
+
+    it("prioritizes main jacket leg nodes over skirt pile sleeves, pile guides, mudmats, standoffs, and appurtenances across platforms", () => {
+        // 1. Skirt pile / pile guide standoff scenario (e.g. BODP-A Leg A2 at EL -49m: 359 vs 716, and Leg A1 at EL +3m: 8 vs 783)
+        // Intentionally place skirt pile welds/sleeves BEFORE main jacket framing in the array
+        const skirtPileScenario: SketchMember[] = [
+            { qid: "WN N716", code: "WN", start: [-8.91, -49, 14.2525], end: [-8.91, -49, 14.3525], sNode: "716", fNode: "716", sLeg: "A2", fLeg: "A2", dist: 2 },
+            { qid: "PILE LEG A2-1", code: "PL", start: [-8.91, -49, 14.2525], end: [-9.62, -70, 16.386], sNode: "716", fNode: "724", sLeg: "A2", fLeg: "A2" },
+            { qid: "PG N716", code: "PG", start: [-8.91, -49, 14.2525], end: [-8.91, -49, 14.2525], sNode: "716", fNode: "716", sLeg: "A2", fLeg: "A2" },
+            { qid: "HOM N359-N716", code: "HM", start: [-8.91, -49, 12.2525], end: [-8.91, -49, 14.2525], sNode: "359", fNode: "716", sLeg: "A2", fLeg: "B2", dist: 2 },
+            { qid: "WN N783", code: "WN", start: [-23.549, 3, 7.0705], end: [-23.649, 3, 7.0705], sNode: "783", fNode: "783", sLeg: "A2", fLeg: "A1" },
+            { qid: "HOM N8-N783", code: "HM", start: [-21.549, 3, 7.0705], end: [-23.549, 3, 7.0705], sNode: "8", fNode: "783", sLeg: "A2", fLeg: "A1" },
+            // Primary jacket members placed later in array
+            { qid: "A2", code: "LG", start: [-7.18, 3, 7.0705], end: [-9.62, -70, 14.386], sLeg: "A2", fLeg: "A2", isFoundation: true },
+            { qid: "A1", code: "LG", start: [-21.549, 3, 7.0705], end: [-28.864, -70, 14.386], sLeg: "A1", fLeg: "A1", isFoundation: true },
+            { qid: "HOM N358-N359", code: "HM", start: [8.91, -49, 12.2525], end: [-8.91, -49, 12.2525], sNode: "358", fNode: "359", sLeg: "A3", fLeg: "A2" },
+            { qid: "HOM N359-N360", code: "HM", start: [-8.91, -49, 12.2525], end: [-26.73, -49, 12.2525], sNode: "359", fNode: "360", sLeg: "A2", fLeg: "A1" },
+            { qid: "HDM N359-N417", code: "HD", start: [-8.91, -49, 12.2525], end: [0.09, -49, 5.0475], sNode: "359", fNode: "417", sLeg: "A2", fLeg: "A3" },
+            { qid: "VEM N359-N455", code: "VM", start: [-9.62, -70, 14.386], end: [-8.91, -49, 12.2525], sNode: "455", fNode: "359", sLeg: "A2", fLeg: "A2", elv1: -70, elv2: -49 },
+            { qid: "WN N359", code: "WN", start: [-8.91, -49, 12.2525], end: [-8.91, -48.9, 12.2525], sNode: "359", fNode: "359", sLeg: "A2", fLeg: "A2", dist: 0 },
+            { qid: "HOM N7-N8", code: "HM", start: [-7.18, 3, 7.0705], end: [-21.549, 3, 7.0705], sNode: "7", fNode: "8", sLeg: "A2", fLeg: "A1" },
+            { qid: "VEM N8-N121", code: "VM", start: [-23.073, -12, 8.5945], end: [-21.549, 3, 7.0705], sNode: "121", fNode: "8", sLeg: "A1", fLeg: "A1", elv1: -12, elv2: 3 },
+            // Interior node 1.9m from Leg A2 to ensure interior queries still resolve to the exact interior node
+            { qid: "HOM N363-N370", code: "HM", start: [-8.91, -49, 10.35], end: [-8.91, -49, 4.0], sNode: "363", fNode: "370", sLeg: "A2", fLeg: "B2" }
+        ];
+
+        expect(findWeldNodeNearPoint([-8.91, -49, 12.2525], skirtPileScenario, 2.2, "A2")).toBe("359");
+        expect(findWeldNodeNearPoint([-21.549, 3, 7.0705], skirtPileScenario, 2.2, "A1")).toBe("8");
+        // Interior node query (no legHint) resolves to the exact interior node rather than jumping 1.9m to corner leg 359
+        expect(findWeldNodeNearPoint([-8.91, -49, 10.35], skirtPileScenario, 2.2)).toBe("363");
+        expect(findWeldNodeNearPoint([0.09, -49, 5.0475], skirtPileScenario, 2.2)).toBe("417");
+
+        // 2. Coincident 3D coordinate scenario (e.g. PLAT-D Leg B2 at EL -103.473m: skirt pile S310, mudmat M012, J-tube JT58, and anode BAN411 at distance = 0)
+        const coincidentPileScenario: SketchMember[] = [
+            { qid: "PILE LEG B2-2", code: "PL", start: [-42.025, -103.473, -14.008], end: [-40.117, -92.87, -13.372], sNode: "S310", fNode: "R413", sLeg: "B2", fLeg: "B2", dist: 4.4 },
+            { qid: "WN NS310", code: "WN", start: [-42.025, -103.473, -14.008], end: [-42.025, -103.373, -14.008], sNode: "S310", fNode: "S310", sLeg: "B2", fLeg: "B2", dist: 2.52 },
+            { qid: "WN NM012", code: "WN", start: [-41.625, -103.473, -14.008], end: [-41.625, -103.373, -14.008], sNode: "M012", fNode: "M012", sLeg: "B2", fLeg: "B2", dist: 0.4 },
+            { qid: "JT58", code: "JT", start: [-42.025, -103.473, -14.008], end: [-40.0, -59.453, -13.0], sNode: "JT58", fNode: "JT11", sLeg: "B2", fLeg: "B2" },
+            { qid: "BAN411", code: "AN", start: [-42.025, -103.473, -14.008], end: [-41.325, -103.473, -14.008], sNode: "124", fNode: "138", sLeg: "B2", fLeg: "B2" },
+            { qid: "LEG B2", code: "LG", start: [-42.025, -103.473, -14.008], end: [-26.218, -15.653, -8.739], sNode: "138", fNode: "554", sLeg: "B2", fLeg: "B2" },
+            { qid: "HOM N124-N138", code: "HM", start: [-14.008, -103.473, -14.008], end: [-42.025, -103.473, -14.008], sNode: "124", fNode: "138", sLeg: "B4", fLeg: "B2" }
+        ];
+        expect(findWeldNodeNearPoint([-42.025, -103.473, -14.008], coincidentPileScenario, 2.2, "B2")).toBe("138");
+        expect(findWeldNodeNearPoint([-42.025, -103.473, -14.008], coincidentPileScenario, 2.2)).toBe("138");
+
+        // 3. Through-leg pile scenario (e.g. PLAT-A where PILE LEG A shares the main jacket leg node 13)
+        const throughLegPileScenario: SketchMember[] = [
+            { qid: "PILE LEG A", code: "PL", start: [0, -31, -10], end: [0, -33, -10], sNode: "13", fNode: "13", sLeg: "A", fLeg: "A", dist: 0 },
+            { qid: "LEG A", code: "LG", start: [0, 3, -7], end: [0, -31, -10], sNode: "1", fNode: "13", sLeg: "A", fLeg: "A" },
+            { qid: "HOM N13-N14", code: "HM", start: [0, -31, -10], end: [8.66, -31, 5], sNode: "13", fNode: "14", sLeg: "A", fLeg: "C" }
+        ];
+        expect(findWeldNodeNearPoint([0, -31, -10], throughLegPileScenario, 2.2, "A")).toBe("13");
     });
 });
 
