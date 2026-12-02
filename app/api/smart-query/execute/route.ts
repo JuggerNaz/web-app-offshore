@@ -211,7 +211,7 @@ export const POST = withTenant(async (request, { companyId }) => {
             query = query.eq("is_deleted", true);
             continue;
           } else if (finalOperator === "eq") {
-            const bVal = String(finalValue).toLowerCase() === "true" || finalValue === true || finalValue === 1;
+            const bVal = ["true", "1"].includes(String(finalValue).toLowerCase());
             if (bVal) {
               query = query.eq("is_deleted", true);
             } else {
@@ -219,7 +219,7 @@ export const POST = withTenant(async (request, { companyId }) => {
             }
             continue;
           } else if (finalOperator === "neq") {
-            const bVal = String(finalValue).toLowerCase() === "true" || finalValue === true || finalValue === 1;
+            const bVal = ["true", "1"].includes(String(finalValue).toLowerCase());
             if (bVal) {
               query = query.or("is_deleted.is.null,is_deleted.eq.false");
             } else {
