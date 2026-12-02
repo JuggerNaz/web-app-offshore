@@ -18,6 +18,7 @@ export interface Platform3DSessionState {
   showGrid?: boolean;
   showWeldNumbering?: boolean;
   showElevations?: boolean;
+  showAccessories?: boolean;
   colorMode?: string;
   focusTargetPos?: [number, number, number] | null;
   focusedCompName?: string | null;

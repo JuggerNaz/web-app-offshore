@@ -1789,13 +1789,17 @@ export function Live2DStructureViewer({
                             id: String(a0.id || `ANOM-${c.id}`),
                             refNo: a0.display_ref_no || `ANM-${c.id}`,
                             componentId: qid,
+                            componentName: a0.component_qid || qid || "Structural Member",
+                            face: a0.face || md.face || "PLAN",
                             priority: anomalyPriority || "P3",
                             defectType: a0.defect_type || "ANOMALY",
                             description: a0.description || "Structural anomaly",
                             x: (s[0] + e[0]) / 2,
                             y: (s[2] + e[2]) / 2,
                             elevation: selectedElevation,
+                            mitigationPlan: a0.recommended_action || a0.mitigation_plan || "Integrity review scheduled.",
                             status: a0.status || "OPEN",
+                            inspectionDate: a0.inspection_date ? new Date(a0.inspection_date).toLocaleDateString("en-GB") : "RECENT",
                         });
                     }
                 }

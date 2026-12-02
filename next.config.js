@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-require-imports -- Next.js config stays CommonJS */
 /** @type {import('next').NextConfig} */
 const path = require('path');
 const { execSync } = require('child_process');

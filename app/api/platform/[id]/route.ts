@@ -27,7 +27,7 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
   const adminSupabase = useAdmin ? createAdminClient() : supabase;
 
   // Handle aliases and clean up non-column fields
-  const body: Record<string, any> = { ...rawBody };
+  const body: any = { ...rawBody };
   if (body.cslota !== undefined) {
     if (body.cslot === undefined) {
       body.cslot = body.cslota;
