@@ -29,6 +29,10 @@ export const GET = withTenant(async (request, { companyId }) => {
     const isJobpackNameField = ["jobpack_name", "jobpack_name_alt", "name"].includes(field) && (category === "jobpacks" || category === "sow" || category === "inspection_records" || category === "anomalies" || category === "findings" || category === "incomplete");
     const isInspectionTypeField = ["inspection_type_code", "disc_type"].includes(field);
 
+    if (field === "is_deleted" || fieldDef.dataType === "boolean") {
+      return NextResponse.json({ values: ["true", "false"] });
+    }
+
     if (isStructureNameField) {
       // Fetch across platform, structure, pipeline, and view master tables to show all available structures
       const [{ data: platData }, { data: structData }, { data: pipeData }, { data: viewData }, { data: structViewData }] = await Promise.all([
@@ -90,6 +94,25 @@ export const GET = withTenant(async (request, { companyId }) => {
       });
       (viewData || []).forEach((v: any) => {
         if (v[field]) valueSet.add(String(v[field]).trim().toUpperCase());
+      });
+
+      const distinctValues = Array.from(valueSet).filter(Boolean).sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base" }));
+      return NextResponse.json({ values: distinctValues.slice(0, 500) });
+    }
+
+    const isComponentTypeField = ["component_type", "component_code", "code"].includes(field);
+    if (isComponentTypeField) {
+      const [{ data: compData }, { data: viewData }] = await Promise.all([
+        (supabase as any).from("structure_components").select("code").not("code", "is", null).limit(5000),
+        (supabase as any).from(catDef.table).select(field).not(field, "is", null).limit(5000).catch(() => ({ data: [] })),
+      ]);
+
+      const valueSet = new Set<string>();
+      (compData || []).forEach((c: any) => {
+        if (c.code) valueSet.add(String(c.code).trim().toUpperCase());
+      });
+      (viewData || []).forEach((v: any) => {
+        if (v && v[field]) valueSet.add(String(v[field]).trim().toUpperCase());
       });
 
       const distinctValues = Array.from(valueSet).filter(Boolean).sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base" }));

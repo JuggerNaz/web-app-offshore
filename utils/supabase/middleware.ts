@@ -6,9 +6,11 @@ import { fetchWithTimeout } from "./fetch-with-timeout";
 // instead of hanging until the hosting platform kills the request (observed in
 // production as Netlify edge functions dying at ~36s with "the edge function
 // timed out" / HTTP 500 on /dashboard routes).
-const AUTH_GUARD_MS = 8000;
+// Use a wider guard in local development so Next.js on-demand webpack compilation
+// doesn't trigger false-positive 503 retries.
+const AUTH_GUARD_MS = process.env.NODE_ENV === "development" ? 20_000 : 12_000;
 
-const SERVICE_BUSY_HTML = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="refresh" content="5"><title>Service busy</title></head><body style="margin:0;font-family:system-ui,-apple-system,sans-serif;background:#0f172a;color:#e2e8f0;height:100vh;display:flex;align-items:center;justify-content:center"><div style="text-align:center;padding:2rem"><h1 style="font-size:1.15rem;margin:0 0 .5rem">Service is busy &mdash; retrying&hellip;</h1><p style="opacity:.7;margin:0">The connection to the server took too long. This page will refresh automatically in a few seconds.</p></div></body></html>`;
+const SERVICE_BUSY_HTML = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="refresh" content="5"><title>Service busy</title></head><body style="margin:0;font-family:system-ui,-apple-system,sans-serif;background:#0f172a;color:#e2e8f0;height:100vh;display:flex;align-items:center;justify-content:center"><div style="text-align:center;padding:2rem"><h1 style="font-size:1.15rem;margin:0 0 .5rem">Service is busy &mdash; retrying&hellip;</h1><p style="opacity:.7;margin:0 0 1.25rem">The connection to the server took too long. This page will refresh automatically in a few seconds.</p><button onclick="location.reload()" style="background:#2563eb;color:#fff;border:none;padding:.5rem 1.1rem;border-radius:.5rem;font-size:.875rem;font-weight:600;cursor:pointer">Retry Now</button></div></body></html>`;
 
 const serviceBusyResponse = () =>
   new Response(SERVICE_BUSY_HTML, {

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { withTenant } from "@/utils/tenant-auth";
 import { 
   correctOffshoreTerminology, 
   inferDebrisMaterial,
@@ -68,7 +69,7 @@ function normalizeMarineGrowthPercentage(val: string | number): string {
   return "80-100%";
 }
 
-export async function POST(req: NextRequest) {
+export const POST = withTenant(async (req: NextRequest) => {
   try {
     const body = await req.json();
     const {
@@ -147,7 +148,7 @@ export async function POST(req: NextRequest) {
       { status: 500 }
     );
   }
-}
+});
 
 /**
  * Ensures CP values, UT thickness columns, Debris, Marine Growth percentages, Conditions, field aliases, and Defect Criteria are cleanly populated and validated.

@@ -701,22 +701,39 @@ export const GET = withTenant(async (request, { companyId }) => {
 
         // ─── 5. ANODE (GVI / RGVI / SANI) ANALYSIS ─────────────────────────────
         const isAnodeRecord = (r: any) => {
-            const code = (r.inspection_type_code || r.inspection_type?.code || "").toUpperCase();
-            const compType = (
-                r.component_type ||
+            // Exclude anomaly records explicitly
+            const rawCompType = String(r.component_type || "").trim().toUpperCase();
+            if (rawCompType === "ANOMALY" || rawCompType === "ANOMALIES") return false;
+
+            const compCode = String(
                 r.structure_components?.code ||
+                r.component_type ||
                 r.structure_components?.metadata?.type ||
                 r.inspection_data?.component_type ||
                 ""
-            ).toUpperCase();
-            const qid = (r.structure_components?.q_id || r.inspection_data?.q_id || "").toUpperCase();
-            const d = r.inspection_data || {};
-            return (
-                code === "RSANI" || code === "SANI" ||
-                compType === "AN" || compType === "ANODE" || compType.startsWith("AN") ||
-                qid.startsWith("BAN") || qid.startsWith("AN") ||
-                !!d.anode_type || !!d.anode_depletion || !!d.anode_depletion_percent
-            );
+            ).trim().toUpperCase();
+
+            // Exclude explicitly known non-anode categories
+            const nonAnodeCodes = ["ML", "MB", "PL", "RS", "CD", "CS", "SM", "BL", "FD", "CR", "LG", "CA", "FW"];
+            if (compCode && nonAnodeCodes.includes(compCode)) return false;
+
+            const qid = String(r.structure_components?.q_id || r.inspection_data?.q_id || "").trim().toUpperCase();
+
+            // Exclude known non-anode prefixes
+            const nonAnodePrefixes = ["ML-", "MB-", "PL-", "RS-", "CD-", "CS-", "SM-", "BL-", "FD-", "CR-", "LG-", "CA-", "FW-", "M-", "LEG-", "PILE-", "RISER-", "COND-"];
+            if (qid && nonAnodePrefixes.some(p => qid.startsWith(p))) return false;
+
+            const isAnodeQid = /^(B?AN(ODE)?[-_\s]?\d+|AN[-_\s]|BAN[-_\s])/i.test(qid) || qid === "AN" || qid === "ANODE" || qid.startsWith("AN") || qid.startsWith("BAN");
+
+            const code = (r.inspection_type_code || r.inspection_type?.code || "").trim().toUpperCase();
+            const isAnodeInspType = code === "RSANI" || code === "SANI" || code === "ANODE" || code === "ANOD";
+
+            const isAnodeCompType = compCode === "AN" || compCode === "ANODE";
+
+            if (isAnodeCompType || isAnodeQid) return true;
+            if (isAnodeInspType && qid !== "N/A" && qid !== "NONE" && qid !== "") return true;
+
+            return false;
         };
 
         const anodeTargetRecords = (isReportSpecific && records.length > 0 ? records : rawRecords).filter(isAnodeRecord);
@@ -757,19 +774,33 @@ export const GET = withTenant(async (request, { companyId }) => {
         };
 
         // Helper to uniquely identify each physical anode
-        const getAnodeKey = (r: any): string => {
+        const getAnodeKey = (r: any): string | null => {
             const qid = (r.structure_components?.q_id || r.inspection_data?.q_id || "").toString().trim().toUpperCase();
+            const compCode = (r.structure_components?.code || r.component_type || "").toUpperCase();
+
             if (qid && qid !== "N/A" && qid !== "NONE" && qid !== "NULL" && qid !== "-") {
-                return `qid_${qid}`;
+                const nonAnodePrefixes = ["ML-", "MB-", "PL-", "RS-", "CD-", "CS-", "SM-", "BL-", "FD-", "CR-", "LG-", "CA-", "FW-", "M-", "LEG-"];
+                if (!nonAnodePrefixes.some(p => qid.startsWith(p))) {
+                    if (compCode === "AN" || compCode === "ANODE" || qid.startsWith("BAN") || qid.startsWith("AN") || /^(B?AN(ODE)?[-_\s]?\d+)/i.test(qid)) {
+                        return `qid_${qid}`;
+                    }
+                    return `qid_${qid}`;
+                }
             }
+
             if (r.component_id !== undefined && r.component_id !== null && r.component_id !== "" && String(r.component_id) !== "0") {
-                return `comp_${String(r.component_id).trim()}`;
+                const comp = compMap.get(String(r.component_id)) || compMap.get(Number(r.component_id));
+                const code = (comp?.code || r.structure_components?.code || r.component_type || "").toUpperCase();
+                const nonAnodeCodes = ["ML", "MB", "PL", "RS", "CD", "CS", "SM", "BL", "FD", "CR", "LG", "CA", "FW"];
+                if (!nonAnodeCodes.includes(code)) {
+                    if (code === "AN" || code === "ANODE" || (comp?.q_id && (comp.q_id.toUpperCase().startsWith("AN") || comp.q_id.toUpperCase().startsWith("BAN")))) {
+                        return `comp_${String(r.component_id).trim()}`;
+                    }
+                }
             }
-            const compName = (r.structure_components?.name || r.inspection_data?.component_name || "").toString().trim().toUpperCase();
-            if (compName && compName !== "N/A" && compName !== "NONE" && compName !== "NULL" && compName !== "-") {
-                return `name_${compName}`;
-            }
-            return `insp_${r.insp_id || Math.random()}`;
+
+            // Do not fallback to orphan `insp_${r.insp_id}` or Math.random() as they create phantom anodes
+            return null;
         };
 
         // Timestamp helper for determining newest inspection
@@ -815,6 +846,7 @@ export const GET = withTenant(async (request, { companyId }) => {
         const anodeGroups = new Map<string, any[]>();
         anodeGviRecords.forEach((r: any) => {
             const key = getAnodeKey(r);
+            if (!key) return; // Skip orphan / invalid non-anode records
             if (!anodeGroups.has(key)) {
                 anodeGroups.set(key, []);
             }
@@ -843,15 +875,21 @@ export const GET = withTenant(async (request, { companyId }) => {
                 return idA - idB;
             });
 
-            const latestRec = recs[recs.length - 1];
+            // If this anode was replaced in this jobpack (has both historical anode_history_id != null
+            // and current active anode_history_id == null records), isolate current stats to active anode records only.
+            // For purely historical jobpacks (all records have anode_history_id != null), keep those historical-era records.
+            const activeAnodeRecs = recs.filter((r: any) => r.anode_history_id == null);
+            const effectiveRecs = activeAnodeRecs.length > 0 ? activeAnodeRecs : recs;
+
+            const latestRec = effectiveRecs[effectiveRecs.length - 1];
             const latestIsIncomplete = isRecordIncompleteOrCannotReach(latestRec);
 
-            // Find the latest valid depletion value (searching newest to oldest)
+            // Find the latest valid depletion value (searching newest to oldest within effectiveRecs)
             let foundBucket: "0-25%" | "26-50%" | "50-75%" | "76-100%" | null = null;
             let primaryRecord = latestRec;
 
-            for (let i = recs.length - 1; i >= 0; i--) {
-                const r = recs[i];
+            for (let i = effectiveRecs.length - 1; i >= 0; i--) {
+                const r = effectiveRecs[i];
                 const raw = extractRawDepletion(r);
                 const b = parseDepletionBucket(raw);
                 if (b) {
@@ -974,6 +1012,40 @@ export const GET = withTenant(async (request, { companyId }) => {
             Object.entries(anodeDepletionBuckets).filter(([, v]) => v > 0)
         );
 
+        // Query total registered anodes in DB for this structure
+        let dbRegisteredAnodesCount = 0;
+        if (!isNaN(strNum)) {
+            try {
+                const { count: anCount } = await (supabase as any)
+                    .from("structure_components")
+                    .select("id", { count: "exact", head: true })
+                    .eq("structure_id", strNum)
+                    .eq("code", "AN")
+                    .or("is_deleted.is.null,is_deleted.eq.false");
+                dbRegisteredAnodesCount = anCount || 0;
+            } catch (err) {
+                console.error("[Summary API] Error querying registered anodes:", err);
+            }
+        }
+        const specAnodeQty = structureInfo?.metadata?.anode_count ?? structureInfo?.metadata?.an_qty;
+        const totalRegisteredAnodes = dbRegisteredAnodesCount > 0 ? dbRegisteredAnodesCount : (specAnodeQty ? Number(specAnodeQty) : 0);
+
+        // Scoped anodes in SOW for this report (or overall)
+        const targetAnodeSowItems = (targetSowItems || []).filter((item: any) => {
+            const type = String(item.component_type || "").trim().toUpperCase();
+            const code = String(item.inspection_code || "").trim().toUpperCase();
+            const qid = String(item.component_qid || "").trim().toUpperCase();
+            return type === "AN" || type === "ANODE" || code === "RSANI" || code === "SANI" || qid.startsWith("AN") || qid.startsWith("BAN");
+        });
+        const scopedAnodesCount = new Set(targetAnodeSowItems.map((i: any) => i.component_qid || i.component_id).filter(Boolean)).size;
+
+        const notInScopeCount = Math.max(0, totalRegisteredAnodes - anodeGviTotal);
+        if (notInScopeCount > 0) {
+            anodeDepletionBuckets["Not in SOW / Scope"] = notInScopeCount;
+            anodeDepletionBuckets["Not in Scope"] = notInScopeCount;
+            cleanDepletionBuckets["Not in SOW / Scope"] = notInScopeCount;
+        }
+
         // ─── 6. SELECTED ANODE INSPECTION (SANI/RSANI) & MAINTENANCE (ANMAIN) ─
         const saniRecords = rawRecords.filter((r: any) => {
             const code = (r.inspection_type_code || r.inspection_type?.code || "").toUpperCase();
@@ -993,6 +1065,9 @@ export const GET = withTenant(async (request, { companyId }) => {
         const anmainInstalled = 0;
         let anmainMaintenanceCount = 0;
 
+        const replacedCompIdsInJobpack = new Set<number>();
+        const replacedDateByCompId = new Map<number, string>();
+
         anmainRecords.forEach((r: any) => {
             const d = r.inspection_data || {};
             const repVal = d.replaced;
@@ -1010,15 +1085,35 @@ export const GET = withTenant(async (request, { companyId }) => {
 
             if (isReplaced) {
                 anmainReplaced++;
+                if (r.component_id) {
+                    replacedCompIdsInJobpack.add(Number(r.component_id));
+                    replacedDateByCompId.set(
+                        Number(r.component_id),
+                        d.installed_date || r.inspection_date || ""
+                    );
+                }
             } else {
                 anmainMaintenanceCount++;
             }
         });
 
-        // ─── 7. CP READINGS ───────────────────────────────────────────────────
+        // Track components that have active (anode_history_id == null) readings in this scope
+        const activeCompIdsInScope = new Set<number>();
+        rawRecords.forEach((r: any) => {
+            if (r.component_id && r.anode_history_id == null) {
+                activeCompIdsInScope.add(Number(r.component_id));
+            }
+        });
+
+        // ─── 7. CP READINGS (Current vs Pre-Replacement Isolation) ────────────
         // Scan ALL inspection records for cp readings — every inspection type that
         // embeds cp_rdg (RGVI, RRISI, RSZCI, RCOND, RCASN, RSWNI, RSANI, etc.)
         // or cp_reading_mv (CP dedicated type) is included.
+        // If an anode was replaced within this jobpack (or has active readings alongside
+        // archived pre-replacement readings), pre-replacement readings (anode_history_id != null)
+        // are isolated into preReplacementCp & prePostComparison so current stats only reflect
+        // the active (post-replacement) anode. Historical jobpacks (where all readings belong to
+        // that era's active anode) remain fully included.
         let cpPrimaryCount = 0;       // records that have a valid primary CP value
         let cpPrimaryRov = 0;
         let cpPrimaryDive = 0;
@@ -1028,6 +1123,38 @@ export const GET = withTenant(async (request, { companyId }) => {
         let cpMinVal: number | null = null;
         let cpMaxVal: number | null = null;
         const cpDetails: Record<string, Record<string, Array<{ val: number; type: "primary" | "additional"; mode: string }>>> = {};
+
+        // Same-jobpack Pre-Replacement CP tracking
+        let preCpCount = 0;
+        let preCpMinVal: number | null = null;
+        let preCpMaxVal: number | null = null;
+        const prePostMap = new Map<
+            string,
+            {
+                qid: string;
+                componentId: number | null;
+                replacedDate: string;
+                preCpVals: number[];
+                postCpVals: number[];
+                preDepletion: string | null;
+                postDepletion: string | null;
+            }
+        >();
+
+        const ensurePrePostEntry = (qid: string, compId: number | null) => {
+            if (!prePostMap.has(qid)) {
+                prePostMap.set(qid, {
+                    qid,
+                    componentId: compId,
+                    replacedDate: compId ? replacedDateByCompId.get(compId) || "" : "",
+                    preCpVals: [],
+                    postCpVals: [],
+                    preDepletion: null,
+                    postDepletion: null,
+                });
+            }
+            return prePostMap.get(qid)!;
+        };
 
         const trackCp = (val: number) => {
             if (!isNaN(val) && isFinite(val)) {
@@ -1042,20 +1169,23 @@ export const GET = withTenant(async (request, { companyId }) => {
             const isDive = isDiveRecord(r);
             const mode = isRov ? "ROV" : "DIVE";
             const comp = r.structure_components || {};
+            const compId = r.component_id ? Number(r.component_id) : null;
             const qid = comp.q_id || r.inspection_data?.q_id || `ID: ${r.component_id || "Unknown"}`;
             const inspCode = r.inspection_type_code || r.inspection_type?.code || "UNKNOWN";
             const typeName = r.inspection_type?.name || inspCode;
 
+            const isReplacedInScope =
+                compId !== null &&
+                (replacedCompIdsInJobpack.has(compId) ||
+                    (r.anode_history_id != null && activeCompIdsInScope.has(compId)));
+            const isPreReplacementReading = isReplacedInScope && r.anode_history_id != null;
+
             const readings: Array<{ val: number; type: "primary" | "additional"; mode: string }> = [];
 
             // --- Primary CP reading ---
-            const primaryRaw = d.cp_rdg ?? d.cp_reading_mv ?? "";
+            const primaryRaw = d.cp_rdg ?? d.cp_reading_mv ?? d.anode_cp ?? "";
             const primary = parseFloat(primaryRaw);
             if (!isNaN(primary) && isFinite(primary)) {
-                cpPrimaryCount++;
-                if (isRov)  cpPrimaryRov++;
-                if (isDive) cpPrimaryDive++;
-                trackCp(primary);
                 readings.push({ val: primary, type: "primary", mode });
             }
 
@@ -1063,15 +1193,48 @@ export const GET = withTenant(async (request, { companyId }) => {
             (Array.isArray(d.cp_rdg_additional) ? d.cp_rdg_additional : []).forEach((a: any) => {
                 const addVal = parseFloat(a.reading ?? a.cp_rdg ?? "");
                 if (!isNaN(addVal) && isFinite(addVal)) {
-                    cpAdditionalCount++;
-                    if (isRov)  cpAdditionalRov++;
-                    if (isDive) cpAdditionalDive++;
-                    trackCp(addVal);
                     readings.push({ val: addVal, type: "additional", mode });
                 }
             });
 
+            // Capture Pre vs Post comparison for replaced anodes in this jobpack
+            if (isReplacedInScope) {
+                const entry = ensurePrePostEntry(qid, compId);
+                const rawDep = d.anode_depletion ?? d.anode_depletion_percent ?? d.depletion ?? null;
+                if (isPreReplacementReading) {
+                    readings.forEach((rd) => {
+                        entry.preCpVals.push(rd.val);
+                        preCpCount++;
+                        if (preCpMinVal === null || rd.val < preCpMinVal) preCpMinVal = rd.val;
+                        if (preCpMaxVal === null || rd.val > preCpMaxVal) preCpMaxVal = rd.val;
+                    });
+                    if (rawDep !== null && rawDep !== undefined && String(rawDep).trim() !== "") {
+                        entry.preDepletion = String(rawDep).trim();
+                    }
+                    // Exclude pre-replacement reading from current active CP totals
+                    return;
+                } else {
+                    readings.forEach((rd) => entry.postCpVals.push(rd.val));
+                    if (rawDep !== null && rawDep !== undefined && String(rawDep).trim() !== "") {
+                        entry.postDepletion = String(rawDep).trim();
+                    }
+                }
+            }
+
             if (readings.length > 0) {
+                readings.forEach((rd) => {
+                    if (rd.type === "primary") {
+                        cpPrimaryCount++;
+                        if (isRov) cpPrimaryRov++;
+                        if (isDive) cpPrimaryDive++;
+                    } else {
+                        cpAdditionalCount++;
+                        if (isRov) cpAdditionalRov++;
+                        if (isDive) cpAdditionalDive++;
+                    }
+                    trackCp(rd.val);
+                });
+
                 const formattedName = formatInspectionTypeName(typeName);
                 if (!cpDetails[formattedName]) {
                     cpDetails[formattedName] = {};
@@ -1082,6 +1245,22 @@ export const GET = withTenant(async (request, { companyId }) => {
                 cpDetails[formattedName][qid].push(...readings);
             }
         });
+
+        const prePostComparison = Array.from(prePostMap.values())
+            .filter((e) => e.preCpVals.length > 0 || e.postCpVals.length > 0 || e.preDepletion || e.postDepletion)
+            .map((e) => ({
+                qid: e.qid,
+                componentId: e.componentId,
+                replacedDate: e.replacedDate,
+                preCpCount: e.preCpVals.length,
+                preCpMin: e.preCpVals.length > 0 ? Math.min(...e.preCpVals) : null,
+                preCpMax: e.preCpVals.length > 0 ? Math.max(...e.preCpVals) : null,
+                preDepletion: e.preDepletion,
+                postCpCount: e.postCpVals.length,
+                postCpMin: e.postCpVals.length > 0 ? Math.min(...e.postCpVals) : null,
+                postCpMax: e.postCpVals.length > 0 ? Math.max(...e.postCpVals) : null,
+                postDepletion: e.postDepletion,
+            }));
 
         // --- 8. MGI ANALYSIS ---
         const mgiRecords = rawRecords.filter((r: any) => {
@@ -2829,6 +3008,11 @@ export const GET = withTenant(async (request, { companyId }) => {
                 },
                 anodeGvi: {
                     total: anodeGviTotal,
+                    registered: totalRegisteredAnodes,
+                    scoped: scopedAnodesCount,
+                    inspected: anodeGviTotal,
+                    notInScope: notInScopeCount,
+                    balance: notInScopeCount,
                     rov: anodeGviRov,
                     dive: anodeGviDive,
                     anodeTypes: cleanAnodeTypesList,
@@ -2843,6 +3027,7 @@ export const GET = withTenant(async (request, { companyId }) => {
                     replaced: anmainReplaced,
                     installed: anmainInstalled,
                     maintenanceCount: anmainMaintenanceCount,
+                    prePostComparison: prePostComparison,
                 },
                 sani: { total: saniTotal, rov: saniRov, dive: saniDive },
                 cp: {
@@ -2860,6 +3045,11 @@ export const GET = withTenant(async (request, { companyId }) => {
                     nominalMaxMv: cpNominalMaxMv,
                     criticalMaxMv: cpCriticalMaxMv,
                     cpDetails: cpDetails,
+                    preReplacement: {
+                        totalCount: preCpCount,
+                        minVal: preCpMinVal,
+                        maxVal: preCpMaxVal,
+                    },
                 },
                 anomalies: {
                     total: anomalyValidTotal,

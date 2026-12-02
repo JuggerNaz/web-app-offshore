@@ -37,7 +37,6 @@ export async function getMGIProfileForJobpack(
         .from("mgi_profiles")
         .select("*")
         .eq("id", Number(recordProfileId))
-        .eq("is_archived", false)
         .maybeSingle();
 
       if (recordProf) return recordProf;
@@ -56,35 +55,25 @@ export async function getMGIProfileForJobpack(
           .from("mgi_profiles")
           .select("*")
           .eq("id", Number(jobData.mgi_profile_id))
-          .eq("is_archived", false)
           .maybeSingle();
 
         if (jobProf) return jobProf;
       }
     }
 
-    // 3. Fetch default active global profile
-    const { data: globalProf } = await supabase
+    // 3. Fetch active profiles (handles NULL booleans & avoids maybeSingle failure on multiple rows)
+    const { data: activeProfiles } = await supabase
       .from("mgi_profiles")
       .select("*")
       .eq("is_active", true)
-      .eq("is_job_specific", false)
-      .eq("is_archived", false)
-      .maybeSingle();
+      .order("created_at", { ascending: false });
 
+    const nonArchived = (activeProfiles || []).filter((p: any) => p.is_archived !== true);
+    const globalProf = nonArchived.find((p: any) => !p.is_job_specific);
     if (globalProf) return globalProf;
 
-    // 4. Fallback: Any active profile
-    const { data: anyActiveProf } = await supabase
-      .from("mgi_profiles")
-      .select("*")
-      .eq("is_active", true)
-      .eq("is_archived", false)
-      .order("created_at", { ascending: false })
-      .limit(1)
-      .maybeSingle();
-
-    return anyActiveProf || null;
+    // 4. Fallback: Any non-archived active profile
+    return nonArchived[0] || null;
   } catch (err) {
     console.error("[getMGIProfileForJobpack] Error resolving MGI profile:", err);
     return null;
