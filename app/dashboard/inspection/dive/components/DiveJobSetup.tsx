@@ -166,8 +166,6 @@ export default function DiveJobSetup({
                             <SelectContent>
                                 <SelectItem value="Air Dive">Air Dive</SelectItem>
                                 <SelectItem value="Bell Dive">Bell Dive</SelectItem>
-                                <SelectItem value="Saturation Dive">Saturation Dive</SelectItem>
-                                <SelectItem value="SCUBA">SCUBA</SelectItem>
                             </SelectContent>
                         </Select>
                     </div>

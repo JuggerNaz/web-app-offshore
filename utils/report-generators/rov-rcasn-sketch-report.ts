@@ -59,10 +59,10 @@ export const generateROVCasnSketchReport = async (
         const { data: platform } = (supabase && config.structureId) ? await supabase.from('u_platform').select('water_depth').eq('id', config.structureId).maybeSingle() : { data: null };
         const platformDepth = platform?.water_depth ? -Math.abs(platform.water_depth) : -35;
 
-        // Filter records by inspection code RCASN and component code CS
-        // Filter records by inspection code RCASN and component code CS / CASN / CS-*
+        // Filter records by inspection code RCASN and component code CS / CASN / CS-*, excluding MEASU
         const filteredRecords = records.filter(r => {
-            const typeCode = (r.inspection_type_code || r.inspection_type?.code || '').toUpperCase();
+            const typeCode = (r.inspection_type_code || r.inspection_type?.code || '').toUpperCase().trim();
+            if (typeCode === 'MEASU' || typeCode === 'DMSR' || typeCode === 'DMEAS') return false;
             const compCode = (r.structure_components?.code || r.component?.code || '').toUpperCase();
             const compQid = (r.structure_components?.q_id || r.component?.q_id || r.qid || r.q_id || '').toUpperCase();
             return typeCode === 'RCASN' || typeCode === 'CASN' || compCode === 'CS' || compCode === 'CASN' || compQid.startsWith('CS') || compQid.startsWith('CAS');

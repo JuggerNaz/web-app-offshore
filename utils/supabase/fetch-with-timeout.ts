@@ -1,4 +1,4 @@
-const DEFAULT_TIMEOUT_MS = 10_000;
+const DEFAULT_TIMEOUT_MS = process.env.NODE_ENV === "development" ? 20_000 : 10_000;
 
 /**
  * fetch wrapper that aborts the request after `timeoutMs`.

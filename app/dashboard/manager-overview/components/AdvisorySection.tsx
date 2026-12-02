@@ -26,17 +26,36 @@ const PRIORITY_COLORS: Record<string, { bg: string; text: string }> = {
     "LOW PRIORITY": { bg: "bg-emerald-100 dark:bg-emerald-500/20", text: "text-emerald-700 dark:text-emerald-400" },
 };
 
-export function AdvisorySection({ predictions }: { predictions: Predictions | null }) {
-    if (!predictions) return (
+export function AdvisorySection({ predictions }: { predictions: any | null }) {
+    const integrityScores = predictions?.integrity_scores || predictions?.component_health_scores || [];
+    const wallThicknessForecast = predictions?.wall_thickness_forecast || [];
+    const corrosionRisk = predictions?.corrosion_risk || [];
+    const anodeLife = predictions?.anode_life || [];
+    const cpForecast = predictions?.cp_forecast || [];
+    const subseaFoundation = predictions?.subsea_foundation || [];
+    const inspectionPriority = predictions?.inspection_priority || [];
+    const anomalyRecurrence = predictions?.anomaly_recurrence || [];
+
+    const hasAnyData =
+        integrityScores.length > 0 ||
+        wallThicknessForecast.length > 0 ||
+        corrosionRisk.length > 0 ||
+        anodeLife.length > 0 ||
+        cpForecast.length > 0 ||
+        subseaFoundation.length > 0 ||
+        inspectionPriority.length > 0 ||
+        anomalyRecurrence.length > 0;
+
+    if (!predictions || !hasAnyData) return (
         <div className="flex items-center justify-center h-48 text-slate-400 text-xs font-bold">
-            Insufficient data for predictions. Need at least 2 inspection campaigns.
+            Insufficient data for predictions. Need at least 1 inspection campaign.
         </div>
     );
 
     return (
         <div className="space-y-6 animate-in fade-in duration-700">
             {/* Structural Integrity Scores */}
-            {predictions.integrity_scores.length > 0 && (
+            {integrityScores.length > 0 && (
                 <Card className="rounded-2xl border-slate-200 dark:border-slate-800 shadow-lg overflow-hidden">
                     <CardHeader className="pb-3 bg-gradient-to-r from-blue-50 dark:from-blue-500/5 to-transparent">
                         <CardTitle className="text-xs font-black uppercase tracking-wider text-slate-600 dark:text-slate-400 flex items-center gap-2">
@@ -44,20 +63,69 @@ export function AdvisorySection({ predictions }: { predictions: Predictions | nu
                         </CardTitle>
                     </CardHeader>
                     <CardContent className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">
-                        {predictions.integrity_scores.map((s, idx) => (
-                            <div key={`integrity-${s.structure}-${idx}`} className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 text-center transition-all hover:scale-[1.02]">
-                                <div className={cn("text-3xl font-black", GRADE_COLORS[s.grade] || "text-slate-500")}>{s.grade}</div>
-                                <div className="text-lg font-black text-slate-700 dark:text-white">{s.score}/100</div>
-                                <div className="text-[9px] font-bold text-slate-500 uppercase tracking-wider mt-1 truncate">{s.structure}</div>
-                                <div className="text-[8px] text-slate-400 mt-0.5">SOW: {s.sow_completion}%</div>
-                            </div>
-                        ))}
+                        {integrityScores.map((s: any, idx: number) => {
+                            const scoreVal = s.overall_score ?? s.score ?? 0;
+                            return (
+                                <div key={`integrity-${s.structure}-${idx}`} className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 text-center transition-all hover:scale-[1.02]">
+                                    <div className={cn("text-3xl font-black", GRADE_COLORS[s.grade] || "text-slate-500")}>{s.grade}</div>
+                                    <div className="text-lg font-black text-slate-700 dark:text-white">{scoreVal}/100</div>
+                                    <div className="text-[9px] font-bold text-slate-500 uppercase tracking-wider mt-1 truncate">{s.structure}</div>
+                                    {s.sow_completion !== undefined && (
+                                        <div className="text-[8px] text-slate-400 mt-0.5">SOW: {s.sow_completion}%</div>
+                                    )}
+                                </div>
+                            );
+                        })}
+                    </CardContent>
+                </Card>
+            )}
+
+            {/* Wall Thickness & RUL Forecast */}
+            {wallThicknessForecast.length > 0 && (
+                <Card className="rounded-2xl border-slate-200 dark:border-slate-800 shadow-lg overflow-hidden">
+                    <CardHeader className="pb-3 bg-gradient-to-r from-indigo-50 dark:from-indigo-500/5 to-transparent">
+                        <CardTitle className="text-xs font-black uppercase tracking-wider text-slate-600 dark:text-slate-400 flex items-center gap-2">
+                            <TrendingUp className="w-4 h-4 text-indigo-500" /> Wall Thickness &amp; Remaining Useful Life (RUL)
+                        </CardTitle>
+                    </CardHeader>
+                    <CardContent className="space-y-2">
+                        {wallThicknessForecast.map((w: any, idx: number) => {
+                            const isCrit = w.status === "CRITICAL";
+                            const isWarn = w.status === "WARNING";
+                            return (
+                                <div key={`wt-${w.structure}-${idx}`} className={cn("flex flex-wrap items-center justify-between gap-3 p-3 rounded-xl border",
+                                    isCrit ? "bg-red-50 dark:bg-red-500/10 border-red-200 dark:border-red-500/30"
+                                        : isWarn ? "bg-amber-50 dark:bg-amber-500/10 border-amber-200 dark:border-amber-500/30"
+                                        : "bg-slate-50 dark:bg-slate-800/50 border-slate-200 dark:border-slate-700")}>
+                                    <div>
+                                        <div className="text-xs font-bold text-slate-800 dark:text-white">{w.structure}</div>
+                                        <div className="text-[10px] text-slate-500 mt-0.5">
+                                            Nominal: {w.nominal_thickness}mm · Current: {w.current_thickness}mm · Min Allow: {w.min_allowable_thickness}mm · Rate: {w.corrosion_rate_mm_yr} mm/yr
+                                        </div>
+                                    </div>
+                                    <div className="flex items-center gap-3">
+                                        <div className="text-right">
+                                            <div className={cn("text-lg font-black", isCrit ? "text-red-500" : isWarn ? "text-amber-500" : "text-emerald-500")}>
+                                                {w.rul_years} yrs RUL
+                                            </div>
+                                            <div className="text-[9px] text-slate-400">Est. Limit Year: {w.predicted_failure_year}</div>
+                                        </div>
+                                        <span className={cn("text-[9px] font-black uppercase px-2 py-1 rounded-lg",
+                                            isCrit ? "bg-red-100 text-red-700 dark:bg-red-500/20 dark:text-red-400"
+                                                : isWarn ? "bg-amber-100 text-amber-700 dark:bg-amber-500/20 dark:text-amber-400"
+                                                : "bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-400")}>
+                                            {w.status}
+                                        </span>
+                                    </div>
+                                </div>
+                            );
+                        })}
                     </CardContent>
                 </Card>
             )}
 
             {/* Corrosion Risk */}
-            {predictions.corrosion_risk.length > 0 && (
+            {corrosionRisk.length > 0 && (
                 <Card className="rounded-2xl border-slate-200 dark:border-slate-800 shadow-lg overflow-hidden">
                     <CardHeader className="pb-3 bg-gradient-to-r from-red-50 dark:from-red-500/5 to-transparent">
                         <CardTitle className="text-xs font-black uppercase tracking-wider text-slate-600 dark:text-slate-400 flex items-center gap-2">
@@ -65,7 +133,7 @@ export function AdvisorySection({ predictions }: { predictions: Predictions | nu
                         </CardTitle>
                     </CardHeader>
                     <CardContent className="space-y-2">
-                        {predictions.corrosion_risk.map((r, idx) => {
+                        {corrosionRisk.map((r, idx) => {
                             const colors = RISK_COLORS[r.level] || RISK_COLORS.LOW;
                             return (
                                 <div key={`corrosion-${r.structure}-${idx}`} className={cn("flex items-center gap-4 p-3 rounded-xl border transition-all hover:scale-[1.005]", colors.bg, colors.border)}>
@@ -91,7 +159,7 @@ export function AdvisorySection({ predictions }: { predictions: Predictions | nu
 
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                 {/* Anode Life */}
-                {predictions.anode_life.length > 0 && (
+                {anodeLife.length > 0 && (
                     <Card className="rounded-2xl border-slate-200 dark:border-slate-800 shadow-lg overflow-hidden">
                         <CardHeader className="pb-3 bg-gradient-to-r from-amber-50 dark:from-amber-500/5 to-transparent">
                             <CardTitle className="text-xs font-black uppercase tracking-wider text-slate-600 dark:text-slate-400 flex items-center gap-2">
@@ -99,59 +167,109 @@ export function AdvisorySection({ predictions }: { predictions: Predictions | nu
                             </CardTitle>
                         </CardHeader>
                         <CardContent className="space-y-2">
-                            {predictions.anode_life.map((a, idx) => (
-                                <div key={`anode-${a.structure}-${idx}`} className={cn("p-3 rounded-xl border transition-all",
-                                    a.alert ? "bg-red-50 dark:bg-red-500/10 border-red-200 dark:border-red-500/30" : "bg-slate-50 dark:bg-slate-800/50 border-slate-200 dark:border-slate-700")}>
-                                    <div className="flex items-center justify-between mb-1">
-                                        <span className="text-xs font-bold text-slate-800 dark:text-white truncate">{a.structure}</span>
-                                        <span className={cn("text-lg font-black", a.alert ? "text-red-500" : "text-emerald-500")}>
-                                            {a.estimated_years_remaining}y
-                                        </span>
+                            {anodeLife.map((a: any, idx: number) => {
+                                const yrsRem = a.years_remaining ?? a.estimated_years_remaining ?? 0;
+                                const curDep = a.current_depletion_pct ?? a.current_depletion ?? 0;
+                                const rateYr = a.depletion_rate_pct_yr ?? a.rate_per_year ?? 0;
+                                return (
+                                    <div key={`anode-${a.structure}-${idx}`} className={cn("p-3 rounded-xl border transition-all",
+                                        a.alert ? "bg-red-50 dark:bg-red-500/10 border-red-200 dark:border-red-500/30" : "bg-slate-50 dark:bg-slate-800/50 border-slate-200 dark:border-slate-700")}>
+                                        <div className="flex items-center justify-between mb-1">
+                                            <span className="text-xs font-bold text-slate-800 dark:text-white truncate">{a.structure}</span>
+                                            <span className={cn("text-lg font-black", a.alert ? "text-red-500" : "text-emerald-500")}>
+                                                {yrsRem}y
+                                            </span>
+                                        </div>
+                                        <div className="flex items-center gap-2 text-[10px] text-slate-500">
+                                            <span>Depletion: {curDep}%</span>
+                                            <span>·</span>
+                                            <span>Rate: {rateYr}%/yr</span>
+                                            {a.recommended_replacement_year && (
+                                                <>
+                                                    <span>·</span>
+                                                    <span>Retrofit: {a.recommended_replacement_year}</span>
+                                                </>
+                                            )}
+                                            {a.alert && <AlertCircle className="w-3 h-3 text-red-500 ml-auto" />}
+                                        </div>
                                     </div>
-                                    <div className="flex items-center gap-2 text-[9px] text-slate-500">
-                                        <span>Depletion: {a.current_depletion}%</span>
-                                        <span>·</span>
-                                        <span>Rate: {a.rate_per_year}%/yr</span>
-                                        {a.alert && <AlertCircle className="w-3 h-3 text-red-500 ml-auto" />}
-                                    </div>
-                                </div>
-                            ))}
+                                );
+                            })}
                         </CardContent>
                     </Card>
                 )}
 
                 {/* CP Forecast */}
-                {predictions.cp_forecast.length > 0 && (
+                {cpForecast.length > 0 && (
                     <Card className="rounded-2xl border-slate-200 dark:border-slate-800 shadow-lg overflow-hidden">
                         <CardHeader className="pb-3 bg-gradient-to-r from-emerald-50 dark:from-emerald-500/5 to-transparent">
                             <CardTitle className="text-xs font-black uppercase tracking-wider text-slate-600 dark:text-slate-400 flex items-center gap-2">
-                                <Gauge className="w-4 h-4 text-emerald-500" /> CP Degradation Forecast
+                                <Gauge className="w-4 h-4 text-emerald-500" /> CP Protection Forecast
                             </CardTitle>
                         </CardHeader>
                         <CardContent className="space-y-2">
-                            {predictions.cp_forecast.map((c, idx) => (
-                                <div key={`cp-${c.structure}-${idx}`} className={cn("p-3 rounded-xl border transition-all",
-                                    c.alert ? "bg-red-50 dark:bg-red-500/10 border-red-200 dark:border-red-500/30" : "bg-slate-50 dark:bg-slate-800/50 border-slate-200 dark:border-slate-700")}>
-                                    <div className="flex items-center justify-between mb-1">
-                                        <span className="text-xs font-bold text-slate-800 dark:text-white truncate">{c.structure}</span>
-                                        <span className={cn("text-xs font-black px-2 py-0.5 rounded",
-                                            c.direction === "DEGRADING" ? "bg-red-100 dark:bg-red-500/20 text-red-600 dark:text-red-400" : "bg-emerald-100 dark:bg-emerald-500/20 text-emerald-600 dark:text-emerald-400"
-                                        )}>{c.direction}</span>
+                            {cpForecast.map((c: any, idx: number) => {
+                                const avgMv = c.current_avg_mv ?? c.current_avg ?? "N/A";
+                                const statusLabel = c.protection_status ?? c.direction ?? "OPTIMAL";
+                                const isWarn = statusLabel === "UNDER_PROTECTED" || statusLabel === "MARGINAL" || statusLabel === "DEGRADING";
+                                return (
+                                    <div key={`cp-${c.structure}-${idx}`} className={cn("p-3 rounded-xl border transition-all",
+                                        c.alert || statusLabel === "UNDER_PROTECTED" ? "bg-red-50 dark:bg-red-500/10 border-red-200 dark:border-red-500/30" : "bg-slate-50 dark:bg-slate-800/50 border-slate-200 dark:border-slate-700")}>
+                                        <div className="flex items-center justify-between mb-1">
+                                            <span className="text-xs font-bold text-slate-800 dark:text-white truncate">{c.structure}</span>
+                                            <span className={cn("text-[10px] font-black px-2 py-0.5 rounded uppercase",
+                                                isWarn ? "bg-red-100 dark:bg-red-500/20 text-red-600 dark:text-red-400" : "bg-emerald-100 dark:bg-emerald-500/20 text-emerald-600 dark:text-emerald-400"
+                                            )}>{String(statusLabel).replace(/_/g, " ")}</span>
+                                        </div>
+                                        <div className="flex items-center gap-3 text-[10px] text-slate-500">
+                                            <span>Current Avg: <strong className="text-slate-700 dark:text-slate-200">{avgMv} mV</strong></span>
+                                            {c.underprotected_points_count !== undefined && (
+                                                <span>Under-protected: {c.underprotected_points_count} pts ({c.underprotected_pct ?? 0}%)</span>
+                                            )}
+                                        </div>
                                     </div>
-                                    <div className="flex items-center gap-3 text-[9px] text-slate-500">
-                                        <span>Current: {c.current_avg}mV</span>
-                                        <span>Trend: {c.trend_per_year}mV/yr</span>
-                                        {c.direction === "DEGRADING" && <span className="font-bold text-amber-600">{c.years_to_threshold}yr to threshold</span>}
-                                    </div>
-                                </div>
-                            ))}
+                                );
+                            })}
                         </CardContent>
                     </Card>
                 )}
             </div>
 
+            {/* Subsea & Foundation Risk Advisory */}
+            {subseaFoundation.length > 0 && (
+                <Card className="rounded-2xl border-slate-200 dark:border-slate-800 shadow-lg overflow-hidden">
+                    <CardHeader className="pb-3 bg-gradient-to-r from-cyan-50 dark:from-cyan-500/5 to-transparent">
+                        <CardTitle className="text-xs font-black uppercase tracking-wider text-slate-600 dark:text-slate-400 flex items-center gap-2">
+                            <AlertCircle className="w-4 h-4 text-cyan-500" /> Subsea &amp; Foundation Advisory
+                        </CardTitle>
+                    </CardHeader>
+                    <CardContent className="space-y-2">
+                        {subseaFoundation.map((sf: any, idx: number) => {
+                            const isCrit = sf.scour_risk_level === "CRITICAL" || sf.flooded_members_count > 0;
+                            return (
+                                <div key={`sf-${sf.structure}-${idx}`} className={cn("flex flex-wrap items-center justify-between gap-3 p-3 rounded-xl border",
+                                    isCrit ? "bg-amber-50 dark:bg-amber-500/10 border-amber-200 dark:border-amber-500/30" : "bg-slate-50 dark:bg-slate-800/50 border-slate-200 dark:border-slate-700")}>
+                                    <div>
+                                        <div className="text-xs font-bold text-slate-800 dark:text-white">{sf.structure}</div>
+                                        <div className="text-[10px] text-slate-500 mt-0.5">
+                                            Max Scour: {sf.max_scour_depth_m}m · Flooded Members: {sf.flooded_members_count} · Action: <strong className="text-slate-700 dark:text-slate-200">{sf.action_recommended}</strong>
+                                        </div>
+                                    </div>
+                                    <span className={cn("text-[9px] font-black uppercase px-2 py-1 rounded-lg",
+                                        sf.scour_risk_level === "CRITICAL" ? "bg-red-100 text-red-700 dark:bg-red-500/20 dark:text-red-400"
+                                            : sf.scour_risk_level === "WARNING" ? "bg-amber-100 text-amber-700 dark:bg-amber-500/20 dark:text-amber-400"
+                                            : "bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-400")}>
+                                        {sf.scour_risk_level}
+                                    </span>
+                                </div>
+                            );
+                        })}
+                    </CardContent>
+                </Card>
+            )}
+
             {/* Inspection Priority Ranking */}
-            {predictions.inspection_priority.length > 0 && (
+            {inspectionPriority.length > 0 && (
                 <Card className="rounded-2xl border-slate-200 dark:border-slate-800 shadow-lg overflow-hidden">
                     <CardHeader className="pb-3 bg-gradient-to-r from-violet-50 dark:from-violet-500/5 to-transparent">
                         <CardTitle className="text-xs font-black uppercase tracking-wider text-slate-600 dark:text-slate-400 flex items-center gap-2">
@@ -160,7 +278,7 @@ export function AdvisorySection({ predictions }: { predictions: Predictions | nu
                     </CardHeader>
                     <CardContent>
                         <div className="space-y-2">
-                            {predictions.inspection_priority.map((p, i) => {
+                            {inspectionPriority.map((p, i) => {
                                 const colors = PRIORITY_COLORS[p.classification] || PRIORITY_COLORS["LOW PRIORITY"];
                                 return (
                                     <div key={`priority-${p.structure}-${i}`} className="flex items-center gap-3 p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 transition-all hover:scale-[1.005]">
@@ -182,7 +300,7 @@ export function AdvisorySection({ predictions }: { predictions: Predictions | nu
             )}
 
             {/* Anomaly Recurrence */}
-            {predictions.anomaly_recurrence.length > 0 && (
+            {anomalyRecurrence.length > 0 && (
                 <Card className="rounded-2xl border-slate-200 dark:border-slate-800 shadow-lg overflow-hidden">
                     <CardHeader className="pb-3 bg-gradient-to-r from-pink-50 dark:from-pink-500/5 to-transparent">
                         <CardTitle className="text-xs font-black uppercase tracking-wider text-slate-600 dark:text-slate-400 flex items-center gap-2">
@@ -190,7 +308,7 @@ export function AdvisorySection({ predictions }: { predictions: Predictions | nu
                         </CardTitle>
                     </CardHeader>
                     <CardContent className="space-y-2">
-                        {predictions.anomaly_recurrence.map((r, idx) => (
+                        {anomalyRecurrence.map((r, idx) => (
                             <div key={`recurrence-${r.structure}-${idx}`} className={cn("p-3 rounded-xl border transition-all",
                                 r.chronic ? "bg-red-50 dark:bg-red-500/10 border-red-200 dark:border-red-500/30" : "bg-slate-50 dark:bg-slate-800/50 border-slate-200 dark:border-slate-700")}>
                                 <div className="flex items-center justify-between">

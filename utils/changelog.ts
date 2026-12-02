@@ -7,6 +7,8 @@ export interface ChangelogEntry {
     type?: string;
     status?: string;
     version?: string;
+    commit?: string;
+    author?: string;
   };
   filename: string;
   order: number;

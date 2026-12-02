@@ -997,17 +997,7 @@
                 },
                 {
                     "name": "member_cp",
-                    "label": "CP 1",
-                    "type": "number",
-                    "unitCategory": "VOLTAGE",
-                    "defaultMetric": "mV",
-                    "defaultImperial": "mV",
-                    "group": "Member",
-                    "required": true
-                },
-                {
-                    "name": "member_cp_2",
-                    "label": "CP 2",
+                    "label": "Member CP",
                     "type": "number",
                     "unitCategory": "VOLTAGE",
                     "defaultMetric": "mV",
@@ -1069,7 +1059,8 @@
                 {
                     "name": "appurtenance_clamp_type",
                     "label": "Clamp Type",
-                    "type": "text",
+                    "type": "combo",
+                    "lib_code": "CLAM_TYP",
                     "group": "Appurtenance",
                     "required": true
                 },
@@ -1997,10 +1988,28 @@
                     "defaultImperial": "in"
                 },
                 {
+                    "name": "anode_form",
+                    "label": "Anode Form",
+                    "type": "combo",
+                    "options": [
+                        "Bar",
+                        "Bracelet",
+                        "Collar",
+                        "Sled"
+                    ],
+                    "required": false
+                },
+                {
                     "name": "anode_depletion_percent",
                     "label": "Anode Depletion",
-                    "type": "number",
-                    "unitCategory": "PERCENTAGE",
+                    "type": "combo",
+                    "options": [
+                        "0 - 25%",
+                        "25 - 50%",
+                        "50 - 75%",
+                        "75 - 100%",
+                        "Unable to Estimate"
+                    ],
                     "required": false
                 },
                 {
@@ -2644,10 +2653,27 @@
                             "lib_code": "ANOD_TYP"
                         },
                         {
+                            "name": "anode_form",
+                            "label": "Anode Form",
+                            "type": "combo",
+                            "options": [
+                                "Bar",
+                                "Bracelet",
+                                "Collar",
+                                "Sled"
+                            ]
+                        },
+                        {
                             "name": "anode_depletion",
                             "label": "Anode Depletion",
                             "type": "combo",
-                            "lib_code": "ADA"
+                            "options": [
+                                "0 - 25%",
+                                "25 - 50%",
+                                "50 - 75%",
+                                "75 - 100%",
+                                "Unable to Estimate"
+                            ]
                         },
                         {
                             "$ref": "marine_growth_soft"
@@ -2778,10 +2804,27 @@
                     "lib_code": "ANOD_TYP"
                 },
                 {
+                    "name": "anode_form",
+                    "label": "Anode Form",
+                    "type": "combo",
+                    "options": [
+                        "Bar",
+                        "Bracelet",
+                        "Collar",
+                        "Sled"
+                    ]
+                },
+                {
                     "name": "anode_depletion",
                     "label": "Anode Depletion",
                     "type": "combo",
-                    "lib_code": "ADA"
+                    "options": [
+                        "0 - 25%",
+                        "25 - 50%",
+                        "50 - 75%",
+                        "75 - 100%",
+                        "Unable to Estimate"
+                    ]
                 },
                 {
                     "$ref": "marine_growth_soft"

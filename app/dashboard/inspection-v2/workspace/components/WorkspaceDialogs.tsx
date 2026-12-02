@@ -4,6 +4,7 @@ import React from "react";
 import { format } from "date-fns";
 import { toast } from "sonner";
 import { parseClientDate, toDatetimeLocalString, toUtcIsoTimestamp } from "@/utils/client-date";
+import { doesInspectionTypeMatchMode } from "@/utils/inspection-mode";
 import { 
     Clock, 
     Activity, 
@@ -2244,11 +2245,7 @@ export function WorkspaceDialogs({
                                 {selectedComp?.taskStatuses
                                     ?.filter((ts: any) => {
                                         if (['CPCLB', 'UTCLB', 'RCPCLB', 'RUTCLB'].includes(ts.code)) return false;
-                                        const it = allInspectionTypes.find(type => type.code === ts.code);
-                                        if (!it) return true;
-                                        if (inspMethod === 'DIVING') return it.metadata?.diving === 1;
-                                        if (inspMethod === 'ROV') return it.metadata?.rov === 1;
-                                        return true;
+                                        return doesInspectionTypeMatchMode(ts.code, inspMethod, allInspectionTypes);
                                     })
                                     .map((ts: any) => (
                                          <button 
@@ -2288,9 +2285,7 @@ export function WorkspaceDialogs({
                                         const matchesSearch = it.name.toLowerCase().includes(addTaskSearch.toLowerCase()) || 
                                                             it.code.toLowerCase().includes(addTaskSearch.toLowerCase());
                                         if (!matchesSearch) return false;
-                                        if (inspMethod === 'DIVING') return it.metadata?.diving === 1;
-                                        if (inspMethod === 'ROV') return it.metadata?.rov === 1;
-                                        return true;
+                                        return doesInspectionTypeMatchMode(it, inspMethod, allInspectionTypes);
                                     })
                                     .map((it: any) => (
                                          <button 

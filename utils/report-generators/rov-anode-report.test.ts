@@ -100,7 +100,8 @@ describe("generateROVAnodeReport", () => {
             expect((result as Blob).size).toBeGreaterThan(1000);
 
             // Verify Headers
-            expect(recordedTexts).toContain("Marine Growth (%)");
+            // Header cell may be drawn wrapped (e.g. "Marine Growth" / "(%)") depending on column widths
+            expect(recordedTexts.join("\n")).toMatch(/Marine Growth\s*\(%\)/);
             expect(recordedTexts).toContain("Hard");
             expect(recordedTexts).toContain("Soft");
 

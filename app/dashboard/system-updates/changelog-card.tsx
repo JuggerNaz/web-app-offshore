@@ -3,13 +3,19 @@
 import { useState } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
-import { CalendarIcon, ChevronDownIcon, ChevronRightIcon } from "lucide-react";
+import { Calendar, ChevronDown, ChevronRight, GitCommit } from "lucide-react";
 import { getUpdateTypeColor, formatChangelogDate, type ChangelogEntry } from "@/utils/changelog";
 import ReactMarkdown from "react-markdown";
 import type { Components } from "react-markdown";
 
-export function ChangelogCard({ entry }: { entry: ChangelogEntry }) {
-  const [isExpanded, setIsExpanded] = useState(false);
+export function ChangelogCard({
+  entry,
+  defaultExpanded = false,
+}: {
+  entry: ChangelogEntry;
+  defaultExpanded?: boolean;
+}) {
+  const [isExpanded, setIsExpanded] = useState(defaultExpanded);
 
   // Define custom components with proper types
   const customComponents: Components = {
@@ -178,9 +184,17 @@ export function ChangelogCard({ entry }: { entry: ChangelogEntry }) {
                 </Badge>
               )}
             </div>
-            <div className="flex items-center gap-2 text-muted-foreground">
-              <CalendarIcon className="h-4 w-4" />
-              <span className="text-sm">{formatChangelogDate(entry.metadata.date)}</span>
+            <div className="flex items-center gap-3 text-muted-foreground flex-wrap">
+              <div className="flex items-center gap-1.5">
+                <Calendar className="h-4 w-4" />
+                <span className="text-sm">{formatChangelogDate(entry.metadata.date)}</span>
+              </div>
+              {entry.metadata.commit && (
+                <div className="flex items-center gap-1 text-xs font-mono bg-muted px-2 py-0.5 rounded">
+                  <GitCommit className="h-3 w-3" />
+                  <span>{entry.metadata.commit}</span>
+                </div>
+              )}
             </div>
           </div>
           <button
@@ -189,12 +203,12 @@ export function ChangelogCard({ entry }: { entry: ChangelogEntry }) {
           >
             {isExpanded ? (
               <>
-                <ChevronDownIcon className="h-4 w-4" />
+                <ChevronDown className="h-4 w-4" />
                 Hide Details
               </>
             ) : (
               <>
-                <ChevronRightIcon className="h-4 w-4" />
+                <ChevronRight className="h-4 w-4" />
                 Show Details
               </>
             )}

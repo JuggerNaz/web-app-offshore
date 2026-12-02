@@ -27,7 +27,10 @@ import {
     RefreshCw,
     RotateCcw,
     ChevronUp,
-    ChevronDown
+    ChevronDown,
+    Wrench,
+    Activity,
+    Layers
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { toast } from "sonner";
@@ -451,6 +454,7 @@ export const InspectionForm: React.FC<InspectionFormProps> = ({
                         thresholdValue: r.threshold_value,
                         thresholdOperator: r.threshold_operator,
                         thresholdText: r.threshold_text,
+                        customParameters: r.custom_parameters,
                         alertMessage: r.alert_message,
                         order: r.rule_order,
                         evaluationPriority: r.evaluation_priority,
@@ -499,11 +503,18 @@ export const InspectionForm: React.FC<InspectionFormProps> = ({
 
     const shouldShowField = (p: any) => {
         if (p.hidden === true || p.visible === false || p.hiddenInForm === true) return false;
+        const isPipelineMode =
+            headerData?.structureType === 'pipeline' ||
+            String(selectedComp?.raw?.code || selectedComp?.type || '').toUpperCase() === 'PP' ||
+            ['NAVIG', 'RNAVIG'].includes(String(activeSpec || '').toUpperCase());
+        if (isPipelineMode && (p.name === 'marine_growth_soft' || p.name === 'marine_growth_hard')) {
+            return false;
+        }
         if (!p.condition) return true;
         const { field, value, values } = p.condition;
         let actualValue = dynamicProps[field];
-        if (field === 'event_type') {
-            actualValue = [dynamicProps.event_type, dynamicProps.eventCategory, dynamicProps.eventName].filter(Boolean).join(' ');
+        if (field === 'event_type' || field === 'event_name') {
+            actualValue = [dynamicProps.event_type, dynamicProps.eventCategory, dynamicProps.eventName, dynamicProps.event_name].filter(Boolean).join(' ');
         }
         if (!actualValue || actualValue === "") return false;
 
@@ -661,13 +672,23 @@ export const InspectionForm: React.FC<InspectionFormProps> = ({
 
     const [lastFlaggedThreshold, setLastFlaggedThreshold] = React.useState<number | null>(null);
 
+    const lastMgiCalcKeyRef = React.useRef<string | null>(null);
+
     const getFormDepth = React.useCallback(() => {
-        const rawVal = dynamicProps?.elevation ?? dynamicProps?.depth ?? dynamicProps?.verification_depth ?? dynamicProps?.verified_depth;
-        if (rawVal !== undefined && rawVal !== null && String(rawVal).trim() !== '') {
-            return String(rawVal);
+        const candidates = [
+            dynamicProps?.verification_depth,
+            dynamicProps?.elevation,
+            dynamicProps?.depth,
+            dynamicProps?.verified_depth,
+        ];
+        for (const val of candidates) {
+            if (val !== undefined && val !== null && String(val).trim() !== '') {
+                return String(val);
+            }
         }
         if (selectedComp) {
             if (selectedComp.lowestElev && selectedComp.lowestElev !== '-') return selectedComp.lowestElev;
+            if (selectedComp.endElev && selectedComp.endElev !== '-') return selectedComp.endElev;
             if (selectedComp.depth && selectedComp.depth !== '-') return selectedComp.depth;
         }
         return '0';
@@ -689,10 +710,58 @@ export const InspectionForm: React.FC<InspectionFormProps> = ({
     React.useEffect(() => {
         if (!activeSpec || !['MGI', 'RMGI', 'DMGI', 'MGROW'].includes(activeSpec.toUpperCase())) return;
 
+        const vDepthRaw = getFormDepth();
+        const vDepthUnit = dynamicProps?.verification_depth_unit || 'm';
+        const waterDepth = resolveWaterDepth();
+        const editRecId = isEditing
+            ? (originalRecordContext?.insp_id || originalRecordContext?.id || originalRecordContext?.raw?.insp_id || 'editing')
+            : 'new';
+        const currentMgiKey = `${editRecId}|${activeSpec.toUpperCase()}|${activeMGIProfile?.id || 'none'}|${vDepthRaw}|${vDepthUnit}|${waterDepth}`;
+
+        const hasExistingSavedMax =
+            (dynamicProps?.max_allowable_thickness != null && dynamicProps.max_allowable_thickness !== "") ||
+            (dynamicProps?.mgi_profile != null && dynamicProps.mgi_profile !== "");
+
         let applicableMax: number | null = null;
 
-        // When viewing or editing an existing record, retrieve the max allowable MGI from the record
-        if (isEditing && (dynamicProps?.max_allowable_thickness != null || dynamicProps?.mgi_profile != null)) {
+        // On initial load of an existing record with a saved value, preserve it until elevation/unit/profile changes
+        const isInitialEditLoad =
+            isEditing &&
+            hasExistingSavedMax &&
+            (lastMgiCalcKeyRef.current === null || !lastMgiCalcKeyRef.current.startsWith(`${editRecId}|`));
+
+        if (isInitialEditLoad) {
+            if (dynamicProps?.max_allowable_thickness != null && dynamicProps.max_allowable_thickness !== "") {
+                const num = parseFloat(String(dynamicProps.max_allowable_thickness));
+                if (!isNaN(num)) applicableMax = num;
+            }
+            if (applicableMax === null && dynamicProps?.mgi_profile != null && dynamicProps.mgi_profile !== "") {
+                const num = parseFloat(String(dynamicProps.mgi_profile).replace(/[^\d.-]/g, ''));
+                if (!isNaN(num)) applicableMax = num;
+            }
+            lastMgiCalcKeyRef.current = currentMgiKey;
+        } else if (lastMgiCalcKeyRef.current !== currentMgiKey) {
+            // New record OR elevation/unit/waterDepth/profile changed: recalculate from active MGI profile
+            if (activeMGIProfile && activeMGIProfile.thresholds && activeMGIProfile.thresholds.length > 0) {
+                applicableMax = calculateInterpolatedMgiThreshold(vDepthRaw, waterDepth, activeMGIProfile.thresholds, vDepthUnit);
+                if (applicableMax !== null) {
+                    const roundedMax = parseFloat(applicableMax.toFixed(1));
+                    applicableMax = roundedMax;
+                    const formattedThreshold = `${roundedMax.toFixed(1)}mm`;
+                    if (dynamicProps?.mgi_profile !== formattedThreshold && handleDynamicPropChange) {
+                        handleDynamicPropChange('mgi_profile', formattedThreshold);
+                    }
+                    if (dynamicProps?.max_allowable_thickness !== roundedMax && handleDynamicPropChange) {
+                        handleDynamicPropChange('max_allowable_thickness', roundedMax);
+                    }
+                    if (activeMGIProfile?.id && dynamicProps?._mgi_profile_id !== activeMGIProfile.id && handleDynamicPropChange) {
+                        handleDynamicPropChange('_mgi_profile_id', activeMGIProfile.id);
+                    }
+                }
+            }
+            lastMgiCalcKeyRef.current = currentMgiKey;
+        } else {
+            // Same record & same elevation/profile: use current value (supports manual MAX override)
             if (dynamicProps?.max_allowable_thickness != null && dynamicProps.max_allowable_thickness !== "") {
                 const num = parseFloat(String(dynamicProps.max_allowable_thickness));
                 if (!isNaN(num)) applicableMax = num;
@@ -703,48 +772,152 @@ export const InspectionForm: React.FC<InspectionFormProps> = ({
             }
         }
 
-        // For a new record (or if existing record does not have a saved value), calculate from current active MGI profile settings
-        if (applicableMax === null) {
-            if (!activeMGIProfile || !activeMGIProfile.thresholds || activeMGIProfile.thresholds.length === 0) return;
-            const vDepthRaw = getFormDepth();
-            const vDepthUnit = dynamicProps?.verification_depth_unit || 'm';
-            const waterDepth = resolveWaterDepth();
-            applicableMax = calculateInterpolatedMgiThreshold(vDepthRaw, waterDepth, activeMGIProfile.thresholds, vDepthUnit);
-            if (applicableMax === null) return;
-            const formattedThreshold = `${applicableMax.toFixed(1)}mm`;
-            if (dynamicProps?.mgi_profile !== formattedThreshold && handleDynamicPropChange) {
-                handleDynamicPropChange('mgi_profile', formattedThreshold);
-            }
-            if (dynamicProps?.max_allowable_thickness !== applicableMax && handleDynamicPropChange) {
-                handleDynamicPropChange('max_allowable_thickness', applicableMax);
-            }
-            if (activeMGIProfile?.id && dynamicProps?._mgi_profile_id !== activeMGIProfile.id && handleDynamicPropChange) {
-                handleDynamicPropChange('_mgi_profile_id', activeMGIProfile.id);
-            }
-        }
+        const timer = setTimeout(() => {
+            const thicknessFields = [
+                'mgi_hard_thickness_at_12', 'mgi_hard_thickness_at_3', 'mgi_hard_thickness_at_6', 'mgi_hard_thickness_at_9'
+            ];
+            const maxHardClockT = Math.max(...thicknessFields.map(f => parseFloat(dynamicProps?.[f]) || 0));
+            const isRovMgi = Boolean(isRov) || activeSpec.toUpperCase() === 'RMGI';
+            const effThkVal = parseFloat(String(dynamicProps?.effective_thickness ?? dynamicProps?.effectiveThickness ?? ''));
+            const currentMaxT = isRovMgi
+                ? maxHardClockT
+                : (!isNaN(effThkVal) && effThkVal > 0 ? effThkVal : maxHardClockT);
+            if (applicableMax !== null && currentMaxT > applicableMax) {
+                const needsAnomalySwitch = findingType !== 'Anomaly';
+                const needsDetailsFill =
+                    !anomalyData?.defectCode ||
+                    !anomalyData?.defectType ||
+                    !anomalyData?.priority ||
+                    anomalyData?.defectCode === 'Marine Growth' ||
+                    anomalyData?.priority === 'Anomalous' ||
+                    Boolean(anomalyData?.rectify);
 
-        const thicknessFields = [
-            'mgi_hard_thickness_at_12', 'mgi_hard_thickness_at_3', 'mgi_hard_thickness_at_6', 'mgi_hard_thickness_at_9',
-            'marine_growth_hard', 'hard_growth', 'effective_thickness'
-        ];
-        const currentMaxT = Math.max(...thicknessFields.map(f => parseFloat(dynamicProps?.[f]) || 0));
-        if (applicableMax !== null && currentMaxT > applicableMax) {
-            if (lastFlaggedThreshold !== applicableMax && findingType !== 'Anomaly') {
-                setFindingType('Anomaly');
-                setLastFlaggedThreshold(applicableMax);
-                setAnomalyData((prev: any) => ({
-                    ...prev,
-                    defectCode: 'Marine Growth',
-                    description: `MGI Thickness threshold breached. Depth: ${getFormDepth()}${dynamicProps?.verification_depth_unit || 'm'}. Threshold: ${applicableMax!.toFixed(1)}mm. Measured: ${currentMaxT}mm.`,
-                    priority: 'Anomalous'
-                }));
-                toast.warning(`MGI Threshold Breached (${applicableMax.toFixed(1)}mm)! Switch to Anomaly detected.`, {
-                    description: `Measured ${currentMaxT}mm at ${getFormDepth()}${dynamicProps?.verification_depth_unit || 'm'} depth.`
-                });
+                if ((lastFlaggedThreshold !== applicableMax && needsAnomalySwitch) || (findingType === 'Anomaly' && needsDetailsFill)) {
+                    if (needsAnomalySwitch) {
+                        setFindingType('Anomaly');
+                    }
+                    setLastFlaggedThreshold(applicableMax);
+
+                    // First refer to Defect Criteria rules (activeCriteriaRules) for Anomaly details
+                    let matchedRule: any = null;
+                    if (Array.isArray(activeCriteriaRules) && activeCriteriaRules.length > 0) {
+                        const sortedRules = [...activeCriteriaRules].sort(
+                            (a: any, b: any) => (b.evaluationPriority || 0) - (a.evaluationPriority || 0)
+                        );
+
+                        // 1. Check rules whose field & threshold condition match current values
+                        for (const rule of sortedRules) {
+                            const fName = String(rule.fieldName || '*');
+                            const targetFields = fName === '*'
+                                ? thicknessFields
+                                : fName.split(',').map((f: string) => f.trim().toLowerCase().replace(/[^a-z0-9]/g, '')).filter(Boolean);
+
+                            const matchingKeys = fName === '*'
+                                ? thicknessFields
+                                : Object.keys(dynamicProps || {}).filter((k) => {
+                                    const kClean = k.toLowerCase().replace(/[^a-z0-9]/g, '');
+                                    return targetFields.some((tf: string) => tf === kClean);
+                                });
+
+                            const thresholdField = rule.customParameters?.thresholdField;
+                            const resolvedFieldTarget = (() => {
+                                if (!thresholdField) return null;
+                                let rawRef = dynamicProps?.[thresholdField];
+                                if ((rawRef === undefined || rawRef === null || rawRef === '') && thresholdField === 'max_allowable_thickness') {
+                                    rawRef = applicableMax ?? dynamicProps?.mgi_profile;
+                                }
+                                if (rawRef === undefined || rawRef === null || rawRef === '') return null;
+                                const parsedRef = parseFloat(String(rawRef).replace(/[^\d.-]/g, ''));
+                                return isNaN(parsedRef) ? null : parsedRef;
+                            })();
+
+                            let ruleMatched = false;
+                            for (const field of matchingKeys) {
+                                const rawVal = dynamicProps?.[field];
+                                if (rawVal === undefined || rawVal === null || rawVal === '') continue;
+                                const numVal = parseFloat(String(rawVal));
+                                if (!isNaN(numVal) && rule.thresholdOperator && (resolvedFieldTarget !== null || (rule.thresholdValue !== undefined && rule.thresholdValue !== null))) {
+                                    const target = resolvedFieldTarget !== null ? resolvedFieldTarget : Number(rule.thresholdValue);
+                                    if (rule.thresholdOperator === '>') ruleMatched = numVal > target;
+                                    else if (rule.thresholdOperator === '<') ruleMatched = numVal < target;
+                                    else if (rule.thresholdOperator === '>=') ruleMatched = numVal >= target;
+                                    else if (rule.thresholdOperator === '<=') ruleMatched = numVal <= target;
+                                    else if (rule.thresholdOperator === '==') ruleMatched = numVal === target;
+                                    else if (rule.thresholdOperator === '!=') ruleMatched = numVal !== target;
+                                }
+                                if (ruleMatched) break;
+                            }
+                            if (ruleMatched) {
+                                matchedRule = rule;
+                                break;
+                            }
+                        }
+
+                        // 2. If no static threshold matched (dynamic MGI profile threshold breached), pick MGI-targeted criteria rule
+                        if (!matchedRule) {
+                            const mgiKeywords = ['effective_thickness', 'effectivethickness', 'mgi_hard_thickness', 'mgihardthickness', 'marine_growth', 'marinegrowth', 'hard_growth', 'hardgrowth', 'mgi_profile', 'mgiprofile'];
+                            matchedRule = sortedRules.find((rule: any) => {
+                                if (rule.customParameters?.thresholdField === 'max_allowable_thickness') return true;
+                                const fClean = String(rule.fieldName || '').toLowerCase().replace(/\s+/g, '');
+                                if (mgiKeywords.some((kw) => fClean.includes(kw))) return true;
+                                const dcDesc = String(
+                                    defectCodes?.find((c: any) => String(c.lib_id) === String(rule.defectCodeId) || String(c.lib_desc).toLowerCase() === String(rule.defectCodeId || '').toLowerCase())?.lib_desc || ''
+                                ).toLowerCase();
+                                return dcDesc.includes('marine growth') || dcDesc.includes('mgi');
+                            }) || null;
+                        }
+                    }
+
+                    const resolvedCode = matchedRule?.defectCodeId
+                        ? (defectCodes?.find((c: any) => String(c.lib_id) === String(matchedRule.defectCodeId) || String(c.lib_desc).toLowerCase() === String(matchedRule.defectCodeId || '').toLowerCase())?.lib_desc || '')
+                        : (defectCodes?.find((c: any) => {
+                            const d = String(c.lib_desc || '').toLowerCase();
+                            return d.includes('marine growth') || d.includes('mgi');
+                        })?.lib_desc || '');
+
+                    const resolvedType = matchedRule?.defectTypeId
+                        ? (allDefectTypes?.find((t: any) => String(t.lib_id) === String(matchedRule.defectTypeId) || String(t.lib_desc).toLowerCase() === String(matchedRule.defectTypeId || '').toLowerCase())?.lib_desc || '')
+                        : '';
+
+                    const resolvedPriority = matchedRule?.priorityId
+                        ? (priorities?.find((p: any) => String(p.lib_id) === String(matchedRule.priorityId) || String(p.lib_desc).toLowerCase() === String(matchedRule.priorityId || '').toLowerCase())?.lib_desc || '')
+                        : '';
+
+                    if (matchedRule?.id && setLastAutoMatchedRuleId) {
+                        setLastAutoMatchedRuleId(matchedRule.id);
+                    }
+
+                    setAnomalyData((prev: any) => {
+                        const cleanRef = String(prev.referenceNo || '').trim().replace(/R$/, '');
+                        return {
+                            ...prev,
+                            defectCode: resolvedCode || (prev.defectCode === 'Marine Growth' ? '' : prev.defectCode),
+                            defectType: resolvedType || prev.defectType,
+                            priority: resolvedPriority || (prev.priority === 'Anomalous' ? '' : prev.priority),
+                            rectify: false,
+                            rectifiedDate: '',
+                            rectifiedRemarks: '',
+                            referenceNo: cleanRef,
+                            description: matchedRule?.alertMessage
+                                ? `${matchedRule.alertMessage} (Depth: ${getFormDepth()}${dynamicProps?.verification_depth_unit || 'm'}, Threshold: ${applicableMax!.toFixed(1)}mm, Measured: ${currentMaxT}mm)`
+                                : `MGI Thickness threshold breached. Depth: ${getFormDepth()}${dynamicProps?.verification_depth_unit || 'm'}. Threshold: ${applicableMax!.toFixed(1)}mm. Measured: ${currentMaxT}mm.`,
+                        };
+                    });
+                    if (needsAnomalySwitch) {
+                        toast.warning(`MGI Threshold Breached (${applicableMax.toFixed(1)}mm)! Switch to Anomaly detected.`, {
+                            description: `Measured ${currentMaxT}mm at ${getFormDepth()}${dynamicProps?.verification_depth_unit || 'm'} depth.`
+                        });
+                    }
+                }
+            } else if (
+                lastFlaggedThreshold === applicableMax &&
+                findingType === 'Anomaly' &&
+                (anomalyData.defectCode === 'Marine Growth' || String(anomalyData.description || '').includes('MGI Thickness threshold breached'))
+            ) {
+                setLastFlaggedThreshold(null);
             }
-        } else if (lastFlaggedThreshold === applicableMax && findingType === 'Anomaly' && anomalyData.defectCode === 'Marine Growth') {
-            setLastFlaggedThreshold(null);
-        }
+        }, 700);
+        return () => clearTimeout(timer);
     }, [
         dynamicProps?.mgi_hard_thickness_at_12,
         dynamicProps?.mgi_hard_thickness_at_3,
@@ -755,6 +928,9 @@ export const InspectionForm: React.FC<InspectionFormProps> = ({
         dynamicProps?.effective_thickness,
         dynamicProps?.verification_depth,
         dynamicProps?.verification_depth_unit,
+        dynamicProps?.elevation,
+        dynamicProps?.depth,
+        dynamicProps?.verified_depth,
         dynamicProps?.mgi_profile,
         dynamicProps?.max_allowable_thickness,
         activeMGIProfile,
@@ -762,7 +938,16 @@ export const InspectionForm: React.FC<InspectionFormProps> = ({
         activeSpec,
         selectedComp.depth,
         selectedComp.lowestElev,
-        isEditing
+        selectedComp.endElev,
+        isEditing,
+        originalRecordContext?.insp_id,
+        originalRecordContext?.id,
+        getFormDepth,
+        resolveWaterDepth,
+        activeCriteriaRules,
+        defectCodes,
+        allDefectTypes,
+        priorities
     ]);
 
     React.useEffect(() => {
@@ -842,26 +1027,40 @@ export const InspectionForm: React.FC<InspectionFormProps> = ({
         const keys = Object.keys(dynamicProps || {});
         const isMG = specStr.includes('MGROW') || specStr.includes('RMGI') || specStr.includes('MARINE GROWTH') || specName.includes('MARINE GROWTH') || keys.some(k => k.toLowerCase().includes('circumferential')) || keys.some(k => k.toLowerCase().replace(/[\s_]/g, '') === 'effectivethickness');
         if (!isMG) return;
-        const getVal = (baseName: string) => {
-            if (!dynamicProps) return 0;
-            const target = baseName.toLowerCase().replace(/[\s_]/g, '');
-            const matchingKeys = Object.keys(dynamicProps).filter(k => k.toLowerCase().replace(/[\s_]/g, '') === target);
-            if (matchingKeys.length === 0) return 0;
-            const preferredKey = matchingKeys.find(k => k !== baseName) || matchingKeys[0];
-            return parseFloat(dynamicProps[preferredKey]) || 0;
-        };
-        const c1 = getVal('circumferential_measurement_5m_above');
-        const c2 = getVal('circumferential_measurement_0m');
-        const c3 = getVal('circumferential_measurement_5m_below');
-        const nominalDia = getVal('nominal_diameter');
-        const avgC = (c1 + c2 + c3) / 3;
-        const etValue = avgC > 0 ? ((avgC / 3.142) - nominalDia) / 2 : 0;
-        const roundedET = parseFloat(etValue.toFixed(2));
-        const etKey = Object.keys(dynamicProps || {}).find(k => k.toLowerCase().replace(/[\s_]/g, '') === 'effectivethickness') || 'effective_thickness';
-        const currentETVal = parseFloat(dynamicProps?.[etKey]);
-        if (handleDynamicPropChange && (isNaN(currentETVal) || Math.abs(currentETVal - roundedET) > 0.01)) {
-            handleDynamicPropChange(etKey, roundedET);
-        }
+        const timer = setTimeout(() => {
+            const getVal = (baseName: string) => {
+                if (!dynamicProps) return 0;
+                const target = baseName.toLowerCase().replace(/[\s_]/g, '');
+                const matchingKeys = Object.keys(dynamicProps).filter(k => k.toLowerCase().replace(/[\s_]/g, '') === target);
+                if (matchingKeys.length === 0) return 0;
+                const preferredKey = matchingKeys.find(k => k !== baseName) || matchingKeys[0];
+                return parseFloat(dynamicProps[preferredKey]) || 0;
+            };
+            const c1 = getVal('circumferential_measurement_5m_above');
+            const c2 = getVal('circumferential_measurement_0m');
+            const c3 = getVal('circumferential_measurement_5m_below');
+            const nominalDia = getVal('nominal_diameter');
+            const enteredC = [c1, c2, c3].filter((v) => v > 0);
+            const avgC = enteredC.length > 0 ? enteredC.reduce((sum, v) => sum + v, 0) / enteredC.length : 0;
+            const h12 = getVal('mgi_hard_thickness_at_12');
+            const h3 = getVal('mgi_hard_thickness_at_3');
+            const h6 = getVal('mgi_hard_thickness_at_6');
+            const h9 = getVal('mgi_hard_thickness_at_9');
+            const maxHard = Math.max(h12, h3, h6, h9, 0);
+            // ROV / RMGI: always based on highest Hard thickness; Diving MGROW: Priority 1 circumference, Priority 2 max Hard thickness
+            const isRovMgi = Boolean(isRov) || specStr === 'RMGI';
+            const circEt = avgC > 0 ? Math.max(0, ((avgC / 3.142) - nominalDia) / 2) : 0;
+            const etValue = isRovMgi
+                ? maxHard
+                : (avgC > 0 ? circEt : maxHard);
+            const roundedET = parseFloat(etValue.toFixed(2));
+            const etKey = Object.keys(dynamicProps || {}).find(k => k.toLowerCase().replace(/[\s_]/g, '') === 'effectivethickness') || 'effective_thickness';
+            const currentETVal = parseFloat(dynamicProps?.[etKey]);
+            if (handleDynamicPropChange && (isNaN(currentETVal) || Math.abs(currentETVal - roundedET) > 0.01)) {
+                handleDynamicPropChange(etKey, roundedET);
+            }
+        }, 600);
+        return () => clearTimeout(timer);
     }, [dynamicProps, activeSpec, allInspectionTypes]);
 
     const isThicknessTask = React.useMemo(() => {
@@ -1091,6 +1290,54 @@ export const InspectionForm: React.FC<InspectionFormProps> = ({
         }
     }, [selectedComp, activeSpec, activeFormProps, isEditing, compNomThickness]);
 
+    // Auto-populate / auto-update Anode Type from selected Anode component specification
+    const lastAutoAnodeKeyRef = React.useRef<string>("");
+    React.useEffect(() => {
+        if (isEditing || !selectedComp || !handleDynamicPropChange) return;
+        const fieldsList = Array.isArray(resolvedFields) && resolvedFields.length > 0 ? resolvedFields : (activeFormProps || []);
+        const hasAnodeTypeField = fieldsList.some((p: any) => p?.name === 'anode_type');
+        if (!hasAnodeTypeField) return;
+
+        const rawMeta = typeof selectedComp?.raw?.metadata === 'string'
+            ? (() => { try { return JSON.parse(selectedComp.raw.metadata); } catch { return {}; } })()
+            : (selectedComp?.raw?.metadata || selectedComp?.metadata || {});
+        const compAnodeTypeRaw =
+            rawMeta?.additionalInfo?.thetype ??
+            rawMeta?.anodeType ??
+            rawMeta?.anode_type ??
+            selectedComp?.anode_type ??
+            "";
+        const compAnodeTypeStr = String(compAnodeTypeRaw || "").trim();
+        if (!compAnodeTypeStr) return;
+
+        const compKey = `${selectedComp?.id || selectedComp?.name || ''}_${activeSpec || ''}_${compAnodeTypeStr}`;
+        if (lastAutoAnodeKeyRef.current === compKey && dynamicProps?.anode_type) return;
+
+        // Match against ANOD_TYP library options if loaded
+        const anodLib = libOptionsMap?.['ANOD_TYP'] || [];
+        let resolvedVal = compAnodeTypeStr;
+        if (Array.isArray(anodLib) && anodLib.length > 0) {
+            const needle = compAnodeTypeStr.toLowerCase();
+            const match = anodLib.find((o: any) => {
+                if (typeof o === 'string') return o.toLowerCase() === needle;
+                const candidates = [o.lib_id, o.value, o.code, o.lib_desc, o.label, o.name]
+                    .filter((x) => x !== undefined && x !== null)
+                    .map((x) => String(x).trim().toLowerCase());
+                return candidates.includes(needle);
+            });
+            if (match) {
+                resolvedVal = typeof match === 'string'
+                    ? match
+                    : String(match.lib_desc ?? match.label ?? match.value ?? match.lib_id ?? compAnodeTypeStr);
+            }
+        }
+
+        if (String(dynamicProps?.anode_type || '').trim() !== resolvedVal) {
+            handleDynamicPropChange('anode_type', resolvedVal);
+        }
+        lastAutoAnodeKeyRef.current = compKey;
+    }, [selectedComp, activeSpec, resolvedFields, activeFormProps, isEditing, libOptionsMap]);
+
     React.useEffect(() => {
         if (!isEditing && activeSpec?.toUpperCase() === 'RSEAB' && handleDynamicPropChange) {
             const currentDepth = dynamicProps?.verification_depth;
@@ -1280,8 +1527,17 @@ export const InspectionForm: React.FC<InspectionFormProps> = ({
                     const numVal = parseFloat(rawVal);
                     const isNumeric = !isNaN(numVal) && !isNaN(parseFloat(String(rawVal)));
 
-                    if (isNumeric && rule.thresholdOperator && rule.thresholdValue !== undefined && rule.thresholdValue !== null) {
-                        const target = Number(rule.thresholdValue);
+                    const thresholdField = rule.customParameters?.thresholdField;
+                    const resolvedFieldTarget = (() => {
+                        if (!thresholdField) return null;
+                        const rawRef = mergedProps[thresholdField];
+                        if (rawRef === undefined || rawRef === null || rawRef === "") return null;
+                        const parsedRef = parseFloat(String(rawRef).replace(/[^\d.-]/g, ""));
+                        return isNaN(parsedRef) ? null : parsedRef;
+                    })();
+
+                    if (isNumeric && rule.thresholdOperator && (resolvedFieldTarget !== null || (rule.thresholdValue !== undefined && rule.thresholdValue !== null))) {
+                        const target = resolvedFieldTarget !== null ? resolvedFieldTarget : Number(rule.thresholdValue);
                         if (rule.thresholdOperator === ">") isMatch = numVal > target;
                         else if (rule.thresholdOperator === "<") isMatch = numVal < target;
                         else if (rule.thresholdOperator === ">=") isMatch = numVal >= target;
@@ -1592,6 +1848,20 @@ export const InspectionForm: React.FC<InspectionFormProps> = ({
             <ScrollArea className="flex-1">
                 <div className="p-2">
                     <div className="space-y-2">
+                        {["ANMAIN", "ANODE_MAINT"].includes((activeSpec || "").toUpperCase().trim()) &&
+                            (dynamicProps?.replaced === true ||
+                                dynamicProps?.replaced === "true" ||
+                                dynamicProps?.replaced === 1 ||
+                                String(dynamicProps?.replaced || "").toLowerCase() === "yes") && (
+                                <div className="rounded-lg border border-blue-200 dark:border-blue-800 bg-blue-50/80 dark:bg-blue-950/30 px-3 py-2 text-[11px] text-blue-800 dark:text-blue-200 flex items-start gap-2">
+                                    <Info className="w-3.5 h-3.5 mt-0.5 shrink-0 text-blue-600 dark:text-blue-400" />
+                                    <div>
+                                        <span className="font-bold">Anode Replacement Active:</span> Saving will archive{" "}
+                                        <strong>{selectedComp?.name}</strong>&apos;s current specification &amp; prior CP/depletion readings into{" "}
+                                        <strong>Anode History</strong>, and update the active Anode Component Spec with the new details below. If you changed the QID using <em>Change</em>, the previous QID will be rolled back losslessly.
+                                    </div>
+                                </div>
+                            )}
                         <AnimatePresence mode="wait">
                             <motion.div key={activeSpec} initial={{ opacity: 0, y: 5 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -5 }} transition={{ duration: 0.2 }} className="p-1 border border-slate-200 dark:border-slate-800 bg-slate-50/30 dark:bg-slate-950/30 rounded-lg space-y-1">
                                 <div className="border-b border-slate-200 dark:border-slate-800 pb-1 space-y-0.5">
@@ -2043,9 +2313,13 @@ export const InspectionForm: React.FC<InspectionFormProps> = ({
                                                                          const waterDepth = resolveWaterDepth();
                                                                          const profMax = calculateInterpolatedMgiThreshold(vDepthRaw, waterDepth, activeMGIProfile.thresholds, vDepthUnit);
                                                                          if (profMax !== null && handleDynamicPropChange) {
-                                                                             handleDynamicPropChange('max_allowable_thickness', profMax);
-                                                                             handleDynamicPropChange('mgi_profile', `${profMax.toFixed(1)}mm`);
-                                                                             toast.info(`Reset to active MGI profile: ${profMax.toFixed(1)}mm`);
+                                                                             const roundedProfMax = parseFloat(profMax.toFixed(1));
+                                                                             handleDynamicPropChange('max_allowable_thickness', roundedProfMax);
+                                                                             handleDynamicPropChange('mgi_profile', `${roundedProfMax.toFixed(1)}mm`);
+                                                                             if (activeMGIProfile?.id) {
+                                                                                 handleDynamicPropChange('_mgi_profile_id', activeMGIProfile.id);
+                                                                             }
+                                                                             toast.info(`Reset to active MGI profile: ${roundedProfMax.toFixed(1)}mm`);
                                                                          }
                                                                      }}
                                                                      className="text-teal-600 hover:text-teal-800 dark:text-teal-400 dark:hover:text-teal-200 p-0.5 rounded transition-colors"
@@ -2104,7 +2378,100 @@ export const InspectionForm: React.FC<InspectionFormProps> = ({
 
                                             {(() => {
                                                 const type = activeSpec?.toUpperCase();
-                                                if (type === 'MGROW') {
+                                                if (type === 'PL_AN') {
+                                                    const validFields = otherFields.filter((f: any) => f && f.name);
+                                                    const renderPlanCell = (name: string, labelOverride?: string) => {
+                                                        const p = validFields.find((f: any) => f.name === name);
+                                                        if (!p) return null;
+                                                        const lbl = labelOverride || p.label || p.name;
+                                                        return (
+                                                            <div key={p.name} className="space-y-1 min-w-0 flex flex-col justify-end">
+                                                                <label
+                                                                    className="text-[9px] font-black uppercase tracking-wider text-slate-600 dark:text-slate-400 block truncate"
+                                                                    title={lbl}
+                                                                >
+                                                                    {lbl}
+                                                                </label>
+                                                                <div className="w-full min-w-0 [&_input]:min-w-0 [&_input]:w-full">
+                                                                    {renderInspectionField({ ...p, label: lbl }, 'primary')}
+                                                                </div>
+                                                            </div>
+                                                        );
+                                                    };
+
+                                                    const groupedNames = [
+                                                        'anode_type', 'anode_form', 'anode_length', 'anode_depletion_percent', 'anode_secured_to_structure',
+                                                        'member_cp', 'anode_cp', 'topstub_cp', 'bottomstub_cp',
+                                                        'max_pitting_depth', 'avg_pitting_depth', 'max_pitting_diameter', 'avg_pitting_diameter',
+                                                        'circumference_c1', 'circumference_c2', 'circumference_c3',
+                                                    ];
+                                                    const remainingFields = validFields.filter((f: any) => !groupedNames.includes(f.name));
+
+                                                    return (
+                                                        <div className="space-y-2.5 animate-in fade-in slide-in-from-bottom-[5%] duration-200">
+                                                            {/* Group 1: Anode Details & Condition */}
+                                                            <div className="border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 rounded-lg p-2.5 shadow-sm space-y-2">
+                                                                <label className="text-[10px] font-black text-blue-600 dark:text-blue-400 uppercase tracking-widest block border-b border-slate-100 dark:border-slate-800 pb-1">
+                                                                    Anode Details &amp; Condition
+                                                                </label>
+                                                                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end">
+                                                                    {renderPlanCell('anode_type', 'Anode Type')}
+                                                                    {renderPlanCell('anode_form', 'Anode Form')}
+                                                                    {renderPlanCell('anode_length', 'Anode Length')}
+                                                                    {renderPlanCell('anode_depletion_percent', 'Anode Depletion')}
+                                                                    {renderPlanCell('anode_secured_to_structure', 'Secured to Structure')}
+                                                                </div>
+                                                            </div>
+
+                                                            {/* Group 2: Cathodic Protection (CP) Readings */}
+                                                            <div className="border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 rounded-lg p-2.5 shadow-sm space-y-2">
+                                                                <label className="text-[10px] font-black text-emerald-600 dark:text-emerald-400 uppercase tracking-widest block border-b border-slate-100 dark:border-slate-800 pb-1">
+                                                                    Cathodic Protection (CP) Readings
+                                                                </label>
+                                                                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                                                                    {renderPlanCell('member_cp', 'Member CP')}
+                                                                    {renderPlanCell('anode_cp', 'Anode CP')}
+                                                                    {renderPlanCell('topstub_cp', 'Top Stub CP')}
+                                                                    {renderPlanCell('bottomstub_cp', 'Bottom Stub CP')}
+                                                                </div>
+                                                            </div>
+
+                                                            {/* Group 3: Pitting Measurements */}
+                                                            <div className="border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 rounded-lg p-2.5 shadow-sm space-y-2">
+                                                                <label className="text-[10px] font-black text-amber-600 dark:text-amber-400 uppercase tracking-widest block border-b border-slate-100 dark:border-slate-800 pb-1">
+                                                                    Pitting Measurements
+                                                                </label>
+                                                                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                                                                    {renderPlanCell('max_pitting_depth', 'Max Pitting Depth')}
+                                                                    {renderPlanCell('avg_pitting_depth', 'Avg Pitting Depth')}
+                                                                    {renderPlanCell('max_pitting_diameter', 'Max Pitting Diameter')}
+                                                                    {renderPlanCell('avg_pitting_diameter', 'Avg Pitting Diameter')}
+                                                                </div>
+                                                            </div>
+
+                                                            {/* Group 4: Circumference Measurements */}
+                                                            <div className="border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 rounded-lg p-2.5 shadow-sm space-y-2">
+                                                                <label className="text-[10px] font-black text-indigo-600 dark:text-indigo-400 uppercase tracking-widest block border-b border-slate-100 dark:border-slate-800 pb-1">
+                                                                    Circumference Measurements
+                                                                </label>
+                                                                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                                                                    {renderPlanCell('circumference_c1', 'Circumference C1')}
+                                                                    {renderPlanCell('circumference_c2', 'Circumference C2')}
+                                                                    {renderPlanCell('circumference_c3', 'Circumference C3')}
+                                                                </div>
+                                                            </div>
+
+                                                            {/* Any additional/future fields */}
+                                                            {remainingFields.length > 0 && (
+                                                                <div className="border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 rounded-lg p-2.5 shadow-sm">
+                                                                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                                                                        {remainingFields.map((p: any) => renderPlanCell(p.name))}
+                                                                    </div>
+                                                                </div>
+                                                            )}
+                                                        </div>
+                                                    );
+                                                } else if (type === 'MGROW') {
                                                     const circ = otherFields.filter((f: any) => ['circumferential_measurement_5m_above', 'circumferential_measurement_0m', 'circumferential_measurement_5m_below'].includes(f.name));
                                                     const bools = otherFields.filter((f: any) => f.type === 'boolean');
                                                     const rest = otherFields.filter((f: any) => !circ.includes(f) && !bools.includes(f));
@@ -2358,6 +2725,250 @@ export const InspectionForm: React.FC<InspectionFormProps> = ({
                                                             </div>
                                                         </div>
                                                     );
+                                                } else if (type === 'BSINS' || type?.includes('BOLTED SUPPORT')) {
+                                                    const validFields = otherFields.filter((f: any) => f && f.name);
+
+                                                    const renderCell = (name: string, label?: string) => {
+                                                        const p = validFields.find((f: any) => f.name === name || f.label?.toLowerCase() === name.toLowerCase());
+                                                        if (!p) return null;
+                                                        return (
+                                                            <div key={name} className="w-full min-w-0">
+                                                                {label && (
+                                                                    <label className="text-[9px] font-black uppercase text-slate-500 dark:text-slate-400 mb-0.5 block truncate" title={label}>
+                                                                        {label}
+                                                                    </label>
+                                                                )}
+                                                                {renderInspectionField({ ...p, label: label || p.label }, 'primary')}
+                                                            </div>
+                                                        );
+                                                    };
+
+                                                    const renderCheckboxTile = (name: string, label: string) => {
+                                                        const p = validFields.find((f: any) => f.name === name || f.label?.toLowerCase() === name.toLowerCase());
+                                                        if (!p) return null;
+                                                        return (
+                                                            <div key={name} className="flex items-center justify-between p-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/40 hover:bg-blue-50/40 dark:hover:bg-blue-950/20 transition-all shadow-2xs">
+                                                                <span className="text-[10px] font-bold text-slate-700 dark:text-slate-300 pr-2 truncate" title={label}>
+                                                                    {label}
+                                                                </span>
+                                                                <div className="shrink-0">
+                                                                    {renderInspectionField(p, 'primary')}
+                                                                </div>
+                                                            </div>
+                                                        );
+                                                    };
+
+                                                    return (
+                                                        <div className="space-y-3 animate-in fade-in slide-in-from-bottom-[3%] duration-200">
+                                                            {/* 1. STRUCTURAL BOLTING & GAP MATRIX (Member vs Brace) */}
+                                                            <div className="border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 rounded-xl p-3 shadow-sm space-y-3">
+                                                                <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-2">
+                                                                    <div className="flex items-center gap-2">
+                                                                        <div className="w-6 h-6 rounded-md bg-blue-600 dark:bg-blue-500 text-white flex items-center justify-center shadow-xs">
+                                                                            <Wrench className="w-3.5 h-3.5" />
+                                                                        </div>
+                                                                        <div>
+                                                                            <h4 className="text-[11px] font-black uppercase tracking-wider text-slate-800 dark:text-slate-200">
+                                                                                Bolt Status & Clamp Measurements
+                                                                            </h4>
+                                                                            <p className="text-[9px] font-bold text-slate-400 dark:text-slate-500">
+                                                                                Side-by-side verification: Member vs. Brace
+                                                                            </p>
+                                                                        </div>
+                                                                    </div>
+                                                                    <Badge variant="outline" className="text-[8.5px] font-black uppercase px-2 h-4.5 bg-blue-50 dark:bg-blue-900/30 text-blue-600 dark:text-blue-400 border-blue-200 dark:border-blue-800">
+                                                                        Member & Brace Matrix
+                                                                    </Badge>
+                                                                </div>
+
+                                                                {/* Sub-grid A: Bolt Counts */}
+                                                                <div className="border border-slate-100 dark:border-slate-800/80 bg-slate-50/50 dark:bg-slate-900/40 rounded-lg p-2.5 space-y-2">
+                                                                    <div className="text-[9.5px] font-black text-slate-500 dark:text-slate-400 uppercase tracking-widest flex items-center gap-1.5">
+                                                                        <span className="w-1.5 h-1.5 rounded-full bg-blue-500"></span>
+                                                                        Bolt Counts (Qty)
+                                                                    </div>
+                                                                    
+                                                                    <div className="grid grid-cols-[80px_1fr_1fr_1fr] sm:grid-cols-[100px_1fr_1fr_1fr] gap-2 items-end pb-1 border-b border-slate-200/60 dark:border-slate-800">
+                                                                        <div className="text-[9px] font-black uppercase text-slate-400 dark:text-slate-500 pl-1">Target</div>
+                                                                        <div className="text-center text-[9.5px] font-black uppercase text-slate-700 dark:text-slate-300">Bolts Present</div>
+                                                                        <div className="text-center text-[9.5px] font-black uppercase text-amber-600 dark:text-amber-400">Bolts Loose</div>
+                                                                        <div className="text-center text-[9.5px] font-black uppercase text-rose-600 dark:text-rose-400">Bolts Missing</div>
+                                                                    </div>
+
+                                                                    {/* Member Row */}
+                                                                    <div className="grid grid-cols-[80px_1fr_1fr_1fr] sm:grid-cols-[100px_1fr_1fr_1fr] gap-2 items-center">
+                                                                        <div className="flex items-center gap-1.5 pl-1">
+                                                                            <span className="w-2 h-2 rounded-full bg-blue-500 shrink-0"></span>
+                                                                            <span className="text-[10px] font-black text-blue-700 dark:text-blue-400 uppercase tracking-wider">Member</span>
+                                                                        </div>
+                                                                        <div>{renderCell('no_bolts_pres_memb')}</div>
+                                                                        <div>{renderCell('no_bolts_loose_memb')}</div>
+                                                                        <div>{renderCell('no_bolts_miss_memb')}</div>
+                                                                    </div>
+
+                                                                    {/* Brace Row */}
+                                                                    <div className="grid grid-cols-[80px_1fr_1fr_1fr] sm:grid-cols-[100px_1fr_1fr_1fr] gap-2 items-center pt-1 border-t border-slate-200/40 dark:border-slate-800/60">
+                                                                        <div className="flex items-center gap-1.5 pl-1">
+                                                                            <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0"></span>
+                                                                            <span className="text-[10px] font-black text-emerald-700 dark:text-emerald-400 uppercase tracking-wider">Brace</span>
+                                                                        </div>
+                                                                        <div>{renderCell('no_bolts_pres_brace')}</div>
+                                                                        <div>{renderCell('no_bolts_loose_brace')}</div>
+                                                                        <div>{renderCell('no_bolts_miss_brace')}</div>
+                                                                    </div>
+                                                                </div>
+
+                                                                {/* Sub-grid B: Gap & Flange Measurements */}
+                                                                <div className="border border-slate-100 dark:border-slate-800/80 bg-slate-50/50 dark:bg-slate-900/40 rounded-lg p-2.5 space-y-2">
+                                                                    <div className="flex items-center justify-between">
+                                                                        <div className="text-[9.5px] font-black text-slate-500 dark:text-slate-400 uppercase tracking-widest flex items-center gap-1.5">
+                                                                            <span className="w-1.5 h-1.5 rounded-full bg-indigo-500"></span>
+                                                                            Gap & Flange Measurements
+                                                                        </div>
+                                                                        <span className="text-[8.5px] font-bold text-slate-400 dark:text-slate-500 italic">Values in mm</span>
+                                                                    </div>
+
+                                                                    <div className="grid grid-cols-[80px_1fr_1fr_1fr] sm:grid-cols-[100px_1fr_1fr_1fr] gap-2 items-end pb-1 border-b border-slate-200/60 dark:border-slate-800">
+                                                                        <div className="text-[9px] font-black uppercase text-slate-400 dark:text-slate-500 pl-1">Target</div>
+                                                                        <div className="text-center text-[9.5px] font-black uppercase text-slate-700 dark:text-slate-300">Max Gap Top</div>
+                                                                        <div className="text-center text-[9.5px] font-black uppercase text-slate-700 dark:text-slate-300">Max Gap Bottom</div>
+                                                                        <div className="text-center text-[9.5px] font-black uppercase text-slate-700 dark:text-slate-300">Max Flange Misalign</div>
+                                                                    </div>
+
+                                                                    {/* Member Gaps */}
+                                                                    <div className="grid grid-cols-[80px_1fr_1fr_1fr] sm:grid-cols-[100px_1fr_1fr_1fr] gap-2 items-center">
+                                                                        <div className="flex items-center gap-1.5 pl-1">
+                                                                            <span className="w-2 h-2 rounded-full bg-blue-500 shrink-0"></span>
+                                                                            <span className="text-[10px] font-black text-blue-700 dark:text-blue-400 uppercase tracking-wider">Member</span>
+                                                                        </div>
+                                                                        <div>{renderCell('max_gap_top_member')}</div>
+                                                                        <div>{renderCell('max_gap_bottom_member')}</div>
+                                                                        <div>{renderCell('max_flange_misalign_member')}</div>
+                                                                    </div>
+
+                                                                    {/* Brace Gaps */}
+                                                                    <div className="grid grid-cols-[80px_1fr_1fr_1fr] sm:grid-cols-[100px_1fr_1fr_1fr] gap-2 items-center pt-1 border-t border-slate-200/40 dark:border-slate-800/60">
+                                                                        <div className="flex items-center gap-1.5 pl-1">
+                                                                            <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0"></span>
+                                                                            <span className="text-[10px] font-black text-emerald-700 dark:text-emerald-400 uppercase tracking-wider">Brace</span>
+                                                                        </div>
+                                                                        <div>{renderCell('max_gap_top_brace')}</div>
+                                                                        <div>{renderCell('max_gap_bottom_brace')}</div>
+                                                                        <div>{renderCell('max_flange_misalign_brace')}</div>
+                                                                    </div>
+                                                                </div>
+                                                            </div>
+
+                                                            {/* 2. CATHODIC PROTECTION (CP) READINGS - Clubbed & Auto-Aligned */}
+                                                            {(() => {
+                                                                const cpList = [
+                                                                    { key: 'appurtenance_cp', label: 'Appurtenance CP' },
+                                                                    { key: 'appurtenance_clamp_cp', label: 'Appurt. Clamp CP' },
+                                                                    { key: 'stub_cp', label: 'Stub CP' },
+                                                                    { key: 'member_clamp_cp', label: 'Memb. Clamp CP' },
+                                                                    { key: 'member_cp', label: 'Member CP' },
+                                                                    { key: 'member_cp_2', label: 'Member CP 2' },
+                                                                ].filter(item => validFields.some((f: any) => f.name === item.key || f.label?.toLowerCase() === item.key.toLowerCase()));
+
+                                                                const gridClass = cpList.length === 5 
+                                                                    ? "grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3 items-end"
+                                                                    : cpList.length === 4
+                                                                    ? "grid grid-cols-2 sm:grid-cols-4 gap-3 items-end"
+                                                                    : "grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 items-end";
+
+                                                                return (
+                                                                    <div className="border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 rounded-xl p-3 shadow-sm space-y-2.5">
+                                                                        <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-2">
+                                                                            <div className="flex items-center gap-2">
+                                                                                <div className="w-6 h-6 rounded-md bg-amber-500 text-white flex items-center justify-center shadow-xs">
+                                                                                    <Activity className="w-3.5 h-3.5" />
+                                                                                </div>
+                                                                                <div>
+                                                                                    <h4 className="text-[11px] font-black uppercase tracking-wider text-slate-800 dark:text-slate-200">
+                                                                                        Cathodic Potential (CP) Survey
+                                                                                    </h4>
+                                                                                    <p className="text-[9px] font-bold text-slate-400 dark:text-slate-500">
+                                                                                        Clubbed potential readings for Appurtenance, Stub, and Member
+                                                                                    </p>
+                                                                                </div>
+                                                                            </div>
+                                                                            <Badge variant="outline" className="text-[8.5px] font-black uppercase px-2 h-4.5 bg-amber-50 dark:bg-amber-900/30 text-amber-700 dark:text-amber-400 border-amber-200 dark:border-amber-800">
+                                                                                Unit: mV
+                                                                            </Badge>
+                                                                        </div>
+
+                                                                        <div className={gridClass}>
+                                                                            {cpList.map(item => renderCell(item.key, item.label))}
+                                                                        </div>
+                                                                    </div>
+                                                                );
+                                                            })()}
+
+                                                            {/* 3. CLAMP SPECIFICATIONS & GENERAL INTEGRITY */}
+                                                            <div className="border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 rounded-xl p-3 shadow-sm space-y-3">
+                                                                <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-2">
+                                                                    <div className="flex items-center gap-2">
+                                                                        <div className="w-6 h-6 rounded-md bg-emerald-600 dark:bg-emerald-500 text-white flex items-center justify-center shadow-xs">
+                                                                            <CheckCircle2 className="w-3.5 h-3.5" />
+                                                                        </div>
+                                                                        <div>
+                                                                            <h4 className="text-[11px] font-black uppercase tracking-wider text-slate-800 dark:text-slate-200">
+                                                                                Clamp Specifications & Integrity Checklist
+                                                                            </h4>
+                                                                            <p className="text-[9px] font-bold text-slate-400 dark:text-slate-500">
+                                                                                Hardware specs, coating, liners, and earthing status
+                                                                            </p>
+                                                                        </div>
+                                                                    </div>
+                                                                </div>
+
+                                                                {/* Clamp Type */}
+                                                                <div className="max-w-md">
+                                                                    {renderCell('appurtenance_clamp_type', 'Appurtenance Clamp Type (e.g. J TYPE)')}
+                                                                </div>
+
+                                                                {/* 6 Integrity Checkbox Tiles */}
+                                                                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2 pt-1">
+                                                                    {renderCheckboxTile('clamp_coating_satisfactory', 'Clamp Coating Satisfactory')}
+                                                                    {renderCheckboxTile('all_bolts_double_nutted', 'All Bolts Double Nutted')}
+                                                                    {renderCheckboxTile('liner_present_member_end', 'Liner Present Member End')}
+                                                                    {renderCheckboxTile('earthing_wire_or_bolt_present', 'Earthing Wire or Bolt Present')}
+                                                                    {renderCheckboxTile('liner_present_component_end', 'Liner Present Component End')}
+                                                                    {renderCheckboxTile('washers_present_all_bolts', 'Washers Present All Bolts')}
+                                                                </div>
+                                                            </div>
+
+                                                            {/* 4. CATCH-ALL FOR ANY REMAINING / CUSTOM / LEGACY FIELDS */}
+                                                            {(() => {
+                                                                const processed = [
+                                                                    'no_bolts_pres_memb', 'no_bolts_loose_memb', 'no_bolts_miss_memb',
+                                                                    'no_bolts_pres_brace', 'no_bolts_loose_brace', 'no_bolts_miss_brace',
+                                                                    'max_gap_top_member', 'max_gap_bottom_member', 'max_flange_misalign_member',
+                                                                    'max_gap_top_brace', 'max_gap_bottom_brace', 'max_flange_misalign_brace',
+                                                                    'appurtenance_cp', 'appurtenance_clamp_cp', 'stub_cp', 'member_clamp_cp', 'member_cp', 'member_cp_2',
+                                                                    'appurtenance_clamp_type',
+                                                                    'clamp_coating_satisfactory', 'all_bolts_double_nutted',
+                                                                    'liner_present_member_end', 'earthing_wire_or_bolt_present',
+                                                                    'liner_present_component_end', 'washers_present_all_bolts'
+                                                                ];
+                                                                const leftovers = validFields.filter((f: any) => !processed.includes(f.name));
+                                                                if (leftovers.length === 0) return null;
+                                                                return (
+                                                                    <div className="border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 rounded-xl p-3 shadow-sm space-y-2">
+                                                                        <h4 className="text-[10px] font-black uppercase tracking-wider text-slate-500">Additional Fields</h4>
+                                                                        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2">
+                                                                            {leftovers.map((p: any) => (
+                                                                                <div key={p.name} className="space-y-0.5 min-w-0">
+                                                                                    <label className="text-[9px] font-black uppercase truncate block text-slate-600 dark:text-slate-400" title={p.label || p.name}>{p.label || p.name}</label>
+                                                                                    {renderInspectionField(p, 'primary')}
+                                                                                </div>
+                                                                            ))}
+                                                                        </div>
+                                                                    </div>
+                                                                );
+                                                            })()}
+                                                        </div>
+                                                    );
                                                 } else {
                                                     const isUTWTK = type === 'UTWTK';
                                                     const utwtkResultNames = ['avg_reading', 'min_reading', 'max_reading', 'wall_thickness_loss', '%_wall_thickness_loss'];
@@ -2470,7 +3081,8 @@ export const InspectionForm: React.FC<InspectionFormProps> = ({
                                                             )}
                                                             {Object.keys(groupedRest).map(groupName => {
                                                                 const isUngrouped = groupName === 'ungrouped';
-                                                                const fields = groupedRest[groupName];
+                                                                const fields = groupedRest[groupName].filter((p: any) => !(isAnomaly && (p.name === 'has_anomaly' || p.name === 'anomalydata')) && shouldShowField(p));
+                                                                if (fields.length === 0) return null;
                                                                 
                                                                 return (
                                                                     <div key={groupName} className={!isUngrouped ? "border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 rounded-lg p-1.5 space-y-1 shadow-sm" : "w-full"}>
@@ -2559,7 +3171,7 @@ export const InspectionForm: React.FC<InspectionFormProps> = ({
                                     </div>
                                 </div>
                                 <div className="p-2 border border-green-100 dark:border-green-900/30 bg-green-50/80 dark:bg-green-900/10 rounded-lg space-y-2">
-                                    <div className="flex items-center gap-2"><input type="checkbox" id="rectifyCheck" checked={anomalyData.rectify} onChange={(e) => setAnomalyData((prev: any) => ({ ...prev, rectify: e.target.checked }))} className="w-3.5 h-3.5 rounded text-green-600 focus:ring-green-500 border-green-300 dark:border-green-800 cursor-pointer" /><label htmlFor="rectifyCheck" className="text-[11px] font-bold text-green-800 dark:text-green-400 cursor-pointer">Rectify {categoryLabel}</label></div>
+                                    <div className="flex items-center gap-2"><input type="checkbox" id="rectifyCheck" checked={anomalyData.rectify} onChange={(e) => { const checked = e.target.checked; setAnomalyData((prev: any) => { const curRef = String(prev.referenceNo || '').trim(); const nextRef = checked ? (curRef && !curRef.endsWith('R') ? `${curRef}R` : curRef) : curRef.replace(/R$/, ''); return { ...prev, rectify: checked, referenceNo: nextRef }; }); }} className="w-3.5 h-3.5 rounded text-green-600 focus:ring-green-500 border-green-300 dark:border-green-800 cursor-pointer" /><label htmlFor="rectifyCheck" className="text-[11px] font-bold text-green-800 dark:text-green-400 cursor-pointer">Rectify {categoryLabel}</label></div>
                                     {anomalyData.rectify && (
                                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 animate-in fade-in zoom-in-95">
                                             <div className="space-y-0.5"><label className="text-[9px] font-bold text-green-700 uppercase">Rectified Date</label><Input type="date" value={anomalyData.rectifiedDate} onChange={(e) => setAnomalyData((prev: any) => ({ ...prev, rectifiedDate: e.target.value }))} className="h-7 text-xs bg-white dark:bg-slate-950 border-green-200 dark:border-green-900/30" /></div>

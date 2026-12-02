@@ -8,6 +8,8 @@ import Link from "next/link";
 import useSWR from "swr";
 import { fetcher } from "@/utils/utils";
 import { createClient } from "@/utils/supabase/client";
+import { getClientTimePayload } from "@/utils/client-time";
+import { doesRecordMatchMode } from "@/utils/inspection-mode";
 
 import {
   Activity,
@@ -125,6 +127,7 @@ import { generateROVRGVIReport } from "@/utils/report-generators/rov-rgvi-report
 import { generateROVCasnReport } from "@/utils/report-generators/rov-rcasn-report";
 import { generateROVCasnSketchReport } from "@/utils/report-generators/rov-rcasn-sketch-report";
 import { generateROVCondReport } from "@/utils/report-generators/rov-rcond-report";
+import { getMGIProfileForJobpack, calculateInterpolatedMgiThreshold } from "@/utils/mgi-profile-helper";
 import dynamic from "next/dynamic";
 const Inspection3DViewer = dynamic(
   () => import("./_components/Inspection3DViewer").then((mod) => mod.Inspection3DViewer),
@@ -207,6 +210,12 @@ import {
 } from "./constants";
 
 import InspectionField from "./components/InspectionField";
+import {
+  getPipelineEventTypeOptions,
+  getPipelineEventPositionOptions,
+  resolvePipelineEventDefault,
+  formatPipelineEventDescription,
+} from "./utils/pipelineEventOptions";
 import { TapeManagementCard } from "./components/TapeManagementCard";
 import { TapeLogEvents } from "./components/TapeLogEvents";
 import { VideoInterface } from "./components/VideoInterface";
@@ -464,6 +473,8 @@ function V10PreviewLayout() {
       { id: "elev", label: "Elev/KP", visible: true },
       { id: "anomaly_ref", label: "Anom. Ref", visible: true },
       { id: "cp_reading", label: "CP (mV)", visible: true },
+      { id: "cp_gradient", label: "CP Gradient", visible: false },
+      { id: "heading", label: "Heading (°)", visible: false },
       { id: "dive_no", label: "Dive No", visible: true },
       { id: "tape_no", label: "Tape No", visible: true },
     ];
@@ -942,11 +953,12 @@ function V10PreviewLayout() {
       : currentRecords;
     if (!baseSource || baseSource.length === 0) return [];
 
-    // Filter out calibration/test records as requested
+    // Filter out calibration/test records and isolate strictly to active inspection mode (DIVING vs ROV)
     const excludedCodes = ["RCPCLB", "RUTCLB", "CPCLB", "UTCLB"];
     const filtered = baseSource.filter((r: any) => {
       const code = r.inspection_type_code || r.inspection_type?.code;
-      return !excludedCodes.includes(code);
+      if (excludedCodes.includes(code)) return false;
+      return doesRecordMatchMode(r, inspMethod);
     });
 
     const sortableRecords = [...filtered];
@@ -995,16 +1007,48 @@ function V10PreviewLayout() {
             a.inspection_data?.cp_rdg ??
               a.inspection_data?.cp_reading_mv ??
               a.inspection_data?.cp ??
+              a.inspection_data?.cp_reading ??
               ""
           );
           const bCp = parseFloat(
             b.inspection_data?.cp_rdg ??
               b.inspection_data?.cp_reading_mv ??
               b.inspection_data?.cp ??
+              b.inspection_data?.cp_reading ??
               ""
           );
           aVal = isNaN(aCp) ? -Infinity : aCp;
           bVal = isNaN(bCp) ? -Infinity : bCp;
+          break;
+        case "cp_gradient":
+          const aCpg = parseFloat(
+            a.inspection_data?.cp_fg_rdg ??
+              a.inspection_data?.cp_gradient ??
+              a.inspection_data?.cp_fg ??
+              ""
+          );
+          const bCpg = parseFloat(
+            b.inspection_data?.cp_fg_rdg ??
+              b.inspection_data?.cp_gradient ??
+              b.inspection_data?.cp_fg ??
+              ""
+          );
+          aVal = isNaN(aCpg) ? -Infinity : aCpg;
+          bVal = isNaN(bCpg) ? -Infinity : bCpg;
+          break;
+        case "heading":
+          const aHdg = parseFloat(
+            a.inspection_data?.heading ??
+              a.inspection_data?.rov_heading ??
+              ""
+          );
+          const bHdg = parseFloat(
+            b.inspection_data?.heading ??
+              b.inspection_data?.rov_heading ??
+              ""
+          );
+          aVal = isNaN(aHdg) ? -Infinity : aHdg;
+          bVal = isNaN(bHdg) ? -Infinity : bHdg;
           break;
         case "dive_no":
           aVal = (a.insp_dive_jobs?.job_no || a.insp_rov_jobs?.job_no || a.dive_no || a.deployment_no || "").toLowerCase();
@@ -1025,7 +1069,7 @@ function V10PreviewLayout() {
     });
 
     return sortableRecords;
-  }, [allWorkspaceRecords, currentRecords, sortConfig]);
+  }, [allWorkspaceRecords, currentRecords, sortConfig, inspMethod]);
 
   // Search Matching Mode ("ANY" | "ALL" | "EXACT")
   const [searchMode, setSearchMode] = useState<"ANY" | "ALL" | "EXACT">("ALL");
@@ -1034,7 +1078,7 @@ function V10PreviewLayout() {
     const rawQuery = recordSearchQuery.trim();
     if (!rawQuery) return sortedRecords;
 
-    // Filter out calibration/test records from the full database records set
+    // Filter out calibration/test records and isolate strictly to active inspection mode (DIVING vs ROV)
     const excludedCodes = ["RCPCLB", "RUTCLB", "CPCLB", "UTCLB"];
     const baseSource = (allWorkspaceRecords && allWorkspaceRecords.length > 0)
       ? allWorkspaceRecords
@@ -1042,7 +1086,8 @@ function V10PreviewLayout() {
 
     const sourceRecords = baseSource.filter((r: any) => {
       const code = r.inspection_type_code || r.inspection_type?.code;
-      return !excludedCodes.includes(code);
+      if (excludedCodes.includes(code)) return false;
+      return doesRecordMatchMode(r, inspMethod);
     });
 
     // 1. Helper to extract structured component metadata safely
@@ -1357,16 +1402,50 @@ function V10PreviewLayout() {
             a.inspection_data?.cp_rdg ??
               a.inspection_data?.cp_reading_mv ??
               a.inspection_data?.cp ??
+              a.inspection_data?.cp_reading ??
               ""
           );
           const bCp = parseFloat(
             b.inspection_data?.cp_rdg ??
               b.inspection_data?.cp_reading_mv ??
               b.inspection_data?.cp ??
+              b.inspection_data?.cp_reading ??
               ""
           );
           aVal = isNaN(aCp) ? -Infinity : aCp;
           bVal = isNaN(bCp) ? -Infinity : bCp;
+          break;
+        }
+        case "cp_gradient": {
+          const aCpg = parseFloat(
+            a.inspection_data?.cp_fg_rdg ??
+              a.inspection_data?.cp_gradient ??
+              a.inspection_data?.cp_fg ??
+              ""
+          );
+          const bCpg = parseFloat(
+            b.inspection_data?.cp_fg_rdg ??
+              b.inspection_data?.cp_gradient ??
+              b.inspection_data?.cp_fg ??
+              ""
+          );
+          aVal = isNaN(aCpg) ? -Infinity : aCpg;
+          bVal = isNaN(bCpg) ? -Infinity : bCpg;
+          break;
+        }
+        case "heading": {
+          const aHdg = parseFloat(
+            a.inspection_data?.heading ??
+              a.inspection_data?.rov_heading ??
+              ""
+          );
+          const bHdg = parseFloat(
+            b.inspection_data?.heading ??
+              b.inspection_data?.rov_heading ??
+              ""
+          );
+          aVal = isNaN(aHdg) ? -Infinity : aHdg;
+          bVal = isNaN(bHdg) ? -Infinity : bHdg;
           break;
         }
         case "dive_no":
@@ -1388,7 +1467,7 @@ function V10PreviewLayout() {
     });
 
     return scoredRecords.map((item) => item.record);
-  }, [sortedRecords, allWorkspaceRecords, currentRecords, recordSearchQuery, searchMode, sortConfig]);
+  }, [sortedRecords, allWorkspaceRecords, currentRecords, recordSearchQuery, searchMode, sortConfig, inspMethod]);
 
   // Paginated window for silky smooth 60 FPS table rendering (0ms in-memory page flips)
   const pagedDisplayRecords = useMemo(() => {
@@ -2229,11 +2308,76 @@ function V10PreviewLayout() {
           }
         }
       }
+
+      if (
+        (isPipeline || headerData?.structureType === "pipeline") &&
+        (name === "event_name" || name === "event_type" || name === "event_position")
+      ) {
+        if (name === "event_name") {
+          if (!String(value || "").trim()) {
+            updated.event_type = "";
+            updated.event_position = "";
+          } else {
+            const validTypes = getPipelineEventTypeOptions(value);
+            const currentTypeNorm = String(updated.event_type || "").trim().toUpperCase();
+            if (!validTypes.some((t) => t.toUpperCase() === currentTypeNorm)) {
+              updated.event_type = validTypes.length === 1 ? validTypes[0] : "";
+              updated.event_position = "";
+            }
+            if (updated.event_type) {
+              const validPositions = getPipelineEventPositionOptions(value, updated.event_type);
+              const currentPosNorm = String(updated.event_position || "").trim().toUpperCase();
+              if (validPositions.length > 0 && !validPositions.some((pos) => pos.toUpperCase() === currentPosNorm)) {
+                updated.event_position = validPositions.length === 1 ? validPositions[0] : "";
+              }
+            }
+          }
+        } else if (name === "event_type") {
+          if (!String(value || "").trim()) {
+            updated.event_position = "";
+          } else {
+            const validPositions = getPipelineEventPositionOptions(updated.event_name, value);
+            const currentPosNorm = String(updated.event_position || "").trim().toUpperCase();
+            if (validPositions.length > 0 && !validPositions.some((pos) => pos.toUpperCase() === currentPosNorm)) {
+              updated.event_position = validPositions.length === 1 ? validPositions[0] : "";
+            }
+          }
+        }
+
+        const matchedDefault = resolvePipelineEventDefault(
+          updated.event_name,
+          updated.event_type,
+          updated.event_position
+        );
+        if (matchedDefault?.eventDescription) {
+          updated.event_description = formatPipelineEventDescription(
+            matchedDefault.eventDescription,
+            updated.kp || headerData?.kp,
+            inspMethod
+          );
+        }
+        if (matchedDefault?.findings) {
+          updated.findings = formatPipelineEventDescription(
+            matchedDefault.findings,
+            updated.kp || headerData?.kp,
+            inspMethod
+          );
+        }
+      }
+
       return updated;
     });
     hasUserInteracted.current = true;
     setIsUserInteraction(true);
   };
+
+  // Keep debouncedProps in sync with dynamicProps (covers auto-calculated fields like effective_thickness & max_allowable_thickness)
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedProps(dynamicProps);
+    }, 700);
+    return () => clearTimeout(timer);
+  }, [dynamicProps]);
 
   const handleRequiredPropChange = (name: string, value: any) => {
     setIsFormModified(true);
@@ -2268,6 +2412,7 @@ function V10PreviewLayout() {
         unitSystem={unitSystem}
         dynamicProps={dynamicProps}
         readOnly={readOnly}
+        isPipeline={isPipeline || headerData?.structureType === "pipeline"}
       />
     );
   };
@@ -2280,48 +2425,18 @@ function V10PreviewLayout() {
   const [isManualOverride, setIsManualOverride] = useState(false);
   const [activeMGIProfile, setActiveMGIProfile] = useState<any>(null);
 
-  // Fetch Active MGI Profile
+  // Fetch Active MGI Profile (jobpack assigned profile -> global active fallback)
   useEffect(() => {
+    let cancelled = false;
     async function fetchMGIProfile() {
       if (!jobPackId) return;
-
-      // 1. Try to fetch profile linked to jobpack
-      const { data: jobData } = await supabase
-        .from("jobpack")
-        .select("mgi_profile_id")
-        .eq("id", Number(jobPackId))
-        .single();
-
-      const profileId = jobData?.mgi_profile_id;
-
-      // 2. If no job-specific profile, fetch the global active profile
-      if (!profileId) {
-        const { data: globalProfile } = await supabase
-          .from("mgi_profiles")
-          .select("*")
-          .eq("is_active", true)
-          .eq("is_job_specific", false)
-          .eq("is_archived", false)
-          .maybeSingle();
-
-        if (globalProfile) {
-          setActiveMGIProfile(globalProfile);
-          return;
-        }
-      } else {
-        const { data: specificProfile } = await supabase
-          .from("mgi_profiles")
-          .select("*")
-          .eq("id", profileId)
-          .single();
-
-        if (specificProfile) {
-          setActiveMGIProfile(specificProfile);
-          return;
-        }
+      const profile = await getMGIProfileForJobpack(supabase, jobPackId);
+      if (!cancelled && profile) {
+        setActiveMGIProfile(profile);
       }
     }
     fetchMGIProfile();
+    return () => { cancelled = true; };
   }, [jobPackId, supabase]);
 
   // Anomaly Library Statesuto-update pending attachment titles for Anomaly/Finding
@@ -2355,12 +2470,18 @@ function V10PreviewLayout() {
       const { data } = await supabase
         .from("defect_criteria_rules")
         .select("*")
-        .or(`structure_group.eq.${group},structure_group.eq.All Structure Groups`)
         .order("rule_order");
       if (data) {
+        const targetGroup = (group || "").trim().toLowerCase();
+        const matched = data.filter((r: any) => {
+          const sg = (r.structure_group || "").trim().toLowerCase();
+          if (!sg || sg === "all structure groups" || sg === "*") return true;
+          const groups = sg.split(",").map((s: string) => s.trim().toLowerCase());
+          return groups.includes(targetGroup);
+        });
         // Map snake_case to camelCase
         setCriteriaRules(
-          data.map((r: any) => ({
+          matched.map((r: any) => ({
             id: String(r.id),
             fieldName: r.field_name,
             priorityId: r.priority_id,
@@ -2369,6 +2490,7 @@ function V10PreviewLayout() {
             thresholdValue: r.threshold_value,
             thresholdOperator: r.threshold_operator,
             thresholdText: r.threshold_text,
+            customParameters: r.custom_parameters,
             alertMessage: r.alert_message,
             order: r.rule_order,
             evaluationPriority: r.evaluation_priority,
@@ -3310,6 +3432,33 @@ function V10PreviewLayout() {
 
         if (!insertError) {
           toast.success(`Component ${compObj?.name || compId} added to SOW.`);
+
+          // Immediately update componentsSow and componentsNonSow in local React state
+          const newStatusObj = { code: taskCode, status: newStatus, count: 1, recordCount: 1 };
+          const updateCompWithNewTask = (comp: any) => {
+            const curTasks = comp.tasks || [];
+            const curStatuses = comp.taskStatuses || [];
+            return {
+              ...comp,
+              tasks: curTasks.includes(taskCode) ? curTasks : [...curTasks, taskCode],
+              taskStatuses: curStatuses.some((ts: any) => String(ts.code).toUpperCase() === String(taskCode).toUpperCase())
+                ? curStatuses.map((ts: any) => String(ts.code).toUpperCase() === String(taskCode).toUpperCase() ? { ...ts, status: newStatus } : ts)
+                : [...curStatuses, newStatusObj],
+            };
+          };
+
+          setComponentsSow((prev) => {
+            const exists = (prev || []).some((c: any) => c.id === compId);
+            if (exists) {
+              return (prev || []).map((c: any) => (c.id === compId ? updateCompWithNewTask(c) : c));
+            }
+            const compToPromote = (allComps || []).find((c: any) => c.id === compId) || compObj;
+            return compToPromote ? [...(prev || []), updateCompWithNewTask(compToPromote)] : prev;
+          });
+
+          setComponentsNonSow((prev) => (prev || []).filter((c: any) => c.id !== compId));
+          setAllComps((prev) => (prev || []).map((c: any) => (c.id === compId ? updateCompWithNewTask(c) : c)));
+          setSelectedComp((prev: any) => (prev && prev.id === compId ? updateCompWithNewTask(prev) : prev));
 
           // Keep totals synchronized
           const { data: sowData } = await supabase
@@ -4689,6 +4838,59 @@ function V10PreviewLayout() {
     }
   }, [inspMethod, dataAcqConnected, dataAcqDisconnect]);
 
+  // Auto-populate active inspection fields from live Data Acquisition string when connected
+  useEffect(() => {
+    if (!dataAcqConnected || !dataAcqFields || dataAcqFields.length === 0) return;
+
+    setDynamicProps((prev: any) => {
+      let updated = false;
+      const next = { ...(prev || {}) };
+
+      dataAcqFields.forEach((field) => {
+        if (!field.targetField || !field.value || field.value === "--") return;
+        const target = field.targetField;
+        const val = field.value;
+
+        // Auto-fill if current value is empty or missing
+        if (next[target] === undefined || next[target] === "" || next[target] === null) {
+          next[target] = val;
+          updated = true;
+        }
+
+        // Also sync aliases if empty
+        if (target === "cp_reading" && (next.cp_rdg === undefined || next.cp_rdg === "")) {
+          next.cp_rdg = val;
+          updated = true;
+        }
+        if (target === "cp_rdg" && (next.cp_reading === undefined || next.cp_reading === "")) {
+          next.cp_reading = val;
+          updated = true;
+        }
+        if ((target === "cp_gradient" || target === "cp_fg_rdg") && (next.cp_fg === undefined || next.cp_fg === "")) {
+          next.cp_fg = val;
+          next.cp_gradient = val;
+          next.cp_fg_rdg = val;
+          updated = true;
+        }
+        if (target === "heading" || target === "rov_heading") {
+          if (next.heading === undefined || next.heading === "") { next.heading = val; updated = true; }
+          if (next.rov_heading === undefined || next.rov_heading === "") { next.rov_heading = val; updated = true; }
+        }
+        if (target === "fp_kp" || target === "kp" || target === "kilometer_post") {
+          if (next.fp_kp === undefined || next.fp_kp === "") { next.fp_kp = val; updated = true; }
+          if (next.kp === undefined || next.kp === "") { next.kp = val; updated = true; }
+        }
+        if (target === "depth" || target === "elevation" || target === "verification_depth") {
+          if (next.depth === undefined || next.depth === "") { next.depth = val; updated = true; }
+          if (next.elevation === undefined || next.elevation === "") { next.elevation = val; updated = true; }
+          if (next.verification_depth === undefined || next.verification_depth === "") { next.verification_depth = val; updated = true; }
+        }
+      });
+
+      return updated ? next : prev;
+    });
+  }, [dataAcqConnected, dataAcqFields]);
+
   // Load Settings on Mount
   useEffect(() => {
     const settings = loadSettings();
@@ -4971,7 +5173,14 @@ function V10PreviewLayout() {
           const t = parseClientDate(m.movement_time || m.event_time || m.timestamp || 0).getTime();
 
           const isLaunch = type.includes("launched") || type.includes("left surface") || type.includes("deployed");
-          const isPauseOrEnd = type.includes("tms") || type.includes("recovered") || type.includes("arrived surface") || type.includes("off hire");
+          const isPauseOrEnd =
+            type.includes("tms") ||
+            type.includes("recovered") ||
+            type.includes("arrived surface") ||
+            type.includes("bell on surface") ||
+            type.includes("bell_at_surface") ||
+            type.includes("tup complete") ||
+            type.includes("off hire");
 
           if (isLaunch) {
             segmentStartMs = t;
@@ -5313,6 +5522,9 @@ function V10PreviewLayout() {
           const type = (m.activity || m.movement_type || "").toLowerCase();
           return (
             type.includes("arrived surface") ||
+            type.includes("bell on surface") ||
+            type.includes("bell_at_surface") ||
+            type.includes("tup complete") ||
             type.includes("recovered") ||
             type.includes("back to surface") ||
             type === "back_to_surface" ||
@@ -5321,7 +5533,7 @@ function V10PreviewLayout() {
         });
         
         const endTime = inspMethod === "DIVING" 
-          ? (recoveryEvent?.timestamp || recoveryEvent?.event_time) 
+          ? (recoveryEvent?.movement_time || recoveryEvent?.timestamp || recoveryEvent?.event_time) 
           : (recoveryEvent?.movement_time || recoveryEvent?.event_time);
           
         setDiveEndTime(endTime || null);
@@ -7431,6 +7643,9 @@ function V10PreviewLayout() {
       }
       if (
         actionLabel.toLowerCase().includes("arrived surface") ||
+        actionLabel.toLowerCase().includes("bell on surface") ||
+        actionLabel.toLowerCase().includes("bell_at_surface") ||
+        actionLabel.toLowerCase().includes("tup complete") ||
         actionLabel.toLowerCase().includes("recovered") ||
         actionLabel.toLowerCase().includes("off hire")
       )
@@ -7450,6 +7665,16 @@ function V10PreviewLayout() {
         ].includes(actionLabel)
       ) {
         await supabase.from(jobTable).update({ status: "COMPLETED" }).eq(mvtCol, depJobId);
+        setActiveDep((prev: any) =>
+          prev ? { ...prev, raw: { ...prev.raw, status: "COMPLETED" } } : prev
+        );
+        setDeployments((prev: any[]) =>
+          prev.map((d: any) =>
+            String(d.id) === String(activeDep?.id)
+              ? { ...d, raw: { ...d.raw, status: "COMPLETED" } }
+              : d
+          )
+        );
       }
 
       // Check if we need to alert or auto-stop video recording
@@ -7563,25 +7788,31 @@ function V10PreviewLayout() {
 
     // Map IDs to Descriptions from the fetched library lists
     const codeDesc =
-      defectCodes.find((c) => c.lib_id === pendingRule.defectCodeId)?.lib_desc ||
+      defectCodes.find((c) => String(c.lib_id) === String(pendingRule.defectCodeId) || String(c.lib_desc).toLowerCase() === String(pendingRule.defectCodeId || '').toLowerCase())?.lib_desc ||
       pendingRule.defectCodeId;
     const typeDesc =
-      allDefectTypes.find((t) => t.lib_id === pendingRule.defectTypeId)?.lib_desc ||
+      allDefectTypes.find((t) => String(t.lib_id) === String(pendingRule.defectTypeId) || String(t.lib_desc).toLowerCase() === String(pendingRule.defectTypeId || '').toLowerCase())?.lib_desc ||
       pendingRule.defectTypeId;
     const prioDesc =
-      priorities.find((p) => p.lib_id === pendingRule.priorityId)?.lib_desc ||
+      priorities.find((p) => String(p.lib_id) === String(pendingRule.priorityId) || String(p.lib_desc).toLowerCase() === String(pendingRule.priorityId || '').toLowerCase())?.lib_desc ||
       pendingRule.priorityId;
 
     setFindingType("Anomaly");
-    setAnomalyData((prev) => ({
-      ...prev,
-      defectCode: codeDesc,
-      defectType: typeDesc,
-      priority: prioDesc,
-      referenceNo: "",
-      description:
-        pendingRule.alertMessage || "Automatically detected anomaly based on defect criteria.",
-    }));
+    setAnomalyData((prev) => {
+      const cleanRef = String(prev.referenceNo || "").trim().replace(/R$/, "");
+      return {
+        ...prev,
+        defectCode: codeDesc,
+        defectType: typeDesc,
+        priority: prioDesc,
+        rectify: false,
+        rectifiedDate: "",
+        rectifiedRemarks: "",
+        referenceNo: cleanRef,
+        description:
+          pendingRule.alertMessage || "Automatically detected anomaly based on defect criteria.",
+      };
+    });
     if (pendingRule.findings) {
       const trimmedNotes = recordNotes ? String(recordNotes).trim() : "";
       if (trimmedNotes) {
@@ -7670,15 +7901,20 @@ function V10PreviewLayout() {
     } else {
       // Rule 2: Rectify
       setFindingType("Anomaly");
-      setAnomalyData((prev) => ({
-        ...prev,
-        priority: "NONE",
-        rectify: true,
-        rectifiedRemarks:
-          "Automatically rectified: entered value no longer meets defect criteria. Priority set to NONE to preserve event numbering.",
-        rectifiedDate: format(new Date(), "yyyy-MM-dd"),
-      }));
-      toast.info("Anomaly marked as Rectified (Priority NONE) to preserve sequence.");
+      setAnomalyData((prev) => {
+        const currentRef = String(prev.referenceNo || "").trim();
+        const rectifiedRef = currentRef && !currentRef.endsWith("R") ? `${currentRef}R` : currentRef;
+        return {
+          ...prev,
+          referenceNo: rectifiedRef,
+          priority: "NONE",
+          rectify: true,
+          rectifiedRemarks:
+            "Automatically rectified: entered value no longer meets defect criteria. Priority set to NONE to preserve event numbering.",
+          rectifiedDate: format(new Date(), "yyyy-MM-dd"),
+        };
+      });
+      toast.info("Anomaly marked as Rectified (Priority NONE, postfix R added) to preserve sequence.");
     }
     hasUserInteracted.current = false;
     setShowRemovalConfirm(false);
@@ -7688,7 +7924,12 @@ function V10PreviewLayout() {
     const runCheck = async () => {
       // Removed editingRecordId from early return so validation runs when editing existing records.
       // hasUserInteracted.current prevents validation from firing on initial load.
-      if (isManualOverride || !criteriaRules.length || !hasUserInteracted.current)
+      const specUpper = String(activeSpec || '').toUpperCase();
+      const isMgiSpec =
+        specUpper.includes('MGI') ||
+        specUpper.includes('MGROW') ||
+        specUpper.includes('MARINE GROWTH');
+      if (isManualOverride || !hasUserInteracted.current || (!criteriaRules.length && !isMgiSpec))
         return;
 
       const hasAnomaly = findingType === "Anomaly";
@@ -7738,8 +7979,20 @@ function V10PreviewLayout() {
           const val = parseFloat(rawVal);
           const isNumeric = !isNaN(val) && !isNaN(parseFloat(String(rawVal)));
 
-          if (isNumeric && rule.thresholdOperator && rule.thresholdValue !== undefined && rule.thresholdValue !== null) {
-            const target = rule.thresholdValue;
+          const thresholdField = rule.customParameters?.thresholdField;
+          const resolvedFieldTarget = (() => {
+            if (!thresholdField) return null;
+            let rawRef = debouncedProps[thresholdField];
+            if ((rawRef === undefined || rawRef === null || rawRef === "") && thresholdField === "max_allowable_thickness") {
+              rawRef = debouncedProps.mgi_profile;
+            }
+            if (rawRef === undefined || rawRef === null || rawRef === "") return null;
+            const parsedRef = parseFloat(String(rawRef).replace(/[^\d.-]/g, ""));
+            return isNaN(parsedRef) ? null : parsedRef;
+          })();
+
+          if (isNumeric && rule.thresholdOperator && (resolvedFieldTarget !== null || (rule.thresholdValue !== undefined && rule.thresholdValue !== null))) {
+            const target = resolvedFieldTarget !== null ? resolvedFieldTarget : rule.thresholdValue;
             if (rule.thresholdOperator === ">") isMatch = val > target;
             else if (rule.thresholdOperator === "<") isMatch = val < target;
             else if (rule.thresholdOperator === ">=") isMatch = val >= target;
@@ -7771,10 +8024,38 @@ function V10PreviewLayout() {
       }
 
       // 2. Decide what to do based on findings
+      const mgiThkFields = [
+        'mgi_hard_thickness_at_12', 'mgi_hard_thickness_at_3', 'mgi_hard_thickness_at_6', 'mgi_hard_thickness_at_9'
+      ];
+      const maxHardClockMgi = Math.max(...mgiThkFields.map((f) => parseFloat(String(debouncedProps?.[f] ?? '')) || 0));
+      const isRovMgi = inspMethod === 'ROV' || specUpper === 'RMGI';
+      const effThkVal = parseFloat(String(debouncedProps?.effective_thickness ?? debouncedProps?.effectiveThickness ?? ''));
+      const maxMeasuredMgi = isRovMgi
+        ? maxHardClockMgi
+        : (!isNaN(effThkVal) && effThkVal > 0 ? effThkVal : maxHardClockMgi);
+      const rawMaxAllow = debouncedProps?.max_allowable_thickness ?? debouncedProps?.mgi_profile;
+      const maxAllowNum =
+        rawMaxAllow !== undefined && rawMaxAllow !== null && rawMaxAllow !== ''
+          ? parseFloat(String(rawMaxAllow).replace(/[^\d.-]/g, ''))
+          : NaN;
+      const isStillAboveMgiThreshold = isMgiSpec && !isNaN(maxAllowNum) && maxMeasuredMgi > maxAllowNum;
+
       if (bestMatchedRule) {
         if (hasAnomaly) {
-          // Already an anomaly, check if it's the same rule
-          if (bestMatchedRule.id !== lastAutoMatchedRuleId) {
+          const ruleCodeDesc =
+            defectCodes.find((c) => String(c.lib_id) === String(bestMatchedRule.defectCodeId))?.lib_desc || '';
+          const ruleTypeDesc =
+            allDefectTypes.find((t) => String(t.lib_id) === String(bestMatchedRule.defectTypeId))?.lib_desc || '';
+          const isSameAnomalyType =
+            !anomalyData.rectify &&
+            (!ruleCodeDesc || String(anomalyData.defectCode || '').toLowerCase() === ruleCodeDesc.toLowerCase()) &&
+            (!ruleTypeDesc || String(anomalyData.defectType || '').toLowerCase() === ruleTypeDesc.toLowerCase());
+
+          if (isSameAnomalyType) {
+            if (bestMatchedRule.id !== lastAutoMatchedRuleId) {
+              setLastAutoMatchedRuleId(bestMatchedRule.id);
+            }
+          } else if (bestMatchedRule.id !== lastAutoMatchedRuleId) {
             // Different rule, suggest update
             setPendingRule(bestMatchedRule);
             setShowCriteriaConfirm(true);
@@ -7784,10 +8065,50 @@ function V10PreviewLayout() {
           setPendingRule(bestMatchedRule);
           setShowCriteriaConfirm(true);
         }
-      } else {
-        // No rules match. If we have an auto-detected anomaly, suggest removal
-        if (hasAnomaly && lastAutoMatchedRuleId) {
-          setShowRemovalConfirm(true);
+      } else if (!isStillAboveMgiThreshold) {
+        // No rules match and value is within threshold. If we have an auto-detected anomaly (or an existing MGI/effective-thickness anomaly), suggest removal
+        const descLower = String(anomalyData.description || '').toLowerCase();
+        const codeLower = String(anomalyData.defectCode || '').toLowerCase();
+        const typeLower = String(anomalyData.defectType || '').toLowerCase();
+        const isMgiThicknessAnomaly =
+          isMgiSpec &&
+          (descLower.includes('mgi') ||
+            descLower.includes('thickness') ||
+            descLower.includes('threshold') ||
+            descLower.includes('allowable') ||
+            descLower.includes('exceed') ||
+            codeLower.includes('marine growth') ||
+            codeLower.includes('mgi') ||
+            typeLower.includes('exceed') ||
+            typeLower.includes('allowable'));
+
+        const matchesAnyCriteriaDefectCode =
+          Boolean(anomalyData.defectCode) &&
+          criteriaRules.some((r) => {
+            const dc = defectCodes.find((c) => String(c.lib_id) === String(r.defectCodeId))?.lib_desc;
+            return dc && codeLower === dc.toLowerCase();
+          });
+
+        if (hasAnomaly && (lastAutoMatchedRuleId || isMgiThicknessAnomaly || matchesAnyCriteriaDefectCode)) {
+          if (editingRecordId) {
+            setShowRemovalConfirm(true);
+          } else if (lastAutoMatchedRuleId || isMgiThicknessAnomaly) {
+            // New unsaved record: silently reset to Complete without disturbing the user while typing
+            setFindingType("Complete");
+            setAnomalyData({
+              defectCode: "",
+              priority: "",
+              defectType: "",
+              description: "",
+              recommendedAction: "",
+              rectify: false,
+              rectifiedDate: "",
+              rectifiedRemarks: "",
+              severity: "Minor",
+              referenceNo: "",
+            });
+            setLastAutoMatchedRuleId(null);
+          }
         }
       }
     };
@@ -7946,6 +8267,20 @@ function V10PreviewLayout() {
         activeProps.inspection_location = dynamicProps?.insp_mode || dynamicProps?.inspection_location || inspectionLocation;
       }
 
+      // Synchronize field aliases for Data Acquisition telemetry
+      if (activeProps.cp_reading !== undefined && activeProps.cp_rdg === undefined) activeProps.cp_rdg = activeProps.cp_reading;
+      if (activeProps.cp_rdg !== undefined && activeProps.cp_reading === undefined) activeProps.cp_reading = activeProps.cp_rdg;
+      if (activeProps.cp_gradient !== undefined && activeProps.cp_fg_rdg === undefined) activeProps.cp_fg_rdg = activeProps.cp_gradient;
+      if (activeProps.cp_fg_rdg !== undefined && activeProps.cp_gradient === undefined) activeProps.cp_gradient = activeProps.cp_fg_rdg;
+      if (activeProps.cp_fg_rdg !== undefined && activeProps.cp_fg === undefined) activeProps.cp_fg = activeProps.cp_fg_rdg;
+      if (activeProps.cp_fg !== undefined && activeProps.cp_fg_rdg === undefined) activeProps.cp_fg_rdg = activeProps.cp_fg;
+      if (activeProps.heading !== undefined && activeProps.rov_heading === undefined) activeProps.rov_heading = activeProps.heading;
+      if (activeProps.rov_heading !== undefined && activeProps.heading === undefined) activeProps.heading = activeProps.rov_heading;
+      if (activeProps.fp_kp !== undefined && activeProps.kp === undefined) activeProps.kp = activeProps.fp_kp;
+      if (activeProps.kp !== undefined && activeProps.fp_kp === undefined) activeProps.fp_kp = activeProps.kp;
+      if (activeProps.elevation !== undefined && activeProps.depth === undefined) activeProps.depth = activeProps.elevation;
+      if (activeProps.depth !== undefined && activeProps.elevation === undefined) activeProps.elevation = activeProps.depth;
+
       // Apply synchronous auto-calculations to guarantee computed fields are saved 
       // even if the user clicks 'Save' before the React useEffect finishes its cycle.
       const specStr = String(activeSpec || '').toUpperCase();
@@ -8030,34 +8365,48 @@ function V10PreviewLayout() {
         if (calcThk > 0) {
             activeProps.effective_thickness = parseFloat(calcThk.toFixed(1));
             activeProps.effectiveThickness = parseFloat(calcThk.toFixed(1));
+        } else if (!(parseFloat(String(activeProps.effective_thickness || activeProps.effectiveThickness || 0)) > 0)) {
+            const hardReadings = [
+                activeProps.mgi_hard_thickness_at_12,
+                activeProps.mgi_hard_thickness_at_3,
+                activeProps.mgi_hard_thickness_at_6,
+                activeProps.mgi_hard_thickness_at_9,
+            ]
+                .map((v) => parseFloat(String(v)))
+                .filter((n) => !isNaN(n) && n > 0);
+            if (hardReadings.length > 0) {
+                const maxHard = parseFloat(Math.max(...hardReadings).toFixed(2));
+                activeProps.effective_thickness = maxHard;
+                activeProps.effectiveThickness = maxHard;
+            }
         }
       }
 
-      // Synchronous auto-calculation for MGI Profile threshold
+      // Synchronous auto-calculation for MGI Profile threshold (if not already populated)
       if (['MGI', 'RMGI', 'DMGI', 'MGROW'].includes(specStr) && activeMGIProfile && activeMGIProfile.thresholds?.length > 0) {
-          const vDepthRaw = activeProps.verification_depth || (selectedComp.lowestElev && selectedComp.lowestElev !== '-' ? selectedComp.lowestElev : selectedComp.depth) || '0';
-          const vDepthUnit = activeProps.verification_depth_unit || 'm';
-          const waterDepth = Math.abs(headerData.waterDepth || 0);
-          
-          let val = parseFloat(vDepthRaw);
-          if (!isNaN(val)) {
-             if (vDepthUnit === 'ft') val = val * 0.3048;
-             const sorted = [...activeMGIProfile.thresholds].sort((a: any, b: any) => a.depth - b.depth);
-             let foundThreshold: any = null;
-             for (let i = 0; i < sorted.length; i++) {
-                 if (val <= sorted[i].depth) {
-                     foundThreshold = sorted[i].max_thickness;
-                     break;
-                 }
-             }
-             if (foundThreshold === null && sorted.length > 0) {
-                 foundThreshold = sorted[sorted.length - 1].max_thickness;
-             }
-             
-             if (foundThreshold !== null) {
-                 activeProps.mgi_profile = `${foundThreshold.toFixed(1)}mm`;
-                 activeProps.max_allowable_thickness = foundThreshold;
-             }
+          const hasExplicitMax =
+              activeProps.max_allowable_thickness !== undefined &&
+              activeProps.max_allowable_thickness !== null &&
+              activeProps.max_allowable_thickness !== "";
+          if (!hasExplicitMax) {
+              const vDepthRaw =
+                  activeProps.verification_depth ||
+                  activeProps.elevation ||
+                  activeProps.depth ||
+                  (selectedComp?.lowestElev && selectedComp.lowestElev !== '-' ? selectedComp.lowestElev : selectedComp?.depth) ||
+                  '0';
+              const vDepthUnit = activeProps.verification_depth_unit || 'm';
+              let waterDepth = Math.abs(headerData.waterDepth || 0);
+              if (waterDepth === 0 && selectedComp) {
+                  const lElev = Math.abs(parseFloat(String(selectedComp.lowestElev || selectedComp.depth || '0').replace(/[^\d.-]/g, '')));
+                  if (!isNaN(lElev) && lElev > 0) waterDepth = lElev;
+              }
+              const foundThreshold = calculateInterpolatedMgiThreshold(vDepthRaw, waterDepth, activeMGIProfile.thresholds, vDepthUnit);
+              if (foundThreshold !== null) {
+                  const roundedThreshold = parseFloat(foundThreshold.toFixed(1));
+                  activeProps.mgi_profile = `${roundedThreshold.toFixed(1)}mm`;
+                  activeProps.max_allowable_thickness = roundedThreshold;
+              }
           }
       }
 
@@ -8099,7 +8448,8 @@ function V10PreviewLayout() {
           "incomplete_reason", "has_anomaly",
           "flow_direction", "insp_mode", "inspection_direction", "inspection_location",
           "tape_id", "tape_no", "chapter_no", "dive_id", "dive_no", "deployment_no", "dive_job_id", "rov_job_id",
-          "counter", "fp_kp", "kp", "elevation", "depth", "northing", "easting", "rov_heading", "heading", "cp_fg_rdg", "cp_fg",
+          "counter", "fp_kp", "kp", "kilometer_post", "elevation", "depth", "water_depth", "northing", "easting", "rov_heading", "heading", "pitch", "roll", "altitude",
+          "cp_reading", "cp_rdg", "cp", "cp_gradient", "cp_fg_rdg", "cp_fg", "gradient", "anode_cp", "member_cp",
           "nominal_thickness", "nominal_wall_thickness", "wall_thickness", "nom_wt",
           "avg_reading", "min_reading", "max_reading", "nom_wt_12_percent", "nom_wt_25_percent",
           "wall_thickness_loss", "%_wall_thickness_loss", "effective_thickness", "effectiveThickness",
@@ -8393,6 +8743,127 @@ function V10PreviewLayout() {
 
       if (opError) throw opError;
 
+      // ─── ANODE REPLACEMENT ARCHIVING & WRONG-QID ROLLBACK/REASSIGNMENT ───
+      try {
+        const savedTypeCode = String(it?.code || activeSpec || payload.inspection_type_code || "").toUpperCase();
+        const isAnmain = savedTypeCode === "ANMAIN" || savedTypeCode === "ANODE_MAINT";
+        const wasAnmain = Boolean(
+          editingRecordId &&
+            originalRecordContext &&
+            ["ANMAIN", "ANODE_MAINT"].includes(String(originalRecordContext.inspection_type_code || "").toUpperCase())
+        );
+        const compChanged = Boolean(
+          editingRecordId &&
+            originalRecordContext?.component_id &&
+            Number(originalRecordContext.component_id) !== Number(selectedComp.id)
+        );
+        const isAnodeComp =
+          String(selectedComp?.code || selectedComp?.type || payload.component_type || "").toUpperCase() === "AN";
+        const repVal = payload.inspection_data?.replaced;
+        const isReplaced =
+          repVal === true ||
+          repVal === "true" ||
+          repVal === "1" ||
+          repVal === 1 ||
+          String(repVal || "").toLowerCase() === "yes" ||
+          String(repVal || "").toLowerCase() === "replaced";
+        const clientTime = getClientTimePayload();
+        const replacedDate =
+          payload.inspection_data?.installed_date ||
+          payload.inspection_date ||
+          clientTime.clientLocalDate;
+        const newAnodeSpec = {
+          anode_type: payload.inspection_data?.anode_type ?? null,
+          position: payload.inspection_data?.position ?? null,
+          fitting: payload.inspection_data?.fitting ?? null,
+          installed_date: payload.inspection_data?.installed_date ?? null,
+          material_alloy: payload.inspection_data?.material_alloy ?? null,
+          installed_type: payload.inspection_data?.installed_type ?? null,
+          life: payload.inspection_data?.life ?? null,
+        };
+
+        if (compChanged && (wasAnmain || isAnmain)) {
+          // Wrong-QID Reassignment: atomically rollback old QID spec & readings,
+          // transfer linked logs/AI analysis (attachments & anomalies follow insp_id),
+          // and archive/update new QID spec.
+          const reassignRes = await fetch("/api/structure-components/anode-reassign", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              inspId: opData.insp_id,
+              oldComponentId: originalRecordContext.component_id,
+              newComponentId: selectedComp.id,
+              newSpec: newAnodeSpec,
+              replaced: isAnmain && isReplaced && isAnodeComp,
+              replacedDate,
+              jobpackId: jobPackId || payload.jobpack_id || null,
+              remarks: payload.description || null,
+              ...clientTime,
+            }),
+          });
+          if (!reassignRes.ok) {
+            const errJson = await reassignRes.json().catch(() => ({}));
+            toast.error(errJson?.error || "Warning: Anode QID rollback/reassignment failed.");
+          } else {
+            toast.success("Wrong QID rolled back cleanly and new Anode QID updated.");
+          }
+        } else if (isAnmain && isAnodeComp) {
+          if (isReplaced) {
+            const repRes = await fetch(
+              `/api/structure-components/item/${selectedComp.id}/anode-history`,
+              {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  source: "ANMAIN",
+                  inspId: opData.insp_id,
+                  jobpackId: jobPackId || payload.jobpack_id || null,
+                  replacedDate,
+                  newSpec: newAnodeSpec,
+                  remarks: payload.description || null,
+                  ...clientTime,
+                }),
+              }
+            );
+            if (!repRes.ok) {
+              const errJson = await repRes.json().catch(() => ({}));
+              toast.error(errJson?.error || "Warning: Failed to archive previous anode spec.");
+            } else {
+              const repJson = await repRes.json().catch(() => ({}));
+              const genNo = repJson?.data?.generation_no;
+              toast.success(
+                repJson?.data?.updated_existing
+                  ? "Anode replacement specification updated."
+                  : `Previous anode spec archived (Gen #${genNo || ""}) and current spec updated.`
+              );
+            }
+          } else if (editingRecordId) {
+            // If Replaced was toggled off on an existing ANMAIN record, rollback if it had archived a spec
+            await fetch(
+              `/api/structure-components/item/${selectedComp.id}/anode-history?inspId=${opData.insp_id}&clientTimestamp=${encodeURIComponent(clientTime.clientTimestamp)}`,
+              { method: "DELETE" }
+            );
+          }
+        } else if (!editingRecordId && isAnodeComp && payload.inspection_date) {
+          // For backdated non-ANMAIN inspections on an AN component, tag with matching historical anode if applicable
+          const { data: resolvedHistId } = await (supabase as any).rpc(
+            "fn_resolve_anode_history_for_date",
+            {
+              p_component_id: selectedComp.id,
+              p_inspection_date: String(payload.inspection_date).slice(0, 10),
+            }
+          );
+          if (resolvedHistId) {
+            await (supabase as any)
+              .from("insp_records")
+              .update({ anode_history_id: resolvedHistId })
+              .eq("insp_id", opData.insp_id);
+          }
+        }
+      } catch (anodeSyncErr) {
+        console.error("Anode history synchronization error:", anodeSyncErr);
+      }
+
       const newStatus = findingType === "Incomplete" ? "incomplete" : "completed";
 
       // Robust SOW Status Synchronization
@@ -8588,30 +9059,67 @@ function V10PreviewLayout() {
       setPendingAttachments([]);
       setDeletedAttachmentIds([]);
 
-      // Optimistic UI update: refresh task status on component list & scope cards
-      const taskCode = it?.code || activeSpec;
-      const uiStatus = findingType === "Incomplete" ? "incomplete" : "completed";
-      setComponentsSow((prev) =>
-        prev.map((comp) => {
-          if (comp.id === selectedComp.id) {
-            const updatedComp = {
-              ...comp,
-              taskStatuses: comp.taskStatuses.map((ts: any) => {
-                if (ts.code === taskCode) {
-                  return { ...ts, status: uiStatus };
-                }
-                return ts;
-              }),
-            };
-            // Also update selectedComp reference so scope cards re-render
-            setSelectedComp(updatedComp);
-            return updatedComp;
-          }
-          return comp;
-        })
-      );
-
       const isEditSession = Boolean(editingRecordId);
+
+      // Optimistic UI update: refresh task status on component list & scope cards
+      const taskCode = String(it?.code || activeSpec || "").trim().toUpperCase();
+      const uiStatus = findingType === "Anomaly" ? "anomaly" : (findingType === "Incomplete" ? "incomplete" : "completed");
+
+      const updateCompTaskStatuses = (comp: any) => {
+        const existingStatuses: any[] = comp.taskStatuses || [];
+        const hasTask = existingStatuses.some(
+          (ts: any) => String(ts.code || "").trim().toUpperCase() === taskCode
+        );
+
+        let updatedStatuses: any[];
+        if (hasTask) {
+          updatedStatuses = existingStatuses.map((ts: any) => {
+            if (String(ts.code || "").trim().toUpperCase() === taskCode) {
+              const prevCount = Number(ts.count || ts.recordCount || 0);
+              const nextCount = isEditSession ? (prevCount > 0 ? prevCount : 1) : prevCount + 1;
+              return { ...ts, status: uiStatus, count: nextCount, recordCount: nextCount };
+            }
+            return ts;
+          });
+        } else {
+          updatedStatuses = [
+            ...existingStatuses,
+            { code: it?.code || activeSpec, status: uiStatus, count: 1, recordCount: 1 },
+          ];
+        }
+
+        const existingTasks: string[] = comp.tasks || [];
+        const taskCodeToPush = it?.code || activeSpec;
+        const updatedTasks = existingTasks.includes(taskCodeToPush)
+          ? existingTasks
+          : [...existingTasks, taskCodeToPush];
+
+        return {
+          ...comp,
+          tasks: updatedTasks,
+          taskStatuses: updatedStatuses,
+        };
+      };
+
+      // 1. Update selectedComp immediately
+      setSelectedComp((prev: any) => (prev ? updateCompTaskStatuses(prev) : prev));
+
+      // 2. Update componentsSow: if already in SOW, update it; if in Non-SOW, promote it to SOW!
+      setComponentsSow((prev: any[]) => {
+        const compList = prev || [];
+        const existsInSow = compList.some((c: any) => c.id === selectedComp.id);
+        if (existsInSow) {
+          return compList.map((c: any) => (c.id === selectedComp.id ? updateCompTaskStatuses(c) : c));
+        } else {
+          return [...compList, updateCompTaskStatuses(selectedComp)];
+        }
+      });
+
+      // 3. Remove from componentsNonSow if it was promoted
+      setComponentsNonSow((prev: any[]) => (prev || []).filter((c: any) => c.id !== selectedComp.id));
+
+      // 4. Update allComps
+      setAllComps((prev: any[]) => (prev || []).map((c: any) => (c.id === selectedComp.id ? updateCompTaskStatuses(c) : c)));
 
       if (isEditSession) {
         toast.success("Inspection record updated successfully!");
@@ -8674,6 +9182,8 @@ function V10PreviewLayout() {
 
         setOriginalRecordContext((prev: any) => ({
           ...prev,
+          component_id: selectedComp.id,
+          inspection_type_code: it?.code || activeSpec || prev?.inspection_type_code,
           dive_job_id: payload.dive_job_id,
           rov_job_id: payload.rov_job_id,
           tape_id: payload.tape_id,
@@ -8691,6 +9201,37 @@ function V10PreviewLayout() {
         }));
       } else {
         toast.success("Inspection record saved successfully!");
+
+        // Optimistically add the new record to currentRecords and allWorkspaceRecords
+        if (opData) {
+          const resolvedTape = jobTapes?.find((t: any) => String(t.tape_id) === String(payload.tape_id));
+          const resolvedDep = deployments?.find((d: any) => String(d.id) === String(payload.dive_job_id || payload.rov_job_id));
+          const rTapeNo = resolvedTape?.tape_no || dynamicProps?.tape_no;
+          const rChapterNo = payload.inspection_data?.chapter_no;
+          const rDiveNo = resolvedDep?.jobNo || dynamicProps?.dive_no;
+
+          const newRecObj = {
+            ...opData,
+            ...payload,
+            insp_id: opData.insp_id,
+            component_id: selectedComp.id,
+            component_qid: selectedComp.q_id || selectedComp.name,
+            inspection_type_code: taskCode,
+            status: payload.status || (findingType === "Incomplete" ? "INCOMPLETE" : "COMPLETED"),
+            has_anomaly: findingType === "Anomaly",
+            tape_no: rTapeNo,
+            chapter_no: rChapterNo,
+            dive_no: rDiveNo,
+            deployment_no: rDiveNo,
+            insp_video_tapes: resolvedTape ? { tape_no: resolvedTape.tape_no, chapter_no: rChapterNo } : undefined,
+            insp_dive_jobs: (inspMethod === "DIVING" && resolvedDep) ? { job_no: resolvedDep.jobNo, name: resolvedDep.name } : undefined,
+            insp_rov_jobs: (inspMethod !== "DIVING" && resolvedDep) ? { job_no: resolvedDep.jobNo, name: resolvedDep.name } : undefined,
+          };
+
+          setCurrentRecords((prev: any[]) => [newRecObj, ...(prev || [])]);
+          setAllWorkspaceRecords((prev: any[]) => [newRecObj, ...(prev || [])]);
+        }
+
         resetForm();
       }
 
@@ -9795,8 +10336,9 @@ function V10PreviewLayout() {
     eventName: string; eventType: string; eventPosition?: string; actionName?: string;
     eventCategory: string; description: string; eventDescription?: string; findingType?: string;
     findings?: string; kp?: string | number; kpSource?: "ROV_DATA_STRING" | "CALCULATED";
-    northing?: string; easting?: string; depth?: string; cp_fg?: string; cp_fg_rdg?: string;
-    heading?: string; rov_heading?: string;
+    northing?: string; easting?: string; depth?: string; cp_reading?: string; cp_rdg?: string;
+    cp_fg?: string; cp_fg_rdg?: string; cp_gradient?: string; heading?: string; rov_heading?: string;
+    pitch?: string; roll?: string; altitude?: string;
   }) => {
     if (!manualOverride) {
       if (!activeDep?.id || activeDep?.id === "AWAITING") {
@@ -9852,10 +10394,16 @@ function V10PreviewLayout() {
       fp_kp: evtData.kp || headerData.kp || "0.0000",
       northing: evtData.northing || "", easting: evtData.easting || "",
       depth: evtData.depth || "", verification_depth: evtData.depth || "",
-      cp_fg_rdg: evtData.cp_fg_rdg || evtData.cp_fg || "",
-      cp_fg: evtData.cp_fg_rdg || evtData.cp_fg || "",
+      cp_reading: evtData.cp_reading || evtData.cp_rdg || "",
+      cp_rdg: evtData.cp_reading || evtData.cp_rdg || "",
+      cp_gradient: evtData.cp_gradient || evtData.cp_fg_rdg || evtData.cp_fg || "",
+      cp_fg_rdg: evtData.cp_gradient || evtData.cp_fg_rdg || evtData.cp_fg || "",
+      cp_fg: evtData.cp_gradient || evtData.cp_fg_rdg || evtData.cp_fg || "",
       rov_heading: evtData.rov_heading || evtData.heading || "",
       heading: evtData.rov_heading || evtData.heading || "",
+      pitch: evtData.pitch || "",
+      roll: evtData.roll || "",
+      altitude: evtData.altitude || "",
       tape_count_no: currentCounter, counter: currentCounter, _meta_timecode: currentCounter,
     };
 
@@ -10257,7 +10805,7 @@ function V10PreviewLayout() {
             setRecordsOffset={setRecordsOffset}
             recordsLimit={recordsLimit}
             setRecordsLimit={setRecordsLimit}
-            totalRecords={allWorkspaceRecords.length > 0 ? allWorkspaceRecords.length : (totalRecords || sortedRecords.length)}
+            totalRecords={sortedRecords.length}
             matchingCount={displayRecords.length}
             editingRecordId={editingRecordId}
             isPipe={isPipe}

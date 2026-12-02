@@ -1,23 +1,26 @@
 import { createClient } from '@/utils/supabase/server';
 import { NextResponse } from 'next/server';
+import { withTenant } from '@/utils/tenant-auth';
 
 /**
  * GET /api/defect-criteria/procedures/[id]
  * Fetch a specific procedure with its rules
  */
-export async function GET(
-    request: Request,
-    { params }: { params: Promise<{ id: string }> }
-) {
+export const GET = withTenant(async (request, { companyId, params }) => {
     try {
         const supabase = await createClient();
         const { id } = await params;
+        const numId = Number(id);
+        if (isNaN(numId)) {
+            return NextResponse.json({ error: 'Invalid procedure ID' }, { status: 400 });
+        }
 
         // Fetch procedure
         const { data: procedure, error: procedureError } = await (supabase as any)
             .from('defect_criteria_procedures')
             .select('*')
-            .eq('id', Number(id))
+            .eq('id', numId)
+            .eq('company_id', companyId)
             .single();
 
         if (procedureError) {
@@ -31,7 +34,8 @@ export async function GET(
         const { data: rules, error: rulesError } = await (supabase as any)
             .from('defect_criteria_rules')
             .select('*')
-            .eq('procedure_id', Number(id))
+            .eq('procedure_id', numId)
+            .eq('company_id', companyId)
             .order('evaluation_priority', { ascending: false })
             .order('rule_order', { ascending: true });
 
@@ -60,19 +64,20 @@ export async function GET(
             { status: 500 }
         );
     }
-}
+});
 
 /**
  * PATCH /api/defect-criteria/procedures/[id]
  * Update a procedure's status or details
  */
-export async function PATCH(
-    request: Request,
-    { params }: { params: Promise<{ id: string }> }
-) {
+export const PATCH = withTenant(async (request, { companyId, params }) => {
     try {
         const supabase = await createClient();
         const { id } = await params;
+        const numId = Number(id);
+        if (isNaN(numId)) {
+            return NextResponse.json({ error: 'Invalid procedure ID' }, { status: 400 });
+        }
         const body = await request.json();
 
         // Map camelCase to snake_case
@@ -83,9 +88,6 @@ export async function PATCH(
         if (body.status !== undefined) updates.status = body.status;
         if (body.notes !== undefined) updates.notes = body.notes;
 
-        console.log('PATCH Request Body:', body);
-        console.log('Mapped Updates:', updates);
-
         // If no valid fields to update
         if (Object.keys(updates).length === 0) {
             return NextResponse.json({ error: 'No valid update fields found', receivedKeys: Object.keys(body) }, { status: 400 });
@@ -94,7 +96,8 @@ export async function PATCH(
         const { data, error } = await (supabase as any)
             .from('defect_criteria_procedures')
             .update(updates)
-            .eq('id', Number(id))
+            .eq('id', numId)
+            .eq('company_id', companyId)
             .select()
             .single();
 
@@ -128,25 +131,27 @@ export async function PATCH(
             { status: 500 }
         );
     }
-}
+});
 
 /**
  * DELETE /api/defect-criteria/procedures/[id]
  * Delete a procedure (only if in draft status)
  */
-export async function DELETE(
-    request: Request,
-    { params }: { params: Promise<{ id: string }> }
-) {
+export const DELETE = withTenant(async (request, { companyId, params }) => {
     try {
         const supabase = await createClient();
         const { id } = await params;
+        const numId = Number(id);
+        if (isNaN(numId)) {
+            return NextResponse.json({ error: 'Invalid procedure ID' }, { status: 400 });
+        }
 
         // Check if there are associated rules
         const { count, error: countError } = await (supabase as any)
             .from('defect_criteria_rules')
             .select('*', { count: 'exact', head: true })
-            .eq('procedure_id', Number(id));
+            .eq('procedure_id', numId)
+            .eq('company_id', companyId);
 
         if (countError) {
             return NextResponse.json({ error: 'Failed to check associations' }, { status: 500 });
@@ -162,7 +167,8 @@ export async function DELETE(
         const { error } = await (supabase as any)
             .from('defect_criteria_procedures')
             .delete()
-            .eq('id', Number(id));
+            .eq('id', numId)
+            .eq('company_id', companyId);
 
         if (error) {
             return NextResponse.json({ error: error.message }, { status: 500 });
@@ -175,4 +181,4 @@ export async function DELETE(
             { status: 500 }
         );
     }
-}
+});

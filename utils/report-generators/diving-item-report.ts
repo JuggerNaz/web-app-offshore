@@ -171,7 +171,6 @@ export const generateDivingItemReport = async (
                 (typeof r.comments === 'string' && r.comments.trim()) ? r.comments.trim() :
                 "";
 
-            const { hard, soft } = extractHardSoftGrowth(d, r);
             const findingsDisplay = formatReportFindingText(r, mainFinding || (r.description !== String(description) ? r.description : ""));
 
             return [
@@ -201,8 +200,6 @@ export const generateDivingItemReport = async (
                 { content: "CP\n(-mV)", styles: {halign: "center", valign: "middle", lineWidth: 0.1, lineColor: colors.border} },
                 { content: "Type of Item", styles: {halign: "center", valign: "middle", lineWidth: 0.1, lineColor: colors.border} },
                 { content: "Description", styles: {halign: "center", valign: "middle", lineWidth: 0.1, lineColor: colors.border} },
-                { content: "Hard Growth\n(%)", styles: {halign: "center", valign: "middle", lineWidth: 0.1, lineColor: colors.border} },
-                { content: "Soft Growth\n(%)", styles: {halign: "center", valign: "middle", lineWidth: 0.1, lineColor: colors.border} },
                 { content: "Findings", styles: {halign: "center", valign: "middle", lineWidth: 0.1, lineColor: colors.border} },
             ]],
             body: sorted.map(buildRow),
