@@ -73,6 +73,14 @@ export interface SketchHeaderMeta {
     subtitle?: string;
 }
 
+export interface PlatformNorthSpec {
+    nleg_t1?: string | null;
+    nleg_t2?: string | null;
+    north_side?: string | null;
+    north_angle?: number | string | null;
+    [key: string]: any;
+}
+
 export const FLAG_COLORS: Record<MaterialClass, RGB> = {
     metallic: [220, 38, 38],
     "non-metallic": [245, 158, 11],
@@ -152,12 +160,40 @@ export const isHomMember = (m: SketchMember): boolean => {
     return ["HM", "HOM"].includes(code) || /^(HM|HOM)\b/.test(qid);
 };
 
+export const isPileMember = (m: SketchMember): boolean => {
+    const code = (m.code || "").toUpperCase();
+    const qid = (m.qid || "").trim().toUpperCase();
+    return ["PL", "PILE"].includes(code) || /^(PL|PILE)\b/.test(qid);
+};
+
+/** True for skirt/pile sleeves, pile guides, yoke plates, mudmat/seabed foundation items (secondary to main jacket leg nodes) */
+const isPileOrSkirtComponent = (m: SketchMember): boolean => {
+    const code = (m.code || "").trim().toUpperCase();
+    const qid = (m.qid || "").trim().toUpperCase();
+    if (["PL", "PILE", "PG", "YP", "PC", "SD"].includes(code)) return true;
+    if (/^(?:PL|PILE|PG|SKIRT|SLEEVE|YOKE|YP|MUDMAT|S\/BED)\b/.test(qid)) return true;
+    if (/\b(?:PILE\s*LEG|SKIRT\s*PG|YOKE\s*PLT)\b/.test(qid)) return true;
+    return false;
+};
+
+export const isRiserMember = (m: SketchMember): boolean => {
+    const code = (m.code || "").toUpperCase();
+    const qid = (m.qid || "").trim().toUpperCase();
+    return code === "RS" || /^(RS|RISER|R\d+[-_])\b/.test(qid);
+};
+
+export const isClampMember = (m: SketchMember): boolean => {
+    const code = (m.code || "").toUpperCase();
+    const qid = (m.qid || "").trim().toUpperCase();
+    return (code === "CL" || code === "RC" || /\b(SUPP|CLP|CLAMP)\b/.test(qid)) && !isWeldMember(m);
+};
+
 /** True for non-structural internal appurtenances that shouldn't clutter the primary jacket framing sketch */
 const isAppurtenanceMember = (m: SketchMember): boolean => {
     const code = (m.code || "").toUpperCase();
     const qid = (m.qid || "").toUpperCase();
-    if (["RS", "CS", "CA", "CD", "CON", "JT", "IT", "AN", "CL", "WP", "WN", "ND"].includes(code)) return true;
-    if (/^(RS|RISER|CS|CAIS|CD|COND|JT|IT|AN|BAN|ANODE|WN|WP|ND)\b/.test(qid)) return true;
+    if (["RS", "CS", "CA", "CD", "CON", "JT", "IT", "AN", "CL", "WP", "WN", "ND", "CF", "CG", "PG", "FV", "YP", "FA"].includes(code)) return true;
+    if (/^(RS|RISER|CS|CAIS|CD|COND|JT|IT|AN|BAN|ANODE|WN|WP|ND|CGF|PG|FV|YOKE|FACE)\b/.test(qid)) return true;
     return false;
 };
 
@@ -276,6 +312,152 @@ export const findHostStructuralMember = (
             }
         }
         if (best) return best;
+    }
+
+    return null;
+};
+
+/**
+ * Synthesizes a 3D SketchMember for any component that wasn't directly stored in `webapp_3d`
+ * (e.g. `LEG A1..B4`, `CGF022-49M`, `CON022/023`, `WN N6-N119`, `FV A3-70M`) using known nodes,
+ * foundation legs, and elevations from `allMembers` so no component is left unplotted.
+ */
+export const synthesizeFallbackMember = (
+    qidRaw: string,
+    codeRaw: string | undefined,
+    elevationRaw: number | string | null | undefined,
+    allMembers: SketchMember[]
+): SketchMember | null => {
+    if (!allMembers || allMembers.length === 0) return null;
+    const qid = String(qidRaw || "").trim();
+    const qUpper = qid.toUpperCase();
+    const code = String(codeRaw || "").trim().toUpperCase();
+
+    // 1. Direct leg match (e.g. "LEG B3", "LG A1")
+    const legClean = cleanLegLabel(qUpper);
+    if (legClean) {
+        const legMem = allMembers.find(m => isLegMember(m) && cleanLegLabel(m.sLeg || m.fLeg || m.qid) === legClean);
+        if (legMem) return { ...legMem, qid: qid || legMem.qid };
+    }
+
+    // Parse elevation from record or QID suffix (e.g. "CGF022-49M", "FV A3-70M")
+    let elev: number | null =
+        elevationRaw !== null && elevationRaw !== undefined && String(elevationRaw).trim() !== "" && Number.isFinite(Number(elevationRaw))
+            ? Number(elevationRaw)
+            : null;
+    if (elev === null) {
+        const elMatch = qUpper.match(/([+-]?\d+(?:\.\d+)?)\s*M\b/i);
+        if (elMatch) {
+            const rawVal = parseFloat(elMatch[1]);
+            if (Number.isFinite(rawVal)) {
+                elev = elMatch[1].startsWith("+") ? Math.abs(rawVal) : -Math.abs(rawVal);
+            }
+        }
+    }
+
+    const findNodePt = (nodeTokRaw: string): Vec3 | null => {
+        const tok = normalizeNodeToken(nodeTokRaw);
+        if (!tok) return null;
+        for (const m of allMembers) {
+            if (isAnodeMember(m) || isClampMember(m)) continue;
+            if (isWeldMember(m) && normalizeNodeToken(m.sNode) !== normalizeNodeToken(m.fNode) && memberLength(m) < 2.0) continue;
+            if (normalizeNodeToken(m.sNode) === tok) return [...m.start] as Vec3;
+            if (normalizeNodeToken(m.fNode) === tok) return [...m.end] as Vec3;
+        }
+        for (const m of allMembers) {
+            if (normalizeNodeToken(m.sNode) === tok) return [...m.start] as Vec3;
+            if (normalizeNodeToken(m.fNode) === tok) return [...m.end] as Vec3;
+        }
+        return null;
+    };
+
+    // 2. Node pair in QID (e.g. "WN N6-N119", "HOM N488-N489")
+    const pairMatch = qUpper.match(/\b(N?\d+[A-Z]?)\s*-\s*(N?\d+[A-Z]?)\b/i);
+    if (pairMatch) {
+        const p1 = findNodePt(pairMatch[1]);
+        const p2 = findNodePt(pairMatch[2]);
+        if (p1 && p2) {
+            return {
+                qid,
+                code: code || (qUpper.startsWith("WN") ? "WN" : "HM"),
+                start: p1,
+                end: p2,
+                sNode: pairMatch[1],
+                fNode: pairMatch[2]
+            };
+        }
+        if (p1 || p2) {
+            const p = (p1 || p2)!;
+            return {
+                qid,
+                code: code || "WN",
+                start: [p[0] - 0.15, p[1], p[2]],
+                end: [p[0] + 0.15, p[1], p[2]],
+                sNode: pairMatch[1],
+                fNode: pairMatch[2]
+            };
+        }
+    }
+
+    // 3. Single node in QID (e.g. "WN N768-SUPP-49M", "PG N698")
+    const singleNodeMatch = qUpper.match(/(?:WN|WP|ND|NODE|PG)\s*[-_]?\s*(N?\d+[A-Z]?)\b/i);
+    if (singleNodeMatch) {
+        const p = findNodePt(singleNodeMatch[1]);
+        if (p) {
+            return {
+                qid,
+                code: code || "WN",
+                start: [p[0] - 0.15, p[1], p[2]],
+                end: [p[0] + 0.15, p[1], p[2]],
+                sNode: singleNodeMatch[1],
+                fNode: singleNodeMatch[1]
+            };
+        }
+    }
+
+    // 4. Leg token in QID (e.g. "FV A3-70M", "PILE LEG A2-1", "YOKE PLT A2-1-49M")
+    const legTokens = qUpper.match(/\b([A-Z]\d+)\b/g);
+    const legs = allMembers.filter(m => isLegMember(m));
+    if (legTokens && legTokens.length >= 1 && legs.length > 0) {
+        const tok = cleanLegLabel(legTokens[0]);
+        const legMem = legs.find(l => cleanLegLabel(l.sLeg || l.fLeg || l.qid) === tok) || legs[0];
+        const targetY = elev ?? (legMem.start[1] + legMem.end[1]) / 2;
+        const dy = legMem.end[1] - legMem.start[1];
+        const t = Math.abs(dy) > 1e-6 ? (targetY - legMem.start[1]) / dy : 0.5;
+        const pt = lerp3(legMem.start, legMem.end, t);
+        return {
+            qid,
+            code: code || "CL",
+            start: [pt[0] - 0.25, targetY, pt[2]],
+            end: [pt[0] + 0.25, targetY, pt[2]],
+            sLeg: tok,
+            fLeg: tok
+        };
+    }
+
+    // 5. Fallback by elevation or conductor/guide-frame level (e.g. "CGF022-49M", "CON022")
+    const targetY = elev ?? -49;
+    const sameLevel = allMembers.filter(
+        m => !isPointMember(m) && Math.abs((m.start[1] + m.end[1]) / 2 - targetY) <= 3.0
+    );
+    const pool = sameLevel.length > 0 ? sameLevel : allMembers.filter(m => !isPointMember(m));
+    if (pool.length > 0) {
+        const cx = pool.reduce((acc, m) => acc + (m.start[0] + m.end[0]) / 2, 0) / pool.length;
+        const cz = pool.reduce((acc, m) => acc + (m.start[2] + m.end[2]) / 2, 0) / pool.length;
+        if (code === "CD" || qUpper.startsWith("CON")) {
+            return {
+                qid,
+                code: "CD",
+                start: [cx, 3, cz],
+                end: [cx, targetY, cz]
+            };
+        }
+        return {
+            qid,
+            code: code || "HM",
+            start: [cx - 1.2, targetY, cz],
+            end: [cx + 1.2, targetY, cz]
+        };
     }
 
     return null;
@@ -483,31 +665,61 @@ export const filterPlanContextForElevations = (
         : context.filter(m => !isPointMember(m) && !isAnodeMember(m) && !isWeldMember(m) && Math.abs(m.start[1] - m.end[1]) < 1.0);
 
     const activeFramingElevs = resolveActiveFramingElevs(fallbackHorizontals, validElevs, tolerance);
+    // Use the single primary framing level closest to the target/debris so battered jackets
+    // never superimpose multiple concentric framing levels or duplicate leg cans in Plan View.
+    const primaryPlanElevs = activeFramingElevs.length > 0 ? [activeFramingElevs[0]] : [validElevs[0]];
 
     const out: SketchMember[] = [];
 
-    // 1. Horizontal perimeter & plan X-brace members at the relevant elevation(s)
+    // 1. Horizontal perimeter & plan X-brace members at the primary framing elevation
     for (const m of fallbackHorizontals) {
-        const matches = activeFramingElevs.some(
+        const matches = primaryPlanElevs.some(
             elv => Math.abs(m.start[1] - elv) <= tolerance && Math.abs(m.end[1] - elv) <= tolerance
         );
         if (matches) out.push({ ...m });
     }
 
-    // 2. Cross-sections of vertical / battered legs at the relevant elevation(s)
+    // 2. Cross-sections of vertical / battered jacket legs at the primary framing elevation (at most 1 per leg ID)
     const columnCandidates = context.filter(m => isLegMember(m));
-    const colsToUse = columnCandidates.length > 0 ? columnCandidates : context.filter(m => isColumnOrPipeMember(m));
+    const jacketVmCandidates = columnCandidates.length > 0
+        ? []
+        : context.filter(m => {
+            const code = (m.code || "").toUpperCase();
+            const qid = (m.qid || "").toUpperCase();
+            const sL = cleanLegLabel(m.sLeg);
+            const fL = cleanLegLabel(m.fLeg);
+            return (code === "VM" || code === "VEM" || /^VEM\b/.test(qid))
+                && !isPileOrSkirtComponent(m)
+                && memberLength(m) >= 2.5
+                && (!sL || !fL || sL === fL);
+        });
+    const nonPileColumns = columnCandidates.length > 0 || jacketVmCandidates.length > 0
+        ? []
+        : context.filter(m => isColumnOrPipeMember(m) && !isPileOrSkirtComponent(m) && !isRiserMember(m) && !isAppurtenanceMember(m));
+    const colsToUse = columnCandidates.length > 0
+        ? columnCandidates
+        : jacketVmCandidates.length > 0
+            ? jacketVmCandidates
+            : nonPileColumns.length > 0
+                ? nonPileColumns
+                : context.filter(m => isColumnOrPipeMember(m));
+    const seenLegLabels = new Set<string>();
 
     for (const m of colsToUse) {
         const minY = Math.min(m.start[1], m.end[1]);
         const maxY = Math.max(m.start[1], m.end[1]);
         const dy = m.end[1] - m.start[1];
         const legLbl = cleanLegLabel(m.sLeg || m.fLeg || (isLegMember(m) ? m.qid : ""));
-        const sliceElevs = activeFramingElevs.length > 0 ? activeFramingElevs : validElevs;
-        for (const elv of sliceElevs) {
-            if (elv < minY - 2.0 || elv > maxY + 2.0) continue;
-            const t = Math.abs(dy) > 1e-6 ? Math.min(1, Math.max(0, (elv - m.start[1]) / dy)) : 0.5;
+        if (legLbl && seenLegLabels.has(legLbl)) continue;
+
+        for (const elv of primaryPlanElevs) {
+            // True jacket legs (isLegMember) always span the full jacket height; extrapolate along their
+            // batter line even if foundationMembers had a shorter default Y range than the deepest level.
+            if (!isLegMember(m) && (elv < minY - 2.0 || elv > maxY + 2.0)) continue;
+            const rawT = Math.abs(dy) > 1e-6 ? (elv - m.start[1]) / dy : 0.5;
+            const t = isLegMember(m) ? rawT : Math.min(1, Math.max(0, rawT));
             const pt = lerp3(m.start, m.end, t);
+            if (legLbl) seenLegLabels.add(legLbl);
             out.push({
                 ...m,
                 qid: m.qid,
@@ -531,10 +743,10 @@ export const filterPlanContextForElevations = (
             if (host) return true;
             const midY = (c.start[1] + c.end[1]) / 2;
             const isZero = Math.abs(c.start[0]) < 1e-4 && Math.abs(c.start[1]) < 1e-4 && Math.abs(c.start[2]) < 1e-4;
-            if (!isZero && activeFramingElevs.some(elv => Math.abs(midY - elv) <= tolerance)) {
+            if (!isZero && primaryPlanElevs.some(elv => Math.abs(midY - elv) <= tolerance)) {
                 return true;
             }
-            if (c.elv1 !== undefined && c.elv1 !== null && activeFramingElevs.some(elv => Math.abs(Number(c.elv1) - elv) <= tolerance)) {
+            if (c.elv1 !== undefined && c.elv1 !== null && primaryPlanElevs.some(elv => Math.abs(Number(c.elv1) - elv) <= tolerance)) {
                 return !isZero;
             }
             return false;
@@ -545,10 +757,198 @@ export const filterPlanContextForElevations = (
     return out;
 };
 
+/** Interpolate a member's depth coordinate (`perpIdx`) at elevation `y` (handles battered legs/columns). */
+const depthAtElevation = (m: SketchMember, y: number, perpIdx: 0 | 2): number => {
+    const dy = m.end[1] - m.start[1];
+    if (Math.abs(dy) > 1.0) {
+        const t = (y - m.start[1]) / dy;
+        return m.start[perpIdx] + (m.end[perpIdx] - m.start[perpIdx]) * t;
+    }
+    return (m.start[perpIdx] + m.end[perpIdx]) / 2;
+};
+
 /**
- * Filters 3D structure context members to the target member's jacket face plane
+ * Extracts `sLeg`, `fLeg`, `compFace`, and `qId` for a SketchMember using the exact same rules
+ * as `getLegEndpoints` in `Structural3DViewer.tsx`.
+ */
+export const getMemberLegEndpoints = (m: SketchMember) => {
+    let sLeg = cleanLegLabel(m.sLeg);
+    let fLeg = cleanLegLabel(m.fLeg);
+
+    if (!sLeg && m.sNode) {
+        const match = String(m.sNode).toUpperCase().trim().match(/([A-Z]+\d+)/);
+        if (match) sLeg = cleanLegLabel(match[1]);
+    }
+    if (!fLeg && m.fNode) {
+        const match = String(m.fNode).toUpperCase().trim().match(/([A-Z]+\d+)/);
+        if (match) fLeg = cleanLegLabel(match[1]);
+    }
+
+    const qId = String(m.qid || "").toUpperCase().trim();
+    if (!sLeg || !fLeg) {
+        const legsInQId = qId.match(/\b([A-Z]+\d+)\b/g);
+        if (legsInQId && legsInQId.length >= 1) {
+            if (!sLeg) sLeg = cleanLegLabel(legsInQId[0]);
+            if (!fLeg && legsInQId.length >= 2) fLeg = cleanLegLabel(legsInQId[1]);
+        }
+    }
+
+    const compFace = (m.isFoundation && (m.code || "").toUpperCase() === "FA")
+        ? ""
+        : String(m.face || "").toUpperCase().trim();
+
+    return { sLeg, fLeg, compFace, qId };
+};
+
+/**
+ * Checks whether a SketchMember belongs to `faceName` (e.g. "ROW A", "ROW B", "ROW 1", "ROW 2")
+ * using the exact same face filter rules as `isComponentOnFace` in `Structural3DViewer.tsx`.
+ */
+export const isMemberOnFace = (m: SketchMember, faceName: string, faces: any[] = []): boolean => {
+    if (m.isFoundation && (m.code || "").toUpperCase() === "FA") return false;
+
+    const fUpper = String(faceName || "").toUpperCase().trim();
+    if (!fUpper) return false;
+    const cleanFace = fUpper.replace(/^ROW\s*|^FACE\s*/i, "").trim();
+
+    const { sLeg, fLeg, compFace, qId } = getMemberLegEndpoints(m);
+
+    // 1. Explicit Component Specifications FACE Field Check (if specified)
+    if (compFace) {
+        if (compFace === "N/A" || compFace === "NA" || compFace === "NONE") {
+            return fUpper === compFace;
+        }
+
+        const compFacesArray = compFace.split(",").map(f => f.trim()).filter(Boolean);
+        const isMatch = compFacesArray.some(cf => {
+            const cleanCompFace = cf.replace(/^ROW\s*|^FACE\s*/i, "").trim();
+            return cf === fUpper || cleanCompFace === cleanFace || cf.includes(cleanFace) || fUpper.includes(cleanCompFace);
+        });
+
+        return isMatch;
+    }
+
+    // 2. Strict Row Letter match (e.g. "ROW A", "FACE A", "A") for unassigned components
+    const rowMatch = fUpper.match(/^(?:ROW|FACE)\s*([A-Z]+)$/i) || fUpper.match(/^([A-Z]+)$/i);
+    if (rowMatch) {
+        const rowLetter = rowMatch[1].toUpperCase();
+
+        if (sLeg && fLeg && sLeg !== fLeg) {
+            if (sLeg.startsWith(rowLetter) && fLeg.startsWith(rowLetter)) return true;
+            if (sLeg.startsWith(rowLetter) || fLeg.startsWith(rowLetter)) return false;
+        } else if (sLeg || fLeg) {
+            const singleLeg = sLeg || fLeg;
+            if (singleLeg.startsWith(rowLetter)) return true;
+        }
+    }
+
+    // 3. Strict Column Number match (e.g. "ROW 1", "FACE 1", "1") for unassigned components
+    const colMatch = fUpper.match(/^(?:ROW|FACE)\s*(\d+)$/i) || fUpper.match(/^(\d+)$/i);
+    if (colMatch) {
+        const colNum = colMatch[1].toUpperCase();
+
+        if (sLeg && fLeg && sLeg !== fLeg) {
+            if (sLeg.endsWith(colNum) && fLeg.endsWith(colNum)) return true;
+            if (sLeg.endsWith(colNum) || fLeg.endsWith(colNum)) return false;
+        } else if (sLeg || fLeg) {
+            const singleLeg = sLeg || fLeg;
+            if (singleLeg.endsWith(colNum)) return true;
+        }
+    }
+
+    // 4. Check platform_faces object definition from DB
+    const faceObj = faces.find(
+        f => (f?.face || "").toUpperCase().trim() === fUpper || (f?.face || "").toUpperCase().trim() === cleanFace
+    );
+    if (faceObj) {
+        const fromLeg = (faceObj.face_from || "").toUpperCase().trim();
+        const toLeg = (faceObj.face_to || "").toUpperCase().trim();
+
+        if (fromLeg && toLeg) {
+            const sMatch = sLeg === fromLeg || sLeg === toLeg;
+            const fMatch = fLeg === fromLeg || fLeg === toLeg;
+
+            if (sLeg && fLeg && sLeg !== fLeg) {
+                if (sMatch && fMatch) return true;
+            } else {
+                if (sMatch || fMatch) return true;
+            }
+        }
+    }
+
+    // 5. Composite leg pair face (e.g., "A1A3", "A1-A3", "A2B2", "FACE A1-B1")
+    const pairTokens = cleanFace.split(/[\s\-]+/).filter(Boolean);
+    if (pairTokens.length >= 2) {
+        if (sLeg && fLeg && sLeg !== fLeg) {
+            if (pairTokens.includes(sLeg) && pairTokens.includes(fLeg)) return true;
+        } else {
+            if (pairTokens.includes(sLeg) || pairTokens.includes(fLeg)) return true;
+        }
+    }
+
+    // 6. Foundation leg member check (e.g. leg-A1 or code === "LG")
+    if (isLegMember(m)) {
+        const legName = cleanLegLabel(sLeg || fLeg || qId);
+        if (rowMatch && legName.startsWith(rowMatch[1].toUpperCase())) return true;
+        if (colMatch && legName.endsWith(colMatch[1].toUpperCase())) return true;
+    }
+
+    return false;
+};
+
+const extractPlatformFaces = (context: SketchMember[], extraComponents?: SketchMember[]): any[] => {
+    const rawFaces = (extraComponents as any)?.platformFaces || (context as any)?.platformFaces;
+    if (Array.isArray(rawFaces) && rawFaces.length > 0) return rawFaces;
+    return [];
+};
+
+const extractAvailableFaceNames = (context: SketchMember[], extraComponents?: SketchMember[]): string[] => {
+    const faces = extractPlatformFaces(context, extraComponents);
+    const set = new Set<string>();
+    faces.forEach((f: any) => {
+        const name = typeof f === "string" ? f : f?.face;
+        if (name) set.add(String(name).toUpperCase().trim());
+    });
+    const pool = extraComponents ? [...context, ...extraComponents] : context;
+    pool.forEach(m => {
+        if (m.isFoundation && (m.code || "").toUpperCase() === "FA" && (m.face || m.qid)) {
+            set.add(String(m.face || m.qid).toUpperCase().trim());
+        } else if (m.face && !/^(N\/A|NA|NONE|-)$/i.test(m.face.trim())) {
+            m.face.split(",").forEach(part => {
+                const p = part.trim().toUpperCase();
+                if (p) set.add(p);
+            });
+        }
+    });
+    return Array.from(set);
+};
+
+const matchCanonicalFaceName = (candidate: string, availableFaces: string[]): string => {
+    const candUpper = String(candidate || "").toUpperCase().trim();
+    if (!candUpper) return "";
+    const cleanCand = candUpper.replace(/^ROW\s*|^FACE\s*/i, "").trim();
+
+    if (availableFaces.length > 0) {
+        const exact = availableFaces.find(f => f === candUpper);
+        if (exact) return exact;
+        const byClean = availableFaces.find(f => f.replace(/^ROW\s*|^FACE\s*/i, "").trim() === cleanCand);
+        if (byClean) return byClean;
+    }
+
+    if (/^[A-Z]+$/i.test(cleanCand) || /^\d+$/i.test(cleanCand)) {
+        return `ROW ${cleanCand}`;
+    }
+    if (candUpper.startsWith("ROW ") || candUpper.startsWith("FACE ")) {
+        return candUpper;
+    }
+    return `ROW ${cleanCand}`;
+};
+
+/**
+ * Filters 3D structure context members to the target member's jacket face (using the same
+ * `isMemberOnFace` face filter as the 3D component, e.g. ROW A, ROW B, ROW 1, ROW 2)
  * and multi-bay elevation window for the 3D Face View (Elevation View):
- *  - Filters to the target member's row/face plane along the depth axis so front/back rows don't overlap.
+ *  - Filters to the target member's 3D component face ("ROW A", "ROW 1", etc.) so front/back rows don't overlap.
  *  - Includes horizontal framing levels AND diagonal/K/X braces on that face so the truss bay structure
  *    matches the 3D Face View.
  *  - Clips vertical/battered legs to the displayed bay window.
@@ -563,43 +963,100 @@ export const filterElevationContextForElevations = (
     extraComponents?: SketchMember[]
 ): { members: SketchMember[]; activeElevs: number[]; clipMinY: number; clipMaxY: number } => {
     const validElevs = elevations.filter(e => Number.isFinite(e));
-    const perpIdx = axis === "x" ? 2 : 0; // depth coordinate perpendicular to elevation view plane
+    const perpIdx: 0 | 2 = axis === "x" ? 2 : 0; // depth coordinate perpendicular to elevation view plane
     const targetDepthSpan = Math.abs(target.start[perpIdx] - target.end[perpIdx]);
+    const targetMidY = (target.start[1] + target.end[1]) / 2;
     const targetDepth = (target.start[perpIdx] + target.end[perpIdx]) / 2;
     const depthTol = 4.2;
     let activePlaneDepth = targetDepth;
 
-    // Prefer members on the same face/row depth plane as the target member
-    let planeContext = context.filter(m => !isPointMember(m));
-    if (targetDepthSpan < depthTol) {
-        const onPlane = planeContext.filter(
-            m => Math.abs(m.start[perpIdx] - targetDepth) <= depthTol && Math.abs(m.end[perpIdx] - targetDepth) <= depthTol
-        );
+    const faces = extractPlatformFaces(context, extraComponents);
+    const activeFaceName = resolveFaceSubtitle(target, context, axis, extraComponents);
+
+    let planeContext = context.filter(m => !isPointMember(m) && !(m.isFoundation && (m.code || "").toUpperCase() === "FA"));
+    const allLegs = planeContext.filter(m => isLegMember(m));
+
+    // Primary filter: use the exact 3D component face filter (ROW A, ROW B, ROW 1, ROW 2, etc.)
+    const onFaceBy3DFilter = activeFaceName
+        ? planeContext.filter(m => isMemberOnFace(m, activeFaceName, faces))
+        : [];
+    const hasStructuralOnFace = onFaceBy3DFilter.some(m => !isLegMember(m) && !isAppurtenanceMember(m));
+
+    if (hasStructuralOnFace) {
+        planeContext = onFaceBy3DFilter;
+        const faceLegs = planeContext.filter(m => isLegMember(m));
+        if (faceLegs.length > 0) {
+            activePlaneDepth = depthAtElevation(faceLegs[0], targetMidY, perpIdx);
+        }
+    } else if (targetDepthSpan < depthTol) {
+        // Fallback only when components have no face/leg metadata at all
+        const matchingLegs = allLegs.filter(l => Math.abs(depthAtElevation(l, targetMidY, perpIdx) - targetDepth) <= depthTol);
+        const refLeg = matchingLegs[0] || null;
+        const planeDepthAtY = (y: number) => (refLeg ? depthAtElevation(refLeg, y, perpIdx) : targetDepth);
+        const faceTol = refLeg ? 2.8 : depthTol;
+        const onPlane = planeContext.filter(m => {
+            if (isLegMember(m)) return matchingLegs.includes(m);
+            return (
+                Math.abs(m.start[perpIdx] - planeDepthAtY(m.start[1])) <= faceTol &&
+                Math.abs(m.end[perpIdx] - planeDepthAtY(m.end[1])) <= faceTol
+            );
+        });
         const hasLegsOnPlane = onPlane.some(m => isLegMember(m));
-        if (onPlane.length > 0 && hasLegsOnPlane) {
+        if (onPlane.length > 0 && (hasLegsOnPlane || allLegs.length === 0)) {
             planeContext = onPlane;
         }
     } else {
-        // Target spans across depth (e.g. a plan diagonal or side member): pick the nearest leg face plane
-        const legs = planeContext.filter(m => isLegMember(m));
-        if (legs.length > 0) {
-            const legDepths = legs.map(l => (l.start[perpIdx] + l.end[perpIdx]) / 2);
-            const nearestDepth = legDepths.reduce((best, d) =>
-                Math.abs(d - target.start[perpIdx]) < Math.abs(best - target.start[perpIdx]) ? d : best
-            , legDepths[0]);
-            activePlaneDepth = nearestDepth;
-            const onNearestPlane = planeContext.filter(
-                m => Math.abs(m.start[perpIdx] - nearestDepth) <= depthTol && Math.abs(m.end[perpIdx] - nearestDepth) <= depthTol
+        if (allLegs.length > 0) {
+            const nearestLeg = allLegs.reduce((best, l) =>
+                Math.abs(depthAtElevation(l, targetMidY, perpIdx) - target.start[perpIdx]) <
+                Math.abs(depthAtElevation(best, targetMidY, perpIdx) - target.start[perpIdx])
+                    ? l
+                    : best
+            , allLegs[0]);
+            const nearestDepthAtMid = depthAtElevation(nearestLeg, targetMidY, perpIdx);
+            activePlaneDepth = nearestDepthAtMid;
+            const matchingLegs = allLegs.filter(
+                l => Math.abs(depthAtElevation(l, targetMidY, perpIdx) - nearestDepthAtMid) <= depthTol
             );
+            const planeDepthAtY = (y: number) => depthAtElevation(nearestLeg, y, perpIdx);
+            const onNearestPlane = planeContext.filter(m => {
+                if (isLegMember(m)) return matchingLegs.includes(m);
+                return (
+                    Math.abs(m.start[perpIdx] - planeDepthAtY(m.start[1])) <= 2.8 &&
+                    Math.abs(m.end[perpIdx] - planeDepthAtY(m.end[1])) <= 2.8
+                );
+            });
             if (onNearestPlane.length > 0) planeContext = onNearestPlane;
         }
     }
 
-    const structuralPlane = planeContext.filter(m => !isAppurtenanceMember(m));
+    const structuralPlane = planeContext.filter(m => {
+        // Keep Pile Legs (multi-node spans like PILE LEG B1-1..B4-1), Risers (RS), and Riser Clamps (CL) on the face
+        if (isPileMember(m)) {
+            const singleNodePile = Boolean(m.sNode && m.fNode && m.sNode === m.fNode) || Math.abs(memberLength(m) - 2.0) < 0.05;
+            return !singleNodePile;
+        }
+        if (isRiserMember(m) || isClampMember(m)) return true;
+        return !isAppurtenanceMember(m);
+    });
     const workingPlane = structuralPlane.length > 0 ? structuralPlane : planeContext.filter(m => !isAnodeMember(m) && !isWeldMember(m));
 
-    const horizontals = workingPlane.filter(m => Math.abs(m.start[1] - m.end[1]) < 1.0);
-    const allFaceElevs = extractDistinctFramingElevations(horizontals);
+    const horizontals = workingPlane.filter(
+        m => !isPileMember(m) && !isRiserMember(m) && !isClampMember(m) && Math.abs(m.start[1] - m.end[1]) < 1.0
+    );
+    let allFaceElevs = extractDistinctFramingElevations(horizontals);
+    if (allFaceElevs.length <= 1) {
+        const braceEndpointAsHorizontals: SketchMember[] = workingPlane
+            .filter(m => !isLegMember(m) && !isPileMember(m) && !isRiserMember(m) && !isClampMember(m))
+            .flatMap(m => [
+                { ...m, start: m.start, end: m.start },
+                { ...m, start: m.end, end: m.end }
+            ]);
+        const fromEndpoints = extractDistinctFramingElevations(braceEndpointAsHorizontals);
+        if (fromEndpoints.length > allFaceElevs.length) {
+            allFaceElevs = fromEndpoints;
+        }
+    }
 
     const primaryElevs = validElevs.length > 0
         ? resolveActiveFramingElevs(horizontals, validElevs, tolerance)
@@ -611,7 +1068,7 @@ export const filterElevationContextForElevations = (
     // Select a multi-bay window of framing elevations around the target so the face truss looks complete
     let displayElevs: number[] = [];
     if (allFaceElevs.length > 0) {
-        if (allFaceElevs.length <= 6) {
+        if (allFaceElevs.length <= 8) {
             displayElevs = [...allFaceElevs];
         } else {
             // Find indices covering [targetMinY, targetMaxY] and include neighbor framing levels above & below
@@ -635,11 +1092,23 @@ export const filterElevationContextForElevations = (
     const clipMinY = minE - bayPad;
     const clipMaxY = maxE + bayPad;
 
-    const out: SketchMember[] = [];
+    // Overall structure Y extent so battered jacket legs can be extrapolated cleanly across [clipMinY, clipMaxY]
+    let structMinY = minE;
+    let structMaxY = maxE;
+    for (const m of context) {
+        if (m.start[1] < structMinY) structMinY = m.start[1];
+        if (m.end[1] < structMinY) structMinY = m.end[1];
+        if (m.start[1] > structMaxY) structMaxY = m.start[1];
+        if (m.end[1] > structMaxY) structMaxY = m.end[1];
+    }
 
-    // 1. Horizontal & diagonal framing braces within [clipMinY, clipMaxY]
+    const out: SketchMember[] = [];
+    const horizIdx: 0 | 2 = axis === "x" ? 0 : 2;
+
+    // 1. Horizontal, diagonal, and VEM vertical framing segments within [clipMinY, clipMaxY]
+    //    (Never skip VEM bay segments here: only full-height LG foundation legs are handled in step 2)
     for (const m of workingPlane) {
-        if (isColumnOrPipeMember(m)) continue;
+        if (isLegMember(m) || isPileMember(m) || isRiserMember(m) || isClampMember(m)) continue;
         const mMinY = Math.min(m.start[1], m.end[1]);
         const mMaxY = Math.max(m.start[1], m.end[1]);
         if (mMinY >= clipMinY - tolerance && mMaxY <= clipMaxY + tolerance) {
@@ -647,19 +1116,22 @@ export const filterElevationContextForElevations = (
         }
     }
 
-    // 2. Vertical / battered legs clipped to [clipMinY, clipMaxY]
+    // 2. Full-height vertical / battered jacket legs clipped to [clipMinY, clipMaxY] (deduplicated per leg ID)
+    const seenElevLegs = new Set<string>();
     for (const m of workingPlane) {
-        if (!isColumnOrPipeMember(m)) continue;
-        const mMinY = Math.min(m.start[1], m.end[1]);
-        const mMaxY = Math.max(m.start[1], m.end[1]);
+        if (!isLegMember(m)) continue;
+        const mMinY = Math.min(m.start[1], m.end[1], structMinY);
+        const mMaxY = Math.max(m.start[1], m.end[1], structMaxY);
         if (mMaxY < clipMinY || mMinY > clipMaxY) continue;
         const y0 = Math.max(mMinY, clipMinY);
         const y1 = Math.min(mMaxY, clipMaxY);
         if (y1 - y0 < 0.2) continue;
         const dy = m.end[1] - m.start[1];
-        const t0 = Math.abs(dy) > 1e-6 ? Math.min(1, Math.max(0, (y0 - m.start[1]) / dy)) : 0;
-        const t1 = Math.abs(dy) > 1e-6 ? Math.min(1, Math.max(0, (y1 - m.start[1]) / dy)) : 1;
-        const legLbl = cleanLegLabel(m.sLeg || m.fLeg || (isLegMember(m) ? m.qid : ""));
+        const t0 = Math.abs(dy) > 1e-6 ? (y0 - m.start[1]) / dy : 0;
+        const t1 = Math.abs(dy) > 1e-6 ? (y1 - m.start[1]) / dy : 1;
+        const legLbl = cleanLegLabel(m.sLeg || m.fLeg || m.qid);
+        if (legLbl && seenElevLegs.has(legLbl)) continue;
+        if (legLbl) seenElevLegs.add(legLbl);
         out.push({
             ...m,
             qid: m.qid,
@@ -672,16 +1144,85 @@ export const filterElevationContextForElevations = (
         });
     }
 
+    // 2b. Pile Legs (PL), Risers (RS), and Riser Clamps (CL) on this face
+    const activeRisers: SketchMember[] = [];
+    for (const m of workingPlane) {
+        if (isPileMember(m)) {
+            const mMinY = Math.min(m.start[1], m.end[1]);
+            const mMaxY = Math.max(m.start[1], m.end[1]);
+            if (mMaxY < clipMinY || mMinY > clipMaxY) continue;
+            out.push({ ...m });
+        } else if (isRiserMember(m)) {
+            const mMinY = Math.min(m.start[1], m.end[1]);
+            const mMaxY = Math.max(m.start[1], m.end[1]);
+            if (mMaxY < clipMinY || mMinY > clipMaxY) continue;
+            const y0 = Math.max(mMinY, clipMinY);
+            const y1 = Math.min(mMaxY, clipMaxY);
+            if (y1 - y0 < 0.2) continue;
+            // Match computeRiserOffsetEndpoints in Structural3DViewer: keep horizontal position fixed to topVec
+            const topVec = m.start[1] >= m.end[1] ? m.start : m.end;
+            const botVec = m.start[1] >= m.end[1] ? m.end : m.start;
+            const alignedBot: Vec3 = [...botVec] as Vec3;
+            alignedBot[horizIdx] = topVec[horizIdx];
+            const dy = alignedBot[1] - topVec[1];
+            const t0 = Math.abs(dy) > 1e-6 ? Math.min(1, Math.max(0, (y1 - topVec[1]) / dy)) : 0;
+            const t1 = Math.abs(dy) > 1e-6 ? Math.min(1, Math.max(0, (y0 - topVec[1]) / dy)) : 1;
+            const riserMem: SketchMember = {
+                ...m,
+                start: lerp3(topVec, alignedBot, t0),
+                end: lerp3(topVec, alignedBot, t1)
+            };
+            activeRisers.push(riserMem);
+            out.push(riserMem);
+        }
+    }
+    for (const m of workingPlane) {
+        if (!isClampMember(m)) continue;
+        const midY = (m.start[1] + m.end[1]) / 2;
+        if (midY < clipMinY - tolerance || midY > clipMaxY + tolerance) continue;
+        // Snap riser clamp horizontally to its matching parent riser if present (e.g. RIS-1-SUPP-29M -> R1)
+        const rMatch = (m.qid || "").toUpperCase().match(/RIS[-_]?(\d+)/);
+        let parentRiser: SketchMember | undefined;
+        if (rMatch) {
+            const rNum = rMatch[1];
+            parentRiser = activeRisers.find(r => new RegExp(`^(?:R|RIS|RISER)[-_]?0*${rNum}\\b`, "i").test(r.qid || ""));
+        }
+        if (parentRiser) {
+            const pHoriz = parentRiser.start[horizIdx];
+            const pDepth = (parentRiser.start[perpIdx] + parentRiser.end[perpIdx]) / 2;
+            const s: Vec3 = [0, midY + 0.2, 0];
+            const e: Vec3 = [0, midY - 0.2, 0];
+            s[horizIdx] = pHoriz;
+            e[horizIdx] = pHoriz;
+            s[perpIdx] = pDepth;
+            e[perpIdx] = pDepth;
+            out.push({ ...m, start: s, end: e });
+        } else {
+            out.push({ ...m });
+        }
+    }
+
     // 3. Include Anodes (AN) and Node Welds (WN) on this face & elevation window
     const allCandidates = extraComponents ? [...context, ...extraComponents] : context;
     const attachedItems = resolveAndAttachAnodesAndWelds(
         out,
         allCandidates,
         (c, host) => {
+            if (hasStructuralOnFace && activeFaceName) {
+                const { sLeg, fLeg, compFace } = getMemberLegEndpoints(c);
+                const hasOwnFaceMeta = Boolean(compFace || sLeg || fLeg);
+                if (hasOwnFaceMeta && !isMemberOnFace(c, activeFaceName, faces) && !host) {
+                    return false;
+                }
+            }
             if (host) {
                 const hMinY = Math.min(host.start[1], host.end[1]);
                 const hMaxY = Math.max(host.start[1], host.end[1]);
                 return hMaxY >= clipMinY - tolerance && hMinY <= clipMaxY + tolerance;
+            }
+            if (hasStructuralOnFace && activeFaceName && isMemberOnFace(c, activeFaceName, faces)) {
+                const midY = (c.start[1] + c.end[1]) / 2;
+                return midY >= clipMinY - tolerance && midY <= clipMaxY + tolerance;
             }
             const midY = (c.start[1] + c.end[1]) / 2;
             const midDepth = (c.start[perpIdx] + c.end[perpIdx]) / 2;
@@ -703,11 +1244,33 @@ export const lerp3 = (a: Vec3, b: Vec3, t: number): Vec3 => [
     a[2] + (b[2] - a[2]) * t
 ];
 
-/** Pick the horizontal axis that shows the target member best in elevation */
-export const chooseElevationAxis = (m: SketchMember): "x" | "z" => {
+/** Pick the horizontal axis that shows the target member's 3D face best in elevation */
+export const chooseElevationAxis = (m: SketchMember, context?: SketchMember[]): "x" | "z" => {
     const dx = Math.abs(m.end[0] - m.start[0]);
     const dz = Math.abs(m.end[2] - m.start[2]);
-    return dz > dx ? "z" : "x";
+    const baseAxis: "x" | "z" = dz > dx ? "z" : "x";
+
+    if (context && context.length > 0) {
+        const faces = extractPlatformFaces(context);
+        const faceName = resolveFaceSubtitle(m, context, baseAxis);
+        if (faceName) {
+            const faceLegs = context.filter(l => isLegMember(l) && isMemberOnFace(l, faceName, faces));
+            const pool = faceLegs.length >= 2
+                ? faceLegs
+                : context.filter(c => !isPointMember(c) && !isAppurtenanceMember(c) && isMemberOnFace(c, faceName, faces));
+            if (pool.length > 0) {
+                const xs = pool.flatMap(p => [p.start[0], p.end[0]]);
+                const zs = pool.flatMap(p => [p.start[2], p.end[2]]);
+                const xSpan = Math.max(...xs) - Math.min(...xs);
+                const zSpan = Math.max(...zs) - Math.min(...zs);
+                if (xSpan > 0.5 || zSpan > 0.5) {
+                    return xSpan >= zSpan ? "x" : "z";
+                }
+            }
+        }
+    }
+
+    return baseAxis;
 };
 
 type Pt2 = [number, number];
@@ -751,7 +1314,8 @@ const makeView = (
     padLeft = 0,
     padRight = 0,
     padTop = 0,
-    padBottom = 0
+    padBottom = 0,
+    flipU = false
 ): View => {
     const pad = 3.5;
     const inner: Box = {
@@ -766,7 +1330,9 @@ const makeView = (
     const offX = inner.x + (inner.w - du * scale) / 2;
     const offY = inner.y + (inner.h - dv * scale) / 2;
     const toPage = (u: number, v: number): Pt2 => {
-        const px = offX + (u - bounds.minU) * scale;
+        const px = flipU
+            ? offX + (bounds.maxU - u) * scale
+            : offX + (u - bounds.minU) * scale;
         const py = flipV
             ? offY + (bounds.maxV - v) * scale
             : offY + (v - bounds.minV) * scale;
@@ -866,7 +1432,7 @@ const drawShadedTube = (
     x2: number,
     y2: number,
     radiusMm: number,
-    variant: "silver" | "red" | "amber"
+    variant: "silver" | "red" | "amber" | "gold" | "charcoal"
 ) => {
     const dx = x2 - x1;
     const dy = y2 - y1;
@@ -913,6 +1479,49 @@ const drawShadedTube = (
         doc.setDrawColor(248, 250, 253);
         doc.setLineWidth(w * 0.14);
         doc.line(x1 + nx * off3, y1 + ny * off3, x2 + nx * off3, y2 + ny * off3);
+    } else if (variant === "gold") {
+        // Pile Leg metallic yellow-gold cylinder (matches 3D viewer PileLeg "#facc15" / "#ca8a04")
+        doc.setDrawColor(133, 77, 14);
+        doc.setLineWidth(w);
+        doc.line(x1, y1, x2, y2);
+
+        doc.setDrawColor(180, 118, 14);
+        doc.setLineWidth(w * 0.80);
+        doc.line(x1, y1, x2, y2);
+
+        const off1 = radiusMm * 0.12;
+        doc.setDrawColor(218, 158, 20);
+        doc.setLineWidth(w * 0.56);
+        doc.line(x1 + nx * off1, y1 + ny * off1, x2 + nx * off1, y2 + ny * off1);
+
+        const off2 = radiusMm * 0.22;
+        doc.setDrawColor(250, 204, 21);
+        doc.setLineWidth(w * 0.34);
+        doc.line(x1 + nx * off2, y1 + ny * off2, x2 + nx * off2, y2 + ny * off2);
+
+        const off3 = radiusMm * 0.26;
+        doc.setDrawColor(254, 240, 138);
+        doc.setLineWidth(w * 0.14);
+        doc.line(x1 + nx * off3, y1 + ny * off3, x2 + nx * off3, y2 + ny * off3);
+    } else if (variant === "charcoal") {
+        // Riser dark slate/black pipe (matches 3D viewer Riser "#1e293b" / "#334155")
+        doc.setDrawColor(15, 23, 42);
+        doc.setLineWidth(w);
+        doc.line(x1, y1, x2, y2);
+
+        doc.setDrawColor(30, 41, 59);
+        doc.setLineWidth(w * 0.78);
+        doc.line(x1, y1, x2, y2);
+
+        const off1 = radiusMm * 0.14;
+        doc.setDrawColor(51, 65, 85);
+        doc.setLineWidth(w * 0.48);
+        doc.line(x1 + nx * off1, y1 + ny * off1, x2 + nx * off1, y2 + ny * off1);
+
+        const off2 = radiusMm * 0.22;
+        doc.setDrawColor(100, 116, 139);
+        doc.setLineWidth(w * 0.20);
+        doc.line(x1 + nx * off2, y1 + ny * off2, x2 + nx * off2, y2 + ny * off2);
     } else if (variant === "amber") {
         // 1. Dark burnt-orange outer edge
         doc.setDrawColor(164, 58, 8);
@@ -975,9 +1584,8 @@ const drawShadedTube = (
 };
 
 /**
- * Draws a compact, stepped coaxial Node Weld (`WN` / `WP`) collar ring at (cx, cy) along (ux, uy).
- * Sized with a short axial band (`halfLenMm` ~ 0.55mm) and distinctly wider diameter (`1.68x` pipe radius)
- * plus end-flange rings and a center circumferential weld seam so it is visually distinct from HOM tubes and Anodes.
+ * Draws a small, simple Node Weld (`WN` / `WP`) ring band at (cx, cy) along (ux, uy).
+ * Kept compact and clean (no perpendicular flange or grid lines) so dense framing bays stay easy to read.
  */
 const drawJointCollar = (
     doc: jsPDF,
@@ -986,10 +1594,10 @@ const drawJointCollar = (
     ux: number,
     uy: number,
     radiusMm: number,
-    halfLenMm = 0.55,
+    halfLenMm = 0.20,
     variant: "silver" | "red" | "amber" = "silver"
 ) => {
-    const collarR = Math.max(radiusMm * 1.65, radiusMm + 0.26);
+    const collarR = Math.max(radiusMm * 1.16, radiusMm + 0.07);
     const x1 = cx - ux * halfLenMm;
     const y1 = cy - uy * halfLenMm;
     const x2 = cx + ux * halfLenMm;
@@ -997,44 +1605,23 @@ const drawJointCollar = (
 
     (doc as any).setLineCap("butt");
     if (variant === "silver") {
-        // Distinct dark blue-slate steel collar sleeve
-        doc.setDrawColor(45, 62, 88);
+        doc.setDrawColor(59, 115, 185);
         doc.setLineWidth(collarR * 2);
         doc.line(x1, y1, x2, y2);
-
-        doc.setDrawColor(118, 136, 162);
-        doc.setLineWidth(collarR * 1.56);
-        doc.line(x1, y1, x2, y2);
-
-        doc.setDrawColor(198, 210, 226);
-        doc.setLineWidth(collarR * 0.85);
+    } else if (variant === "amber") {
+        doc.setDrawColor(234, 88, 12);
+        doc.setLineWidth(collarR * 2);
         doc.line(x1, y1, x2, y2);
     } else {
-        drawShadedTube(doc, x1, y1, x2, y2, collarR, variant);
+        doc.setDrawColor(212, 22, 22);
+        doc.setLineWidth(collarR * 2);
+        doc.line(x1, y1, x2, y2);
     }
-
-    // Perpendicular end-ring flanges + center weld bead seam
-    const nx = -uy * collarR;
-    const ny = ux * collarR;
-    const ringColor: RGB = variant === "red"
-        ? [125, 10, 10]
-        : variant === "amber"
-            ? [146, 48, 6]
-            : [35, 50, 74];
-    doc.setDrawColor(...ringColor);
-    doc.setLineWidth(0.16);
-    doc.line(x1 - nx, y1 - ny, x1 + nx, y1 + ny);
-    doc.line(x2 - nx, y2 - ny, x2 + nx, y2 + ny);
-
-    // Center circumferential weld bead line
-    doc.setDrawColor(...(variant === "silver" ? ([59, 115, 185] as RGB) : ringColor));
-    doc.setLineWidth(0.14);
-    doc.line(cx - nx * 0.95, cy - ny * 0.95, cx + nx * 0.95, cy + ny * 0.95);
 };
 
 /**
  * Draws a sacrificial Standoff Anode (`AN` / `BAN...`) attached to a member at (cx, cy) along (ux, uy).
- * Renders two perpendicular standoff brackets offsetting a rectangular sacrificial anode bar from the pipe wall
+ * Renders two perpendicular standoff brackets offsetting a compact sacrificial anode bar from the pipe wall
  * in bright cyan-zinc (or amber/red when anomalous or targeted) so it is clearly distinguishable from HOM members and node welds.
  */
 const drawAnodeSymbol = (
@@ -1043,7 +1630,7 @@ const drawAnodeSymbol = (
     cy: number,
     ux: number,
     uy: number,
-    hostRadiusMm = 0.44,
+    hostRadiusMm = 0.36,
     variant: "cyan" | "amber" | "red" = "cyan",
     label?: string
 ) => {
@@ -1055,9 +1642,9 @@ const drawAnodeSymbol = (
         ny = -ny;
     }
 
-    const barHalfLen = 1.12;
-    const barRadius = 0.30;
-    const standoffDist = hostRadiusMm + 0.68;
+    const barHalfLen = 0.78;
+    const barRadius = 0.22;
+    const standoffDist = hostRadiusMm + 0.44;
 
     // 1. Two perpendicular standoff legs/straps connecting pipe wall to anode bar
     const legOffsets = [-barHalfLen * 0.58, barHalfLen * 0.58];
@@ -1123,7 +1710,8 @@ const drawAnodeSymbol = (
 };
 
 /**
- * Draws a 3D vertical cylindrical leg can at (cx, cy) for the 3D Framing Plan view.
+ * Draws a compact top-view circular leg node / can at (cx, cy) for the 3D Framing Plan view.
+ * Viewed straight down from the top (no foreshortened ellipse or vertical drop wall).
  */
 const drawPlanLegCan = (
     doc: jsPDF,
@@ -1132,13 +1720,10 @@ const drawPlanLegCan = (
     rMm: number,
     variant: "silver" | "red" | "amber" = "silver"
 ) => {
-    const dropH = rMm * 1.25;
-    const ry = rMm * 0.62; // foreshortened ellipse vertical radius
-
-    // 1. Bottom rounded cap of vertical cylinder
+    // 1. Outer circular pipe wall edge (top view)
     if (variant === "silver") {
-        doc.setFillColor(115, 123, 135);
-        doc.setDrawColor(80, 88, 100);
+        doc.setFillColor(115, 125, 138);
+        doc.setDrawColor(72, 82, 96);
     } else if (variant === "amber") {
         doc.setFillColor(194, 65, 12);
         doc.setDrawColor(146, 48, 6);
@@ -1147,68 +1732,41 @@ const drawPlanLegCan = (
         doc.setDrawColor(135, 12, 12);
     }
     doc.setLineWidth(0.16);
-    doc.ellipse(cx, cy + dropH, rMm, ry, "FD");
+    doc.circle(cx, cy, rMm, "FD");
 
-    // 2. Vertical cylinder wall with horizontal left-to-right metallic shading bands
-    const strips = 9;
-    for (let i = 0; i < strips; i++) {
-        const f0 = i / strips;
-        const f1 = (i + 1) / strips;
-        const sx = cx - rMm + f0 * (2 * rMm);
-        const sw = (f1 - f0) * (2 * rMm) + 0.08;
-        // Highlight peaks around 32% from the left
-        const distFromHighlight = Math.abs((f0 + f1) / 2 - 0.32);
-        const shade = Math.max(0, 1 - distFromHighlight * 1.75);
-        if (variant === "silver") {
-            const c = Math.round(108 + shade * 128);
-            doc.setFillColor(c, Math.min(255, c + 5), Math.min(255, c + 12));
-        } else if (variant === "amber") {
-            const r = Math.round(190 + shade * 64);
-            const g = Math.round(72 + shade * 115);
-            const b = Math.round(12 + shade * 85);
-            doc.setFillColor(r, g, b);
-        } else {
-            const r = Math.round(160 + shade * 92);
-            const gb = Math.round(18 + shade * 95);
-            doc.setFillColor(r, gb, gb);
-        }
-        doc.rect(sx, cy, sw, dropH, "F");
-    }
-
-    // Side edges of cylinder wall
-    const edgeColor: RGB = variant === "silver"
-        ? [80, 88, 100]
-        : variant === "amber"
-            ? [146, 48, 6]
-            : [135, 12, 12];
-    doc.setDrawColor(...edgeColor);
-    doc.setLineWidth(0.16);
-    doc.line(cx - rMm, cy, cx - rMm, cy + dropH);
-    doc.line(cx + rMm, cy, cx + rMm, cy + dropH);
-
-    // 3. Top circular/elliptical cap
+    // 2. Metallic pipe wall bevel ring
     if (variant === "silver") {
-        doc.setFillColor(204, 210, 220);
-        doc.setDrawColor(90, 98, 112);
+        doc.setFillColor(166, 176, 190);
     } else if (variant === "amber") {
-        doc.setFillColor(249, 115, 22);
-        doc.setDrawColor(154, 52, 18);
+        doc.setFillColor(234, 88, 12);
     } else {
-        doc.setFillColor(242, 65, 65);
-        doc.setDrawColor(140, 14, 14);
+        doc.setFillColor(218, 38, 38);
     }
-    doc.setLineWidth(0.18);
-    doc.ellipse(cx, cy, rMm, ry, "FD");
+    doc.circle(cx, cy, rMm * 0.82, "F");
 
-    // Subtle inner specular highlight on top cap
+    // 3. Top rim highlight (slightly shifted toward upper-left light source)
     if (variant === "silver") {
-        doc.setFillColor(232, 237, 244);
+        doc.setFillColor(212, 220, 230);
+    } else if (variant === "amber") {
+        doc.setFillColor(251, 146, 60);
+    } else {
+        doc.setFillColor(248, 95, 95);
+    }
+    doc.circle(cx - rMm * 0.06, cy - rMm * 0.06, rMm * 0.65, "F");
+
+    // 4. Inner circular bore / top cap center
+    if (variant === "silver") {
+        doc.setFillColor(238, 242, 247);
+        doc.setDrawColor(128, 138, 152);
     } else if (variant === "amber") {
         doc.setFillColor(254, 215, 170);
+        doc.setDrawColor(180, 83, 9);
     } else {
-        doc.setFillColor(255, 145, 145);
+        doc.setFillColor(254, 202, 202);
+        doc.setDrawColor(153, 27, 27);
     }
-    doc.ellipse(cx - rMm * 0.18, cy - ry * 0.15, rMm * 0.55, ry * 0.50, "F");
+    doc.setLineWidth(0.10);
+    doc.circle(cx, cy, rMm * 0.45, "FD");
 };
 
 /**
@@ -1492,35 +2050,125 @@ const drawAnomalyCallouts = (
 };
 
 /**
- * Draws a 4-point compass rose in the bottom-left corner of the Plan View.
+ * Resolves the Platform North direction angle (in radians, where 0 = UP, +π/2 = RIGHT, π = DOWN, -π/2 = LEFT)
+ * from the Platform Spec Details (`nleg_t1` First Leg, `nleg_t2` Last Leg, `north_side`, `north_angle`)
+ * relative to the plotted leg coordinates in the 3D Framing Plan.
  */
-const drawCompassRose = (doc: jsPDF, cx: number, cy: number, r = 2.6) => {
+export const resolvePlatformNorthAngleRad = (
+    spec: PlatformNorthSpec | null | undefined,
+    legCans: { label: string; px: number; py: number }[]
+): number => {
+    const parseSideKeyword = (sideRaw?: any): number | null => {
+        const s = String(sideRaw ?? "").trim().toUpperCase();
+        if (!s) return null;
+        if (s === "LEFT" || s === "WEST" || s === "W") return -Math.PI / 2;
+        if (s === "RIGHT" || s === "EAST" || s === "E") return Math.PI / 2;
+        if (s === "BOTTOM" || s === "DOWN" || s === "SOUTH" || s === "S") return Math.PI;
+        if (s === "TOP" || s === "UP" || s === "NORTH" || s === "N") return 0;
+        return null;
+    };
+
+    const snapCardinalIfClose = (vx: number, vy: number): number => {
+        if (Math.abs(vx) > Math.abs(vy) * 2.2) return vx >= 0 ? Math.PI / 2 : -Math.PI / 2;
+        if (Math.abs(vy) > Math.abs(vx) * 2.2) return vy >= 0 ? Math.PI : 0;
+        return Math.atan2(vx, -vy);
+    };
+
+    if (spec && legCans.length >= 2) {
+        const cx = legCans.reduce((acc, c) => acc + c.px, 0) / legCans.length;
+        const cy = legCans.reduce((acc, c) => acc + c.py, 0) / legCans.length;
+
+        const leg1 = cleanLegLabel(spec.nleg_t1 || "");
+        const leg2 = cleanLegLabel(spec.nleg_t2 || "");
+        const can1 = leg1 ? legCans.find(c => c.label.toUpperCase() === leg1) : undefined;
+        const can2 = leg2 ? legCans.find(c => c.label.toUpperCase() === leg2) : undefined;
+
+        if (can1 && can2 && can1 !== can2) {
+            const mx = (can1.px + can2.px) / 2;
+            const my = (can1.py + can2.py) / 2;
+            const vx = mx - cx;
+            const vy = my - cy;
+            // Same edge / side of the platform (midpoint is offset from the platform centroid)
+            if (Math.hypot(vx, vy) > 1.5) {
+                return snapCardinalIfClose(vx, vy);
+            }
+            // Diagonal pair (e.g. auto-populated firstLeg = leg_t1 and lastLeg = leg_tN):
+            // check explicit north_side keyword first, otherwise use the row containing First Leg (nleg_t1)
+            const kw = parseSideKeyword(spec.north_side);
+            if (kw !== null) return kw;
+            const rowLegs = legCans.filter(c => Math.abs(c.py - can1.py) < 2.5);
+            if (rowLegs.length >= 2) {
+                const rmy = rowLegs.reduce((acc, c) => acc + c.py, 0) / rowLegs.length;
+                if (Math.abs(rmy - cy) > 1.0) return rmy <= cy ? 0 : Math.PI;
+            }
+        } else if (can1) {
+            const kw = parseSideKeyword(spec.north_side);
+            if (kw !== null) return kw;
+            const rowLegs = legCans.filter(c => Math.abs(c.py - can1.py) < 2.5);
+            if (rowLegs.length >= 2) {
+                const rmy = rowLegs.reduce((acc, c) => acc + c.py, 0) / rowLegs.length;
+                if (Math.abs(rmy - cy) > 1.0) return rmy <= cy ? 0 : Math.PI;
+            }
+        }
+    }
+
+    if (spec) {
+        const kw = parseSideKeyword(spec.north_side);
+        if (kw !== null) return kw;
+        const ang = Number(spec.north_angle);
+        if (spec.north_angle !== null && spec.north_angle !== undefined && String(spec.north_angle).trim() !== "" && Number.isFinite(ang)) {
+            return (ang * Math.PI) / 180;
+        }
+    }
+
+    return 0;
+};
+
+/**
+ * Draws a 4-point compass rose in the bottom-left corner of the Plan View,
+ * oriented according to the Platform North Side (`northAngleRad`, where 0 = North Up).
+ */
+const drawCompassRose = (doc: jsPDF, cx: number, cy: number, r = 2.6, northAngleRad = 0) => {
     const ri = r * 0.34;
     // Outer ring
     doc.setDrawColor(180, 190, 205);
     doc.setLineWidth(0.12);
     doc.circle(cx, cy, r * 0.82, "S");
 
-    // North & South triangles
-    doc.setFillColor(...HEADER_BLUE);
-    doc.triangle(cx, cy - r, cx - ri, cy, cx + ri, cy, "F");
-    doc.setFillColor(180, 192, 208);
-    doc.triangle(cx, cy + r, cx - ri, cy, cx + ri, cy, "F");
+    const cardinals: { label: string; offsetRad: number; fill: RGB }[] = [
+        { label: "N", offsetRad: 0, fill: HEADER_BLUE },
+        { label: "E", offsetRad: Math.PI / 2, fill: HEADER_NAVY },
+        { label: "S", offsetRad: Math.PI, fill: [180, 192, 208] },
+        { label: "W", offsetRad: -Math.PI / 2, fill: [205, 214, 226] }
+    ];
 
-    // East & West triangles
-    doc.setFillColor(...HEADER_NAVY);
-    doc.triangle(cx + r, cy, cx, cy - ri, cx, cy + ri, "F");
-    doc.setFillColor(205, 214, 226);
-    doc.triangle(cx - r, cy, cx, cy - ri, cx, cy + ri, "F");
-
-    // N / S / E / W labels
     doc.setFont("helvetica", "bold");
     doc.setFontSize(3.6);
     doc.setTextColor(30, 41, 59);
-    doc.text("N", cx, cy - r - 0.5, { align: "center" });
-    doc.text("S", cx, cy + r + 1.5, { align: "center" });
-    doc.text("W", cx - r - 1.1, cy + 0.45, { align: "center" });
-    doc.text("E", cx + r + 1.1, cy + 0.45, { align: "center" });
+
+    cardinals.forEach(({ label, offsetRad, fill }) => {
+        const a = northAngleRad + offsetRad;
+        const ux = Math.sin(a);
+        const uy = -Math.cos(a);
+        const px = -uy; // perpendicular right
+        const py = ux;
+
+        const tipX = cx + ux * r;
+        const tipY = cy + uy * r;
+        const b1x = cx - px * ri;
+        const b1y = cy - py * ri;
+        const b2x = cx + px * ri;
+        const b2y = cy + py * ri;
+
+        doc.setFillColor(...fill);
+        doc.triangle(tipX, tipY, b1x, b1y, b2x, b2y, "F");
+
+        const lblDist = r + 1.15;
+        const lx = cx + ux * lblDist;
+        const ly = cy + uy * lblDist + 0.45;
+        doc.text(label, lx, ly, { align: "center" });
+    });
+
     doc.setTextColor(0, 0, 0);
 };
 
@@ -1574,25 +2222,115 @@ const deriveElevs = (target: SketchMember, flags: DebrisFlag[], relevantElevatio
     return elevs;
 };
 
-/** Resolve a clean Face subtitle (e.g. "FACE A1-B1") for a member in the 3D Face View */
+/**
+ * Resolves the 3D component Face name (e.g. "ROW A", "ROW B", "ROW 1", "ROW 2") for a member
+ * in the 3D Face View using the same face filter conventions as `Structural3DViewer.tsx`.
+ */
 export const resolveFaceSubtitle = (
     target: SketchMember,
     context: SketchMember[],
-    axis: "x" | "z"
+    axis: "x" | "z",
+    allMembers?: SketchMember[]
 ): string => {
-    const sLeg = cleanLegLabel(target.sLeg);
-    const fLeg = cleanLegLabel(target.fLeg);
-    if (sLeg && fLeg && sLeg !== fLeg) return `FACE ${sLeg}-${fLeg}`;
+    const availableFaces = extractAvailableFaceNames(context, allMembers);
+    const faces = extractPlatformFaces(context, allMembers);
+    const pool = allMembers && allMembers.length > 0 ? allMembers : context;
+    const structuralPool = pool.filter(m => !isAnodeMember(m) && !isWeldMember(m) && !isPointMember(m) && !isAppurtenanceMember(m));
 
-    // Check legs on the same elevation face plane
-    const perpIdx = axis === "x" ? 2 : 0;
-    const horizIdx = axis === "x" ? 0 : 2;
+    const resolveFromMember = (m: SketchMember): string | null => {
+        const { sLeg, fLeg, compFace } = getMemberLegEndpoints(m);
+
+        // 1. Explicit component `face` metadata (e.g. "ROW A", "ROW 1")
+        if (compFace && !/^(N\/A|NA|NONE|-)$/i.test(compFace)) {
+            const firstFace = compFace.split(",")[0].trim();
+            if (firstFace) return matchCanonicalFaceName(firstFace, availableFaces);
+        }
+
+        // 2. Derive from sLeg and fLeg (matching Structural3DViewer row letter / column number rules)
+        if (sLeg && fLeg && sLeg !== fLeg) {
+            const sMatch = sLeg.match(/^([A-Z]+)(\d+)$/i);
+            const fMatch = fLeg.match(/^([A-Z]+)(\d+)$/i);
+            if (sMatch && fMatch) {
+                const sRow = sMatch[1].toUpperCase();
+                const fRow = fMatch[1].toUpperCase();
+                const sCol = sMatch[2];
+                const fCol = fMatch[2];
+
+                if (sRow === fRow) {
+                    return matchCanonicalFaceName(`ROW ${sRow}`, availableFaces);
+                }
+                if (sCol === fCol) {
+                    return matchCanonicalFaceName(`ROW ${sCol}`, availableFaces);
+                }
+
+                // Diagonal across both row and column (e.g. plan X-brace A2-B1):
+                // pick the candidate face from its endpoint legs that has the richest elevation truss in context
+                const candidates = [
+                    matchCanonicalFaceName(`ROW ${sCol}`, availableFaces),
+                    matchCanonicalFaceName(`ROW ${fCol}`, availableFaces),
+                    matchCanonicalFaceName(`ROW ${sRow}`, availableFaces),
+                    matchCanonicalFaceName(`ROW ${fRow}`, availableFaces)
+                ];
+                // Prefer column faces when axis === "z", row faces when axis === "x" as tie-breaker
+                const ordered = axis === "x"
+                    ? [candidates[2], candidates[3], candidates[0], candidates[1]]
+                    : [candidates[0], candidates[1], candidates[2], candidates[3]];
+                let bestFace = ordered[0];
+                let bestCount = -1;
+                for (const cand of ordered) {
+                    const count = structuralPool.filter(sm => !isLegMember(sm) && isMemberOnFace(sm, cand, faces)).length;
+                    if (count > bestCount) {
+                        bestCount = count;
+                        bestFace = cand;
+                    }
+                }
+                return bestFace;
+            }
+
+            // Check DB platform_faces (face_from, face_to)
+            const dbFace = faces.find((f: any) => {
+                const from = String(f?.face_from || "").toUpperCase().trim();
+                const to = String(f?.face_to || "").toUpperCase().trim();
+                return (from === sLeg && to === fLeg) || (from === fLeg && to === sLeg);
+            });
+            if (dbFace?.face) return String(dbFace.face).toUpperCase().trim();
+        } else if (sLeg || fLeg) {
+            const singleLeg = sLeg || fLeg;
+            const mLeg = singleLeg.match(/^([A-Z]+)(\d+)$/i);
+            if (mLeg) {
+                const rowFace = matchCanonicalFaceName(`ROW ${mLeg[1].toUpperCase()}`, availableFaces);
+                const colFace = matchCanonicalFaceName(`ROW ${mLeg[2]}`, availableFaces);
+                const rowCount = structuralPool.filter(sm => !isLegMember(sm) && isMemberOnFace(sm, rowFace, faces)).length;
+                const colCount = structuralPool.filter(sm => !isLegMember(sm) && isMemberOnFace(sm, colFace, faces)).length;
+                if (rowCount !== colCount) {
+                    return rowCount > colCount ? rowFace : colFace;
+                }
+                return axis === "x" ? rowFace : colFace;
+            }
+        }
+        return null;
+    };
+
+    const direct = resolveFromMember(target);
+    if (direct) return direct;
+
+    // If target is an attached anode (AN), node weld (WN), or point item, check its host structural member
+    const host = findHostStructuralMember(target, structuralPool);
+    if (host) {
+        const fromHost = resolveFromMember(host);
+        if (fromHost) return fromHost;
+    }
+
+    // Fallback: check legs on the same elevation face plane (evaluating battered legs at targetMidY)
+    const perpIdx: 0 | 2 = axis === "x" ? 2 : 0;
+    const horizIdx: 0 | 2 = axis === "x" ? 0 : 2;
+    const targetMidY = (target.start[1] + target.end[1]) / 2;
     const targetDepth = (target.start[perpIdx] + target.end[perpIdx]) / 2;
     const planeLegs = context
-        .filter(m => isLegMember(m) && Math.abs((m.start[perpIdx] + m.end[perpIdx]) / 2 - targetDepth) <= 4.5)
+        .filter(m => isLegMember(m) && Math.abs(depthAtElevation(m, targetMidY, perpIdx) - targetDepth) <= 4.5)
         .map(m => ({
             leg: cleanLegLabel(m.sLeg || m.fLeg || m.qid),
-            u: (m.start[horizIdx] + m.end[horizIdx]) / 2
+            u: depthAtElevation(m, targetMidY, horizIdx)
         }))
         .filter(x => Boolean(x.leg))
         .sort((a, b) => a.u - b.u);
@@ -1602,35 +2340,236 @@ export const resolveFaceSubtitle = (
         if (!uniquePlaneLegs.includes(pl.leg)) uniquePlaneLegs.push(pl.leg);
     }
     if (uniquePlaneLegs.length >= 2) {
-        return `FACE ${uniquePlaneLegs[0]}-${uniquePlaneLegs[uniquePlaneLegs.length - 1]}`;
+        const firstMatch = uniquePlaneLegs[0].match(/^([A-Z]+)(\d+)$/i);
+        const lastMatch = uniquePlaneLegs[uniquePlaneLegs.length - 1].match(/^([A-Z]+)(\d+)$/i);
+        if (firstMatch && lastMatch) {
+            if (firstMatch[1].toUpperCase() === lastMatch[1].toUpperCase()) {
+                return matchCanonicalFaceName(`ROW ${firstMatch[1].toUpperCase()}`, availableFaces);
+            }
+            if (firstMatch[2] === lastMatch[2]) {
+                return matchCanonicalFaceName(`ROW ${firstMatch[2]}`, availableFaces);
+            }
+        }
+        return `ROW ${uniquePlaneLegs[0]}-${uniquePlaneLegs[uniquePlaneLegs.length - 1]}`;
     }
-    if (target.face) {
-        const f = target.face.trim().toUpperCase();
-        return f.startsWith("FACE") || f.startsWith("ROW") ? f : `FACE ${f}`;
+    if (uniquePlaneLegs.length === 1) {
+        const mLeg = uniquePlaneLegs[0].match(/^([A-Z]+)(\d+)$/i);
+        if (mLeg) {
+            return matchCanonicalFaceName(axis === "x" ? `ROW ${mLeg[1].toUpperCase()}` : `ROW ${mLeg[2]}`, availableFaces);
+        }
     }
-    if (sLeg) return `LEG ${sLeg}`;
-    return `AXIS ${axis.toUpperCase()}`;
+    return `ROW ${axis === "x" ? "A" : "1"}`;
 };
 
-/** Find a weld node label near a 3D point (within tolerance) */
-const findWeldNodeNearPoint = (
-    pt: Vec3,
-    members: SketchMember[],
-    tol = 2.2
-): string => {
-    for (const m of members) {
-        const dStart = Math.hypot(m.start[0] - pt[0], m.start[1] - pt[1], m.start[2] - pt[2]);
-        if (dStart <= tol) {
-            const lbl = formatWeldNodeLabel(m.sNode || (/^(WN|WP|ND)\b/i.test(m.qid) ? m.qid : ""));
-            if (lbl) return lbl;
+interface NodeAuthority {
+    tok: string;
+    label: string;
+    primaryFramingCount: number;
+    mainLegColumnCount: number;
+    shortFramingCount: number;
+    secondaryCount: number;
+    minPointWeldOffset: number | null;
+    legs: Set<string>;
+}
+
+const nodeAuthorityCache = new WeakMap<SketchMember[], Map<string, NodeAuthority>>();
+
+const getNodeAuthorityMap = (members: SketchMember[]): Map<string, NodeAuthority> => {
+    const cached = nodeAuthorityCache.get(members);
+    if (cached) return cached;
+
+    const map = new Map<string, NodeAuthority>();
+    const ensure = (raw?: string): NodeAuthority | null => {
+        const tok = normalizeNodeToken(raw);
+        const label = formatWeldNodeLabel(raw);
+        if (!tok || !label) return null;
+        let rec = map.get(tok);
+        if (!rec) {
+            rec = {
+                tok,
+                label,
+                primaryFramingCount: 0,
+                mainLegColumnCount: 0,
+                shortFramingCount: 0,
+                secondaryCount: 0,
+                minPointWeldOffset: null,
+                legs: new Set<string>()
+            };
+            map.set(tok, rec);
         }
-        const dEnd = Math.hypot(m.end[0] - pt[0], m.end[1] - pt[1], m.end[2] - pt[2]);
-        if (dEnd <= tol) {
-            const lbl = formatWeldNodeLabel(m.fNode);
-            if (lbl) return lbl;
+        return rec;
+    };
+
+    for (const m of members) {
+        if (isAnodeMember(m) || isClampMember(m)) continue;
+        const code = (m.code || "").trim().toUpperCase();
+        const qid = (m.qid || "").trim().toUpperCase();
+        const len = memberLength(m);
+
+        if (isWeldMember(m)) {
+            const sTok = normalizeNodeToken(m.sNode);
+            const fTok = normalizeNodeToken(m.fNode);
+            if (!sTok || !fTok || sTok === fTok) {
+                const rec = ensure(m.sNode || m.fNode || (/^(WN|WP|ND|NODE)\b/i.test(m.qid) ? m.qid : ""));
+                if (rec) {
+                    if (m.dist !== null && m.dist !== undefined && Number.isFinite(Number(m.dist))) {
+                        const d = Math.abs(Number(m.dist));
+                        rec.minPointWeldOffset = rec.minPointWeldOffset === null ? d : Math.min(rec.minPointWeldOffset, d);
+                    }
+                    const sL = cleanLegLabel(m.sLeg);
+                    const fL = cleanLegLabel(m.fLeg);
+                    if (sL && (!fL || sL === fL)) rec.legs.add(sL);
+                }
+            }
+            continue;
+        }
+
+        const isPile = isPileOrSkirtComponent(m);
+        const isApp = isAppurtenanceMember(m) || isRiserMember(m);
+        const isSecondary = isPile || isApp;
+        const sL = cleanLegLabel(m.sLeg);
+        const fL = cleanLegLabel(m.fLeg);
+        const isMainCol = !isSecondary && (
+            isLegMember(m) ||
+            ((["VM", "VEM"].includes(code) || /^VEM\b/.test(qid)) && len >= 2.5 && (!sL || !fL || sL === fL))
+        );
+        const isPrimaryBrace = !isSecondary && (isMainCol || len >= 3.2);
+        const isShortBrace = !isSecondary && !isPrimaryBrace && len >= 0.25;
+
+        const addEndpoint = (nodeRaw?: string, legRaw?: string) => {
+            const rec = ensure(nodeRaw);
+            if (!rec) return;
+            if (isSecondary) {
+                rec.secondaryCount++;
+            } else if (isPrimaryBrace) {
+                rec.primaryFramingCount++;
+                if (isMainCol) rec.mainLegColumnCount++;
+                const l = cleanLegLabel(legRaw);
+                if (l) rec.legs.add(l);
+            } else if (isShortBrace) {
+                rec.shortFramingCount++;
+            }
+        };
+
+        addEndpoint(m.sNode, m.sLeg);
+        if (normalizeNodeToken(m.fNode) !== normalizeNodeToken(m.sNode) || !isSecondary) {
+            addEndpoint(m.fNode, m.fLeg);
         }
     }
-    return "";
+
+    nodeAuthorityCache.set(members, map);
+    return map;
+};
+
+/**
+ * Find the authoritative structural node label near a 3D point (within tolerance).
+ * Prioritizes primary jacket structural joint nodes (where bay-spanning framing & jacket legs meet)
+ * over nearby skirt pile sleeves, pile guides, yoke plates, mudmats, standoffs, or appurtenances.
+ */
+export const findWeldNodeNearPoint = (
+    pt: Vec3,
+    members: SketchMember[],
+    tol = 2.2,
+    legHint?: string
+): string => {
+    if (!members || members.length === 0) return "";
+    const authMap = getNodeAuthorityMap(members);
+    const cleanLeg = cleanLegLabel(legHint);
+    const isLegQuery = Boolean(cleanLeg);
+
+    const cands = new Map<string, { tok: string; lbl: string; minDist: number; matchedLeg: boolean }>();
+    const recordCand = (rawNode: string | undefined, dist: number, rawLeg?: string) => {
+        const tok = normalizeNodeToken(rawNode);
+        const lbl = formatWeldNodeLabel(rawNode);
+        if (!tok || !lbl) return;
+        let c = cands.get(tok);
+        if (!c) {
+            c = { tok, lbl, minDist: dist, matchedLeg: false };
+            cands.set(tok, c);
+        } else if (dist < c.minDist) {
+            c.minDist = dist;
+        }
+        if (cleanLeg && cleanLegLabel(rawLeg) === cleanLeg) {
+            c.matchedLeg = true;
+        }
+    };
+
+    for (const m of members) {
+        // Anodes and clamps carry host-member span nodes while sitting mid-span; never treat their symbol ends as node coordinates
+        if (isAnodeMember(m) || isClampMember(m)) continue;
+
+        const dStart = Math.hypot(m.start[0] - pt[0], m.start[1] - pt[1], m.start[2] - pt[2]);
+        const dEnd = Math.hypot(m.end[0] - pt[0], m.end[1] - pt[1], m.end[2] - pt[2]);
+
+        if (isWeldMember(m)) {
+            const sTok = normalizeNodeToken(m.sNode);
+            const fTok = normalizeNodeToken(m.fNode);
+            // Skip short intermediate span-weld symbols whose sNode !== fNode
+            if (sTok && fTok && sTok !== fTok && memberLength(m) < 2.0) continue;
+            if (!sTok || !fTok || sTok === fTok) {
+                if (dStart <= tol) {
+                    recordCand(
+                        m.sNode || m.fNode || (/^(WN|WP|ND|NODE)\b/i.test(m.qid) ? m.qid : ""),
+                        dStart,
+                        m.sLeg || m.fLeg
+                    );
+                }
+                continue;
+            }
+        }
+
+        const isSwappedVert =
+            m.elv1 !== null && m.elv1 !== undefined &&
+            m.elv2 !== null && m.elv2 !== undefined &&
+            Math.abs(m.elv1 - m.elv2) > 1.5 &&
+            Math.abs(m.start[1] - m.elv2) < Math.abs(m.start[1] - m.elv1) - 0.5;
+
+        if (dStart <= tol) {
+            recordCand(isSwappedVert ? m.fNode : m.sNode, dStart, isSwappedVert ? m.fLeg : m.sLeg);
+        }
+        if (dEnd <= tol) {
+            recordCand(isSwappedVert ? m.sNode : m.fNode, dEnd, isSwappedVert ? m.sLeg : m.fLeg);
+        }
+    }
+
+    let bestLabel = "";
+    let bestScore = -Infinity;
+
+    cands.forEach(c => {
+        const auth = authMap.get(c.tok);
+        const primaryFramingCount = auth?.primaryFramingCount ?? 0;
+        const mainLegColumnCount = auth?.mainLegColumnCount ?? 0;
+        const shortFramingCount = auth?.shortFramingCount ?? 0;
+        const secondaryCount = auth?.secondaryCount ?? 0;
+        const minPointWeldOffset = auth?.minPointWeldOffset ?? null;
+
+        const isSecondaryNode =
+            primaryFramingCount === 0 && (
+                secondaryCount > 0 ||
+                (minPointWeldOffset !== null && minPointWeldOffset > 0.35) ||
+                /^[SMCR]\d+$/i.test(c.tok)
+            );
+
+        let score = 0;
+        if (isLegQuery) {
+            score += Math.min(primaryFramingCount, 8) * 20;
+            if (mainLegColumnCount > 0) score += 35;
+            if (c.matchedLeg || auth?.legs.has(cleanLeg)) score += 35;
+            if (isSecondaryNode) score -= 140;
+            score += -c.minDist * 45 + (c.minDist <= 0.35 ? 25 : 0);
+        } else {
+            score += -c.minDist * 90 + (c.minDist <= 0.35 ? 40 : 0);
+            score += Math.min(primaryFramingCount, 4) * 12 + (shortFramingCount > 0 ? 4 : 0);
+            if (isSecondaryNode) score -= 140;
+        }
+
+        if (score > bestScore) {
+            bestScore = score;
+            bestLabel = c.lbl;
+        }
+    });
+
+    return bestLabel;
 };
 
 /**
@@ -1700,10 +2639,20 @@ export const drawElevationView = (
     });
     const bounds = boundsOf(pts);
 
+    // Orient the horizontal axis as viewed from OUTSIDE the jacket face in 3D:
+    //  - axis === "x" at z < -0.5 (e.g. ROW B): camera at -Z looking +Z puts +X (B4) on left, -X (B1) on right
+    //  - axis === "z" at x > +0.5 (e.g. ROW 4): camera at +X looking -X puts +Z (A4) on left, -Z (B4) on right
+    const perpIdx: 0 | 2 = axis === "x" ? 2 : 0;
+    const depthRefPool = structuralInView.filter(m => !isClampMember(m) && !isRiserMember(m));
+    const avgDepth = depthRefPool.length > 0
+        ? depthRefPool.reduce((acc, m) => acc + (m.start[perpIdx] + m.end[perpIdx]) / 2, 0) / depthRefPool.length
+        : (target.start[perpIdx] + target.end[perpIdx]) / 2;
+    const flipU = axis === "x" ? avgDepth < -0.5 : avgDepth > 0.5;
+
     // Reserve left space for "EL (-)25.000 m" + "WN N1" badges, right space for "WN N2" badges, top for "Leg A1"
     const headerH = 8.2;
     const contentBox: Box = { x: box.x, y: box.y + headerH, w: box.w, h: box.h - headerH };
-    const view = makeView(contentBox, bounds, true, 24.5, 13.5, 4.5, 1.5);
+    const view = makeView(contentBox, bounds, true, 24.5, 13.5, 4.5, 1.5, flipU);
 
     const displayElevs = (activeElevs.length > 0 ? activeElevs : elevs)
         .filter(v => v >= bounds.minV - 1.5 && v <= bounds.maxV + 1.5)
@@ -1739,7 +2688,7 @@ export const drawElevationView = (
     // 1. Draw left-side Elevation Datum Lines + black downward triangle + "EL (-)25.000 m"
     const datumStartX = box.x + 2.2;
     displayElevs.forEach(v => {
-        const [minPageX, py] = view.toPage(bounds.minU, v);
+        const [minPageX, py] = view.toPage(flipU ? bounds.maxU : bounds.minU, v);
         const stopX = leftLegCol ? getLegPageXAtElev(leftLegCol.member, v)[0] : minPageX;
 
         // Dashed horizontal datum line from left margin to left leg
@@ -1765,45 +2714,77 @@ export const drawElevationView = (
     const isSameAsTarget = (m: SketchMember) =>
         Boolean(target.qid && m.qid && m.qid.toUpperCase() === target.qid.toUpperCase());
 
-    const braces = structuralInView.filter(m => !isPointMember(m) && !isLegMember(m) && !isSameAsTarget(m));
+    const pileMembers = structuralInView.filter(m => isPileMember(m) && !isSameAsTarget(m));
+    const riserMembers = structuralInView.filter(m => isRiserMember(m) && !isSameAsTarget(m));
+    const clampMembers = structuralInView.filter(m => isClampMember(m) && !isSameAsTarget(m));
+    const braces = structuralInView.filter(
+        m => !isPointMember(m) && !isLegMember(m) && !isPileMember(m) && !isRiserMember(m) && !isClampMember(m) && !isSameAsTarget(m)
+    );
     const diagonals = braces.filter(m => !isHorizontalMember(m));
     const horizontals = braces.filter(m => isHorizontalMember(m));
 
-    // Normal silver diagonals & horizontals first
-    diagonals.filter(m => !m.hasAnomaly).forEach(m => {
+    const tubeRadiusForMember = (m: SketchMember): number => {
+        const len = memberLength(m);
+        if (len < 2.5) return 0.22;
+        if (len < 6.0) return 0.30;
+        return 0.40;
+    };
+
+    // Draw all non-target diagonals & horizontals in silver
+    diagonals.forEach(m => {
         const a = view.toPage(...projectElevation(m.start, axis));
         const b = view.toPage(...projectElevation(m.end, axis));
-        drawShadedTube(doc, a[0], a[1], b[0], b[1], 0.36, "silver");
+        drawShadedTube(doc, a[0], a[1], b[0], b[1], tubeRadiusForMember(m), "silver");
     });
 
-    horizontals.filter(m => !m.hasAnomaly).forEach(m => {
+    horizontals.forEach(m => {
         const a = view.toPage(...projectElevation(m.start, axis));
         const b = view.toPage(...projectElevation(m.end, axis));
-        const rMm = memberLength(m) < 4.0 ? 0.38 : 0.44;
-        drawShadedTube(doc, a[0], a[1], b[0], b[1], rMm, "silver");
+        drawShadedTube(doc, a[0], a[1], b[0], b[1], tubeRadiusForMember(m), "silver");
     });
 
-    // Anomaly-highlighted diagonals & horizontals in vibrant amber-orange on top of normal silver braces
-    diagonals.filter(m => m.hasAnomaly).forEach(m => {
+    // 2a. Draw Pile Legs (PL) in yellow-gold (matching the 3D viewer's yellow PileLeg cylinders)
+    pileMembers.forEach(m => {
         const a = view.toPage(...projectElevation(m.start, axis));
         const b = view.toPage(...projectElevation(m.end, axis));
-        drawShadedTube(doc, a[0], a[1], b[0], b[1], 0.48, "amber");
+        drawShadedTube(doc, a[0], a[1], b[0], b[1], 0.56, "gold");
+        // Top crown collar on pile leg
+        const topPt = a[1] <= b[1] ? a : b;
+        const botPt = a[1] <= b[1] ? b : a;
+        const dx = botPt[0] - topPt[0];
+        const dy = botPt[1] - topPt[1];
+        const len = Math.hypot(dx, dy) || 1;
+        drawJointCollar(doc, topPt[0], topPt[1], dx / len, dy / len, 0.62, 0.28, "amber");
     });
 
-    horizontals.filter(m => m.hasAnomaly).forEach(m => {
-        const a = view.toPage(...projectElevation(m.start, axis));
-        const b = view.toPage(...projectElevation(m.end, axis));
-        drawShadedTube(doc, a[0], a[1], b[0], b[1], 0.54, "amber");
+    // 2b. Non-target Node Weld (`WN` / `WP`) bands in silver (thinned so they never crowd)
+    const weldComps = elevContext.filter(m => isWeldMember(m) && !isSameAsTarget(m));
+    const targetElevMid = view.toPage(...projectElevation(lerp3(drawnTarget.start, drawnTarget.end, 0.5), axis));
+    const placedElevWelds: Pt2[] = [];
+    weldComps.forEach(w => {
+        const a = view.toPage(...projectElevation(w.start, axis));
+        const b = view.toPage(...projectElevation(w.end, axis));
+        const cx = (a[0] + b[0]) / 2;
+        const cy = (a[1] + b[1]) / 2;
+        if (Math.hypot(cx - targetElevMid[0], cy - targetElevMid[1]) < 2.0) return;
+        if (placedElevWelds.some(p => Math.hypot(p[0] - cx, p[1] - cy) < 2.4)) return;
+        placedElevWelds.push([cx, cy]);
+        const dx = b[0] - a[0];
+        const dy = b[1] - a[1];
+        const len = Math.hypot(dx, dy);
+        const ux = len > 1e-4 ? dx / len : 1;
+        const uy = len > 1e-4 ? dy / len : 0;
+        drawJointCollar(doc, cx, cy, ux, uy, 0.28, 0.18, "silver");
     });
 
-    // Draw main vertical/battered legs as resized 3D-shaded cylinders (0.76mm radius)
+    // Draw main vertical/battered legs as 3D-shaded silver cylinders (0.76mm radius)
     legMembers.forEach(m => {
         if (isSameAsTarget(m)) return;
         const a = view.toPage(...projectElevation(m.start, axis));
         const b = view.toPage(...projectElevation(m.end, axis));
-        drawShadedTube(doc, a[0], a[1], b[0], b[1], m.hasAnomaly ? 0.84 : 0.76, m.hasAnomaly ? "amber" : "silver");
+        drawShadedTube(doc, a[0], a[1], b[0], b[1], 0.76, "silver");
 
-        // Compact stepped joint collars at each horizontal framing elevation along the leg
+        // Compact weld ring at each horizontal framing elevation along the leg
         const dx = b[0] - a[0];
         const dy = b[1] - a[1];
         const len = Math.hypot(dx, dy) || 1;
@@ -1811,49 +2792,47 @@ export const drawElevationView = (
         const uy = dy / len;
         displayElevs.forEach(v => {
             const [jx, jy] = getLegPageXAtElev(m, v);
-            drawJointCollar(doc, jx, jy, ux, uy, 0.76, 0.58, "silver");
+            drawJointCollar(doc, jx, jy, ux, uy, 0.68, 0.22, "silver");
         });
     });
 
-    // 2b. Draw Node Weld (`WN` / `WP`) components on the face
-    const weldComps = elevContext.filter(m => isWeldMember(m) && !isSameAsTarget(m));
-    weldComps.forEach(w => {
-        const a = view.toPage(...projectElevation(w.start, axis));
-        const b = view.toPage(...projectElevation(w.end, axis));
+    // 2b-ii. Draw Risers (RS) in dark charcoal/black and Riser Clamps (CL) in yellow-amber (matching the 3D viewer)
+    riserMembers.forEach(m => {
+        const a = view.toPage(...projectElevation(m.start, axis));
+        const b = view.toPage(...projectElevation(m.end, axis));
+        drawShadedTube(doc, a[0], a[1], b[0], b[1], 0.26, "charcoal");
+    });
+    clampMembers.forEach(m => {
+        const a = view.toPage(...projectElevation(m.start, axis));
+        const b = view.toPage(...projectElevation(m.end, axis));
         const cx = (a[0] + b[0]) / 2;
         const cy = (a[1] + b[1]) / 2;
-        const dx = b[0] - a[0];
-        const dy = b[1] - a[1];
-        const len = Math.hypot(dx, dy);
-        const ux = len > 1e-4 ? dx / len : 1;
-        const uy = len > 1e-4 ? dy / len : 0;
-        drawJointCollar(doc, cx, cy, ux, uy, 0.44, 0.52, w.hasAnomaly ? "amber" : "silver");
+        drawJointCollar(doc, cx, cy, 0, 1, 0.36, 0.24, "amber");
     });
 
-    // 2c. Draw Sacrificial Standoff Anodes (`AN` / `BAN...`) on the face
+    // 2c. Draw Sacrificial Standoff Anodes (`AN` / `BAN...`) on the face in cyan (thinned when closely packed)
     const anodeComps = elevContext.filter(m => isAnodeMember(m) && !isSameAsTarget(m));
-    const placedAnodeLabels: Pt2[] = [];
+    const placedElevAnodes: Pt2[] = [];
     anodeComps.forEach(an => {
         const a = view.toPage(...projectElevation(an.start, axis));
         const b = view.toPage(...projectElevation(an.end, axis));
         const cx = (a[0] + b[0]) / 2;
         const cy = (a[1] + b[1]) / 2;
+        if (placedElevAnodes.some(p => Math.hypot(p[0] - cx, p[1] - cy) < 2.8)) return;
+        placedElevAnodes.push([cx, cy]);
         const dx = b[0] - a[0];
         const dy = b[1] - a[1];
         const len = Math.hypot(dx, dy);
         const ux = len > 1e-4 ? dx / len : 1;
         const uy = len > 1e-4 ? dy / len : 0;
-        const canLabel = placedAnodeLabels.every(p => Math.hypot(p[0] - cx, p[1] - cy) > 5.0);
-        if (canLabel && an.qid) placedAnodeLabels.push([cx, cy]);
         drawAnodeSymbol(
             doc,
             cx,
             cy,
             ux,
             uy,
-            0.44,
-            an.hasAnomaly ? "amber" : "cyan",
-            canLabel ? an.qid : undefined
+            0.34,
+            "cyan"
         );
     });
 
@@ -1868,7 +2847,8 @@ export const drawElevationView = (
             const t = Math.abs(dyL) > 1e-6 ? Math.min(1, Math.max(0, (v - col.member.start[1]) / dyL)) : 0.5;
             const p3 = lerp3(col.member.start, col.member.end, t);
             const [jx, jy] = view.toPage(...projectElevation(p3, axis));
-            const text = findWeldNodeNearPoint(p3, nodeSource);
+            if (nodeBadges.some(nb => nb.side === side && Math.abs(nb.jy - jy) < 3.4)) return;
+            const text = findWeldNodeNearPoint(p3, nodeSource, 2.2, col.label);
             if (!text) return;
             doc.setFont("helvetica", "bold");
             doc.setFontSize(4.4);
@@ -1884,18 +2864,8 @@ export const drawElevationView = (
     // 3. Draw Target Member / Component in 3D-shaded bright RED on top of context
     drawTarget3D(doc, view, target, flags, (p) => projectElevation(p, axis), "elevation", drawnTarget, false, placer);
 
-    // 3b. Amber callouts for other anomaly-highlighted members/components (auto-placed, no overlaps)
-    drawAnomalyCallouts(
-        doc,
-        [
-            ...braces.filter(m => m.hasAnomaly),
-            ...anodeComps.filter(m => m.hasAnomaly),
-            ...weldComps.filter(m => m.hasAnomaly)
-        ],
-        p => projectElevation(p, axis),
-        view,
-        placer
-    );
+    // 3b. Anomaly callouts of OTHER members are intentionally not drawn: each page only labels
+    // its own section's anomaly/debris (the red target callout above).
 
     // 4. Draw Top Leg Badges ("Leg A1", "Leg B1") and Side Node Badges (node numbers only, e.g. "378")
     legColsRaw.forEach((col) => {
@@ -1936,7 +2906,8 @@ export const drawPlanView = (
     target: SketchMember,
     flags: DebrisFlag[],
     relevantElevations?: number[],
-    allMembers?: SketchMember[]
+    allMembers?: SketchMember[],
+    platformSpec?: PlatformNorthSpec | null
 ) => {
     const elevs = deriveElevs(target, flags, relevantElevations);
     const planContext = filterPlanContextForElevations(context, elevs, 1.5, allMembers);
@@ -1979,7 +2950,7 @@ export const drawPlanView = (
     const headerH = 8.2;
     const contentBox: Box = { x: box.x, y: box.y + headerH, w: box.w, h: box.h - headerH };
     // Reserve horizontal & vertical margin around the framing rectangle for the corner leg badges
-    const view = makeView(contentBox, bounds, false, 13.5, 13.5, 4.5, 5.5);
+    const view = makeView(contentBox, bounds, false, 13.5, 13.5, 5.5, 6.0);
 
     const isSameAsTarget = (m: SketchMember) =>
         Boolean(target.qid && m.qid && m.qid.toUpperCase() === target.qid.toUpperCase());
@@ -1987,13 +2958,26 @@ export const drawPlanView = (
     const legCans: { label: string; pos3: Vec3; px: number; py: number; isTarget: boolean; hasAnomaly: boolean }[] = [];
     const framingLines: { m: SketchMember; a: Pt2; b: Pt2 }[] = [];
 
+    const hasTrueLegSlices = structuralInPlan.some(
+        m => !isPointMember(m) && isLegMember(m)
+    );
+
     structuralInPlan.forEach(m => {
         if (isPointMember(m)) return;
         const a = view.toPage(...projectPlan(m.start));
         const b = view.toPage(...projectPlan(m.end));
-        if (Math.hypot(a[0] - b[0], a[1] - b[1]) < 0.35) {
+        const isEligibleLegSlice = isLegMember(m) || (
+            !hasTrueLegSlices &&
+            isColumnOrPipeMember(m) &&
+            !isPileOrSkirtComponent(m) &&
+            !isRiserMember(m) &&
+            !isAppurtenanceMember(m)
+        );
+        if (isEligibleLegSlice && Math.hypot(a[0] - b[0], a[1] - b[1]) < 0.35) {
             const lbl = cleanLegLabel(m.sLeg || m.fLeg || m.qid);
-            const existing = legCans.find(c => Math.hypot(c.px - a[0], c.py - a[1]) < 3.5);
+            const existing = legCans.find(
+                c => (lbl && c.label && c.label === lbl) || Math.hypot(c.px - a[0], c.py - a[1]) < 3.5
+            );
             if (!existing) {
                 legCans.push({
                     label: lbl,
@@ -2012,56 +2996,66 @@ export const drawPlanView = (
         }
     });
 
-    // Also infer corner legs from framing member leg metadata if foundation leg stubs weren't present
+    // Fallback only if no leg members were present in context: infer at most ONE leg can per unique leg ID,
+    // picking the outermost primary jacket framing endpoint (ignoring short <=3m pile-guide standoffs when bay framing exists).
     if (legCans.length === 0) {
-        structuralInPlan.forEach(m => {
-            const sLbl = cleanLegLabel(m.sLeg);
-            if (sLbl) {
-                const [px, py] = view.toPage(...projectPlan(m.start));
-                if (!legCans.some(c => Math.hypot(c.px - px, c.py - py) < 3.5)) {
-                    legCans.push({ label: sLbl, pos3: m.start, px, py, isTarget: false, hasAnomaly: false });
-                }
+        const midX = (bounds.minU + bounds.maxU) / 2;
+        const midZ = (bounds.minV + bounds.maxV) / 2;
+        const primaryPlanBraces = structuralInPlan.filter(m => !isPileOrSkirtComponent(m) && memberLength(m) >= 3.2);
+        const legEndpointPool = primaryPlanBraces.length > 0 ? primaryPlanBraces : structuralInPlan;
+        const candidatesByLeg = new Map<string, { pos3: Vec3; px: number; py: number; score: number }>();
+        const considerEndpoint = (lblRaw: string | undefined, pt: Vec3) => {
+            const lbl = cleanLegLabel(lblRaw);
+            if (!lbl) return;
+            const [px, py] = view.toPage(...projectPlan(pt));
+            const score = Math.hypot(pt[0] - midX, pt[2] - midZ);
+            const prev = candidatesByLeg.get(lbl);
+            if (!prev || score > prev.score) {
+                candidatesByLeg.set(lbl, { pos3: pt, px, py, score });
             }
-            const fLbl = cleanLegLabel(m.fLeg);
-            if (fLbl) {
-                const [px, py] = view.toPage(...projectPlan(m.end));
-                if (!legCans.some(c => Math.hypot(c.px - px, c.py - py) < 3.5)) {
-                    legCans.push({ label: fLbl, pos3: m.end, px, py, isTarget: false, hasAnomaly: false });
-                }
+        };
+        legEndpointPool.forEach(m => {
+            considerEndpoint(m.sLeg, m.start);
+            considerEndpoint(m.fLeg, m.end);
+        });
+        candidatesByLeg.forEach((cand, lbl) => {
+            if (!legCans.some(c => c.label === lbl || Math.hypot(c.px - cand.px, c.py - cand.py) < 3.5)) {
+                legCans.push({ label: lbl, pos3: cand.pos3, px: cand.px, py: cand.py, isTarget: false, hasAnomaly: false });
             }
         });
     }
 
-    // 1. Draw resized 3D-shaded framing members (normal silver first, then anomaly-highlighted amber on top)
-    framingLines.filter(f => !f.m.hasAnomaly).forEach(({ m, a, b }) => {
-        const rMm = memberLength(m) < 4.0 ? 0.38 : 0.46;
-        drawShadedTube(doc, a[0], a[1], b[0], b[1], rMm, "silver");
+    const planTubeRadius = (m: SketchMember): number => {
+        const len = memberLength(m);
+        if (len < 2.5) return 0.22;
+        if (len < 6.0) return 0.30;
+        return 0.42;
+    };
+
+    // 1. Draw all non-target 3D-shaded framing members in silver
+    framingLines.forEach(({ m, a, b }) => {
+        drawShadedTube(doc, a[0], a[1], b[0], b[1], planTubeRadius(m), "silver");
     });
 
-    framingLines.filter(f => f.m.hasAnomaly).forEach(({ a, b }) => {
-        drawShadedTube(doc, a[0], a[1], b[0], b[1], 0.56, "amber");
-    });
-
-    // Detect interior X-brace / K-brace center node intersection (away from corner legs)
+    // Detect interior X-brace / K-brace center node intersection (only for primary diagonal braces >= 6m, never short CGF sub-members)
     const centerX = view.inner.x + view.inner.w / 2;
     const centerY = view.inner.y + view.inner.h / 2;
     const interiorJoints: { pos3: Vec3; px: number; py: number; dirX: number; dirY: number }[] = [];
 
-    // Check midpoints of diagonal framing braces that cross near the center of the plan bay
     const allFramingWithTarget = [
         ...framingLines.map(f => f.m),
         ...(isColumnOrPipeMember(target) || isAnodeMember(target) || isWeldMember(target) ? [] : [drawnTarget])
-    ];
+    ].filter(m => memberLength(m) >= 6.0);
     for (let i = 0; i < allFramingWithTarget.length; i++) {
         for (let j = i + 1; j < allFramingWithTarget.length; j++) {
             const m1 = allFramingWithTarget[i];
             const m2 = allFramingWithTarget[j];
             const mid1: Vec3 = lerp3(m1.start, m1.end, 0.5);
             const mid2: Vec3 = lerp3(m2.start, m2.end, 0.5);
-            if (Math.hypot(mid1[0] - mid2[0], mid1[2] - mid2[2]) < 2.2) {
+            if (Math.hypot(mid1[0] - mid2[0], mid1[2] - mid2[2]) < 0.8) {
                 const [px, py] = view.toPage(...projectPlan(mid1));
                 const nearCorner = legCans.some(c => Math.hypot(c.px - px, c.py - py) < 5.0);
-                if (!nearCorner && !interiorJoints.some(ij => Math.hypot(ij.px - px, ij.py - py) < 4.0)) {
+                if (!nearCorner && !interiorJoints.some(ij => Math.hypot(ij.px - px, ij.py - py) < 4.5)) {
                     const a1 = view.toPage(...projectPlan(m1.start));
                     const b1 = view.toPage(...projectPlan(m1.end));
                     const len1 = Math.hypot(b1[0] - a1[0], b1[1] - a1[1]) || 1;
@@ -2077,52 +3071,55 @@ export const drawPlanView = (
         }
     }
 
-    // Draw compact stepped joint collar at interior X-brace intersection
+    // Draw small simple weld ring at primary interior X-brace intersection
     interiorJoints.forEach(ij => {
-        drawJointCollar(doc, ij.px, ij.py, ij.dirX, ij.dirY, 0.48, 0.58, "silver");
+        drawJointCollar(doc, ij.px, ij.py, ij.dirX, ij.dirY, 0.34, 0.20, "silver");
     });
 
-    // 1b. Draw Node Weld (`WN` / `WP`) components on this plan level
+    // 1b. Non-target Node Weld (`WN` / `WP`) bands in silver (thinned so dense CGF bays stay clear)
     const weldComps = planContext.filter(m => isWeldMember(m) && !isSameAsTarget(m));
+    const targetPlanMid = view.toPage(...projectPlan(lerp3(drawnTarget.start, drawnTarget.end, 0.5)));
+    const placedPlanWelds: Pt2[] = [];
     weldComps.forEach(w => {
         const a = view.toPage(...projectPlan(w.start));
         const b = view.toPage(...projectPlan(w.end));
         const cx = (a[0] + b[0]) / 2;
         const cy = (a[1] + b[1]) / 2;
-        // Skip if right on top of a corner leg can center (already labeled by leg badge unless anomalous)
-        if (!w.hasAnomaly && legCans.some(c => Math.hypot(c.px - cx, c.py - cy) < 2.2)) return;
+        if (legCans.some(c => Math.hypot(c.px - cx, c.py - cy) < 2.4)) return;
+        if (Math.hypot(cx - targetPlanMid[0], cy - targetPlanMid[1]) < 2.2) return;
+        if (placedPlanWelds.some(p => Math.hypot(p[0] - cx, p[1] - cy) < 2.6)) return;
+        placedPlanWelds.push([cx, cy]);
         const dx = b[0] - a[0];
         const dy = b[1] - a[1];
         const len = Math.hypot(dx, dy);
         const ux = len > 1e-4 ? dx / len : 1;
         const uy = len > 1e-4 ? dy / len : 0;
-        drawJointCollar(doc, cx, cy, ux, uy, 0.46, 0.54, w.hasAnomaly ? "amber" : "silver");
+        drawJointCollar(doc, cx, cy, ux, uy, 0.28, 0.18, "silver");
     });
 
-    // 1c. Draw Sacrificial Standoff Anodes (`AN` / `BAN...`) on this plan level
+    // 1c. Draw Sacrificial Standoff Anodes (`AN` / `BAN...`) on this plan level in cyan (thinned when closely packed)
     const anodeComps = planContext.filter(m => isAnodeMember(m) && !isSameAsTarget(m));
-    const placedAnodeLabels: Pt2[] = [];
+    const placedPlanAnodes: Pt2[] = [];
     anodeComps.forEach(an => {
         const a = view.toPage(...projectPlan(an.start));
         const b = view.toPage(...projectPlan(an.end));
         const cx = (a[0] + b[0]) / 2;
         const cy = (a[1] + b[1]) / 2;
+        if (placedPlanAnodes.some(p => Math.hypot(p[0] - cx, p[1] - cy) < 2.8)) return;
+        placedPlanAnodes.push([cx, cy]);
         const dx = b[0] - a[0];
         const dy = b[1] - a[1];
         const len = Math.hypot(dx, dy);
         const ux = len > 1e-4 ? dx / len : 1;
         const uy = len > 1e-4 ? dy / len : 0;
-        const canLabel = placedAnodeLabels.every(p => Math.hypot(p[0] - cx, p[1] - cy) > 5.0);
-        if (canLabel && an.qid) placedAnodeLabels.push([cx, cy]);
         drawAnodeSymbol(
             doc,
             cx,
             cy,
             ux,
             uy,
-            0.46,
-            an.hasAnomaly ? "amber" : "cyan",
-            canLabel ? an.qid : undefined
+            0.34,
+            "cyan"
         );
     });
 
@@ -2130,21 +3127,27 @@ export const drawPlanView = (
     const allSource = allMembers || context;
     const placer = createLabelPlacer(view.inner);
     const sortedCans = [...legCans].sort((a, b) => (Math.abs(a.py - b.py) > 4 ? a.py - b.py : a.px - b.px));
+    const minCanX = sortedCans.length > 0 ? Math.min(...sortedCans.map(c => c.px)) : centerX;
+    const maxCanX = sortedCans.length > 0 ? Math.max(...sortedCans.map(c => c.px)) : centerX;
+    const xSpan = maxCanX - minCanX;
     const legBadges = sortedCans.map((can, idx) => {
         const isLeft = can.px <= centerX;
         const isTop = can.py <= centerY;
-        const nodeText = findWeldNodeNearPoint(can.pos3, allSource);
+        const isOuterCol = sortedCans.length <= 4 || xSpan < 8 || Math.abs(can.px - minCanX) < 3.0 || Math.abs(can.px - maxCanX) < 3.0;
+        const nodeText = findWeldNodeNearPoint(can.pos3, allSource, 2.2, can.label);
         const legText = can.label || `L${idx + 1}`;
         doc.setFont("helvetica", "bold");
         doc.setFontSize(4.8);
         const w = Math.max(9.5, doc.getTextWidth(legText) + 3.2);
         const h = nodeText ? 2.85 * 2 + 0.35 : 2.85;
-        const badgeX = can.px + (isLeft ? -8.6 : 8.6);
-        const badgeY = can.py + (isTop ? -1.2 : 1.2);
+        const badgeX = isOuterCol ? can.px + (isLeft ? -8.6 : 8.6) : can.px;
+        const badgeY = isOuterCol ? can.py + (isTop ? -1.2 : 1.2) : can.py + (isTop ? -4.8 : 5.2);
+        const anchorX = isOuterCol ? can.px + (isLeft ? -0.85 : 0.85) : can.px;
+        const anchorY = isOuterCol ? can.py : can.py + (isTop ? -0.85 : 0.85);
         placer.reserve({ x: badgeX - w / 2, y: badgeY - h / 2, w, h });
         return {
-            anchorX: can.px + (isLeft ? -1.4 : 1.4),
-            anchorY: can.py + (isTop ? -0.3 : 0.3),
+            anchorX,
+            anchorY,
             badgeX,
             badgeY,
             legText,
@@ -2158,49 +3161,47 @@ export const drawPlanView = (
         drawTarget3D(doc, view, target, flags, projectPlan, "plan", drawnTarget, false);
     }
 
-    // 3. Draw resized 3D cylindrical corner leg cans (1.65mm radius) on top of framing ends
+    // 3. Draw reduced top-view circular corner leg nodes (0.95mm radius) on top of framing ends
     legCans.forEach(can => {
-        const variant = can.isTarget ? "red" : can.hasAnomaly ? "amber" : "silver";
-        drawPlanLegCan(doc, can.px, can.py, can.isTarget || can.hasAnomaly ? 1.75 : 1.65, variant);
+        const variant = can.isTarget ? "red" : "silver";
+        drawPlanLegCan(doc, can.px, can.py, can.isTarget ? 1.05 : 0.95, variant);
     });
 
     // 4. Draw Red Callout Tag(s) on the target member on top of everything
     drawTarget3D(doc, view, target, flags, projectPlan, "plan", drawnTarget, true, placer);
 
-    // 4b. Amber callouts for other anomaly-highlighted members/components (auto-placed, no overlaps)
-    drawAnomalyCallouts(
-        doc,
-        [
-            ...framingLines.filter(f => f.m.hasAnomaly).map(f => f.m),
-            ...anodeComps.filter(m => m.hasAnomaly),
-            ...weldComps.filter(m => m.hasAnomaly)
-        ],
-        projectPlan,
-        view,
-        placer
-    );
+    // 4b. Anomaly callouts of OTHER members are intentionally not drawn (only this section's own callout).
 
     // 5. Corner Leg badges with node number (e.g. "A2" over "378")
     legBadges.forEach(b => {
         drawLegAndNodeBadge(doc, b.anchorX, b.anchorY, b.badgeX, b.badgeY, b.legText, b.nodeText);
     });
 
-    // 6. Interior node callouts (node number only), only where a real node number is known
+    // 6. Interior node callouts (node number only), only where a real primary X-brace node number is known
+    // and never crowding the target member
     let interiorShown = 0;
     interiorJoints.forEach(ij => {
-        if (interiorShown >= 6) return;
+        if (interiorShown >= 4) return;
+        if (Math.hypot(ij.px - targetPlanMid[0], ij.py - targetPlanMid[1]) < 6.0) return;
         const nodeText = findWeldNodeNearPoint(ij.pos3, allSource);
         if (!nodeText) return;
         doc.setFont("helvetica", "bold");
         doc.setFontSize(4.3);
         const w = Math.max(6.2, doc.getTextWidth(nodeText) + 2.8);
         const [cx, cy] = placer.place(ij.px, ij.py, w, 2.75, Math.PI / 2);
+        if (Math.hypot(cx - ij.px, cy - ij.py) > 9.5) return;
         drawWeldNodeCallout(doc, ij.px, ij.py, cx, cy, nodeText);
         interiorShown++;
     });
 
-    // 7. Draw 4-point Compass Rose in the bottom-left corner
-    drawCompassRose(doc, box.x + 5.2, box.y + box.h - 4.8, 2.3);
+    // 7. Draw 4-point Compass Rose in the bottom-left corner oriented by Platform North Side from Platform Specs
+    const effectivePlatformSpec: PlatformNorthSpec | null =
+        platformSpec ||
+        (allMembers as any)?.platformSpec ||
+        (context as any)?.platformSpec ||
+        null;
+    const northAngleRad = resolvePlatformNorthAngleRad(effectivePlatformSpec, legCans);
+    drawCompassRose(doc, box.x + 5.2, box.y + box.h - 4.8, 2.3, northAngleRad);
 };
 
 function drawTarget3D(
@@ -2227,13 +3228,15 @@ function drawTarget3D(
 
     if (!calloutsOnly) {
         if (isAnodeMember(target)) {
-            drawAnodeSymbol(doc, cx, cy, ux, uy, 0.46, "red");
+            drawAnodeSymbol(doc, cx, cy, ux, uy, 0.36, "red");
         } else if (isWeldMember(target)) {
-            drawJointCollar(doc, cx, cy, ux, uy, 0.50, 0.62, "red");
+            drawJointCollar(doc, cx, cy, ux, uy, 0.42, 0.26, "red");
+        } else if (pointLike && (isLegMember(target) || isColumnOrPipeMember(target))) {
+            drawPlanLegCan(doc, cx, cy, 1.05, "red");
         } else if (pointLike) {
-            drawPlanLegCan(doc, cx, cy, 1.75, "red");
+            drawJointCollar(doc, cx, cy, ux, uy, 0.42, 0.26, "red");
         } else {
-            const targetR = isLegMember(target) ? 0.86 : mode === "plan" ? 0.66 : 0.62;
+            const targetR = isLegMember(target) ? 0.86 : mode === "plan" ? 0.56 : 0.54;
             drawShadedTube(doc, a[0], a[1], b[0], b[1], targetR, "red");
         }
     }
@@ -2273,21 +3276,54 @@ const fmtM = (v: number) => `${Math.round(v * 100) / 100}`;
 
 /**
  * Member detail: the member unrolled along its own axis (start -> end) with a
- * length scale and numbered flags, plus a clock cross-section on the right.
+ * length scale, start/end node & leg names, and numbered flags, plus a clock cross-section on the right.
  */
-export const drawMemberDetail = (doc: jsPDF, box: Box, target: SketchMember, flags: DebrisFlag[]) => {
+export const drawMemberDetail = (
+    doc: jsPDF,
+    box: Box,
+    target: SketchMember,
+    flags: DebrisFlag[],
+    allMembers?: SketchMember[]
+) => {
     const len = memberLength(target);
     const crossW = 46;
     const stripBox: Box = { x: box.x, y: box.y + 5, w: box.w - crossW, h: box.h - 5 };
+
+    // Resolve start/end nodes and legs from target, its host member (for anodes/welds), or nearby 3D nodes
+    const endpoints = getMemberLegEndpoints(target);
+    let rawSNode = formatWeldNodeLabel(target.sNode);
+    let rawFNode = formatWeldNodeLabel(target.fNode);
+    let rawSLeg = cleanLegLabel(endpoints.sLeg);
+    let rawFLeg = cleanLegLabel(endpoints.fLeg);
+
+    if (allMembers && allMembers.length > 0 && (!rawSNode || !rawFNode || !rawSLeg || !rawFLeg)) {
+        const structuralPool = allMembers.filter(m => !isAnodeMember(m) && !isWeldMember(m) && !isPointMember(m));
+        const host = findHostStructuralMember(target, structuralPool);
+        if (host) {
+            const hostEp = getMemberLegEndpoints(host);
+            if (!rawSNode) rawSNode = formatWeldNodeLabel(host.sNode);
+            if (!rawFNode) rawFNode = formatWeldNodeLabel(host.fNode);
+            if (!rawSLeg) rawSLeg = cleanLegLabel(hostEp.sLeg);
+            if (!rawFLeg) rawFLeg = cleanLegLabel(hostEp.fLeg);
+        }
+        if (!rawSNode) rawSNode = findWeldNodeNearPoint(target.start, allMembers, 2.2, rawSLeg);
+        if (!rawFNode) rawFNode = findWeldNodeNearPoint(target.end, allMembers, 2.2, rawFLeg);
+    }
 
     // Show the higher end on the left so "top" reads left to right
     const swap = target.end[1] > target.start[1] + 0.05;
     const left = swap ? target.end : target.start;
     const right = swap ? target.start : target.end;
+    const leftNode = swap ? rawFNode : rawSNode;
+    const rightNode = swap ? rawSNode : rawFNode;
+    const leftLeg = swap ? rawFLeg : rawSLeg;
+    const rightLeg = swap ? rawSLeg : rawFLeg;
     const dispT = (t: number) => (swap ? 1 - t : t);
 
-    const barX0 = stripBox.x + 14;
-    const barX1 = stripBox.x + stripBox.w - 14;
+    const hasEndBadges = Boolean(leftLeg || leftNode || rightLeg || rightNode);
+    const barPadX = hasEndBadges ? 16.5 : 14;
+    const barX0 = stripBox.x + barPadX;
+    const barX1 = stripBox.x + stripBox.w - barPadX;
     const barY = stripBox.y + stripBox.h * 0.55;
     const barH = 5;
 
@@ -2296,6 +3332,14 @@ export const drawMemberDetail = (doc: jsPDF, box: Box, target: SketchMember, fla
     doc.setDrawColor(...BRAND);
     doc.setLineWidth(0.25);
     doc.rect(barX0, barY - barH / 2, barX1 - barX0, barH, "S");
+
+    // Two-tier Leg + Node badges on the left (start) and right (end) ends of the member bar
+    if (leftLeg || leftNode) {
+        drawLegAndNodeBadge(doc, barX0, barY, barX0 - 8.2, barY, leftLeg, leftNode);
+    }
+    if (rightLeg || rightNode) {
+        drawLegAndNodeBadge(doc, barX1, barY, barX1 + 8.2, barY, rightLeg, rightNode);
+    }
 
     // scale ticks along the member
     if (len > 0.05) {
@@ -2313,12 +3357,27 @@ export const drawMemberDetail = (doc: jsPDF, box: Box, target: SketchMember, fla
         doc.setTextColor(0, 0, 0);
     }
 
-    // end labels
+    // end labels (Elevation + Leg + Start/End Node above both ends of the bar)
+    const leftMetaParts = [
+        leftLeg ? `Leg ${leftLeg}` : "",
+        leftNode ? `Node ${leftNode}` : ""
+    ].filter(Boolean);
+    const rightMetaParts = [
+        rightLeg ? `Leg ${rightLeg}` : "",
+        rightNode ? `Node ${rightNode}` : ""
+    ].filter(Boolean);
+    const leftEndLabel = leftMetaParts.length > 0
+        ? `EL ${fmtM(left[1])}m  (${leftMetaParts.join(" / ")})`
+        : `EL ${fmtM(left[1])}m`;
+    const rightEndLabel = rightMetaParts.length > 0
+        ? `(${rightMetaParts.join(" / ")})  EL ${fmtM(right[1])}m`
+        : `EL ${fmtM(right[1])}m`;
+
     doc.setFont("helvetica", "bold");
-    doc.setFontSize(5.8);
+    doc.setFontSize(5.4);
     doc.setTextColor(...BRAND);
-    doc.text(`EL ${fmtM(left[1])}`, barX0 - 1.5, barY - barH / 2 - 1.5, { align: "left" });
-    doc.text(`EL ${fmtM(right[1])}`, barX1 + 1.5, barY - barH / 2 - 1.5, { align: "right" });
+    doc.text(leftEndLabel, barX0, barY - barH / 2 - 1.5, { align: "left" });
+    doc.text(rightEndLabel, barX1, barY - barH / 2 - 1.5, { align: "right" });
     doc.setFont("helvetica", "normal");
     doc.setFontSize(5.5);
     doc.setTextColor(90, 90, 90);
@@ -2404,8 +3463,8 @@ export const drawFlagLegend = (doc: jsPDF, x: number, y: number) => {
     cx += 4.4 + doc.getTextWidth("HOM / Brace") + 2.4;
 
     // Node Weld (WN) sample
-    drawShadedTube(doc, cx, y - 0.8, cx + 3.4, y - 0.8, 0.36, "silver");
-    drawJointCollar(doc, cx + 1.7, y - 0.8, 1, 0, 0.36, 0.48, "silver");
+    drawShadedTube(doc, cx, y - 0.8, cx + 3.4, y - 0.8, 0.30, "silver");
+    drawJointCollar(doc, cx + 1.7, y - 0.8, 1, 0, 0.30, 0.22, "silver");
     doc.text("Node Weld (WN)", cx + 4.2, y);
     cx += 4.2 + doc.getTextWidth("Node Weld (WN)") + 2.4;
 
@@ -2415,9 +3474,9 @@ export const drawFlagLegend = (doc: jsPDF, x: number, y: number) => {
     doc.text("Anode (AN)", cx + 4.2, y);
     cx += 4.2 + doc.getTextWidth("Anode (AN)") + 2.4;
 
-    // Anomaly highlight sample
-    drawShadedTube(doc, cx, y - 0.8, cx + 3.4, y - 0.8, 0.48, "amber");
-    doc.text("Anomaly Member", cx + 4.2, y);
+    // Target highlight sample
+    drawShadedTube(doc, cx, y - 0.8, cx + 3.4, y - 0.8, 0.48, "red");
+    doc.text("Target Component", cx + 4.2, y);
 
     doc.setTextColor(0, 0, 0);
 };

@@ -7,6 +7,8 @@ import { CaissonSupport } from "./CaissonSupport";
 import { RiserClamp } from "./RiserClamp";
 import { PileLeg } from "./PileLeg";
 import { GuideBucket } from "./GuideBucket";
+import { AccessoryMesh } from "./AccessoryMeshes";
+import { isGuardFrameCode, isStandaloneAccessoryCode } from "@/utils/platform-3d-accessories";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import {
     OrbitControls,
@@ -661,12 +663,18 @@ const ComponentMesh = ({
     }
 
     const isRiserGuard = code === "RG";
-    if (isRiserGuard) {
+    // Caisson Guard (SG) and Conductor Guard (CU) reuse the Riser Guard frame model
+    const isGuardFrame = isGuardFrameCode(code);
+    if (isGuardFrame) {
         const md = component.metadata || {};
         const guardDepth = 0.2;
         // Horizontal offset distance from the leg midpoint (default: 1.8m + depth/2)
         // Add a 1.0m buffer (makes default 2.8m) to push it forward
-        const guardDist = parseFloat(md.dist || "1.8") + 2.0;
+        // RG keeps its original behaviour; SG/CU ignore implausible distances (legacy data may hold e.g. 222)
+        const rawGuardDist = parseFloat(md.dist || "1.8");
+        const guardDist = (isRiserGuard
+            ? rawGuardDist
+            : (Number.isFinite(rawGuardDist) && rawGuardDist >= 0 && rawGuardDist <= 5 ? rawGuardDist : 1.8)) + 2.0;
         const offsetDistance = guardDist + guardDepth / 2;
 
         const legMidpoint = startVec.clone().add(endVec).multiplyScalar(0.5);
@@ -726,7 +734,7 @@ const ComponentMesh = ({
             return new RiserGuard({
                 height: guardHeight,
                 width: spanWidth,
-                color: "#DDDADA",
+                color: code === "SG" ? "#C7D7E8" : code === "CU" ? "#E6D8C3" : "#DDDADA",
                 isSelected,
                 isHovered: hovered,
                 localLeftTop,
@@ -735,6 +743,7 @@ const ComponentMesh = ({
         }, [
             guardHeight,
             spanWidth,
+            code,
             isSelected,
             hovered,
             localLeftTop.x, localLeftTop.y, localLeftTop.z,
@@ -1606,6 +1615,7 @@ function InstancedComponentViewer({
     isAnomalyStatusMode = false,
     selectedAnomalyStatusFilters = ["Open", "Rectified"],
     anomalyStatusMap = null,
+    showAccessories = true,
 }: {
     layouts: any[];
     selectedCompId?: number;
@@ -1630,6 +1640,7 @@ function InstancedComponentViewer({
     isAnomalyStatusMode?: boolean;
     selectedAnomalyStatusFilters?: string[];
     anomalyStatusMap?: Map<string | number, { hasOpen: boolean; hasRectified: boolean }> | null;
+    showAccessories?: boolean;
 }) {
     const weldRef = useRef<THREE.InstancedMesh>(null);
     const cylinderRef = useRef<THREE.InstancedMesh>(null);
@@ -1757,6 +1768,12 @@ function InstancedComponentViewer({
 
             const isPile = code === "PL" || code === "PILE" || code === "P" || qIdUpper.includes("PILE");
             const isPileLegComponent = (code === "PL" || isPile || qIdUpper.includes("PILE LEG") || qIdUpper.includes("PILE_LEG")) && !isSingleNode && (hasTwoNodes || dist > 0.001);
+
+            // Accessories: flood valve / hose / riser support beam (standalone meshes) and SG / CU guards (riser guard frame)
+            if (isStandaloneAccessoryCode(code) || isGuardFrameCode(code)) {
+                custom.push({ ...layout, comp, code });
+                return;
+            }
 
             if (isFender || isRiserGuard || isRiser || isClamp || isCaissonSupport || isGuideBucket || isPileLegComponent) {
                 custom.push({ ...layout, comp, code });
@@ -2553,7 +2570,46 @@ function InstancedComponentViewer({
             )}
 
             {/* Procedural Components (Fenders & Riser Guards) */}
-            {customLayouts.map((layout, idx) => (
+            {customLayouts.map((layout, idx) => {
+                const isStandaloneAccessory = isStandaloneAccessoryCode(layout.code || layout.comp?.code);
+                if (isStandaloneAccessory && !showAccessories) return null;
+                if (isStandaloneAccessory) {
+                    const accessoryStatus = layout.inspectionStatus || "Pending";
+                    const accessoryStatusChecked = selectedInspectionFilters.includes(accessoryStatus);
+                    const accessoryAnomalyColor = getAnomalyColor(layout);
+                    const accessoryColor = accessoryAnomalyColor
+                        ? accessoryAnomalyColor
+                        : isInspectionMode && accessoryStatusChecked
+                            ? accessoryStatus === "Completed"
+                                ? "#22c55e"
+                                : accessoryStatus === "Incomplete"
+                                    ? "#d97706"
+                                    : "#334155"
+                            : null;
+                    return (
+                        <AccessoryMesh
+                            key={`accessory-${layout.id || layout.comp?.id || idx}`}
+                            component={layout.comp}
+                            isSelected={selectedCompId === (layout.comp?.id || layout.id)}
+                            onClick={() => {
+                                isDirectClickRef.current = true;
+                                if (onSelectComponent) onSelectComponent(layout.comp);
+                            }}
+                            onDoubleClick={() => {
+                                isDirectClickRef.current = true;
+                                const s = layout.start || layout.position || [0, 0, 0];
+                                const end = layout.end || layout.position || s;
+                                const center = new THREE.Vector3((s[0] + end[0]) / 2, (s[1] + end[1]) / 2, (s[2] + end[2]) / 2);
+                                if (onDoubleClickComponent) onDoubleClickComponent(layout.comp, center);
+                            }}
+                            start={layout.start || layout.position}
+                            end={layout.end || layout.position}
+                            thickness={layout.thickness}
+                            overrideColor={accessoryColor}
+                        />
+                    );
+                }
+                return (
                 <ComponentMesh
                     key={`custom-${layout.id || layout.comp?.id || idx}`}
                     component={layout.comp}
@@ -2580,7 +2636,8 @@ function InstancedComponentViewer({
                     anomalyColor={getAnomalyColor(layout)}
                     allLayouts={layouts}
                 />
-            ))}
+                );
+            })}
         </group>
     );
 }
@@ -3182,7 +3239,8 @@ export function Structural3DViewer({
     }, [wincairsParams]);
 
     const components = useMemo(() => {
-        const excludeCodes = ["IT", "FV", "HS", "GP", "PG", "PC", "RB", "SD", "FA"];
+        // FV / HS / RB are rendered as 3D accessories, so they are intentionally not excluded here
+        const excludeCodes = ["IT", "GP", "PG", "PC", "SD", "FA"];
         return rawComponents.filter((c) => {
             const code = (c.code || "").trim().toUpperCase();
             const qIdUpper = (c.q_id || "").toUpperCase();
@@ -3235,6 +3293,8 @@ export function Structural3DViewer({
     const [showWater, setShowWater] = useState(() => initialSession?.showWater ?? true);
     const [showWeldNumbering, setShowWeldNumbering] = useState(() => initialSession?.showWeldNumbering ?? true);
     const [showElevations, setShowElevations] = useState(() => initialSession?.showElevations ?? true);
+    // Flood valves, hoses and riser support beams (simple stylised markers)
+    const [showAccessories, setShowAccessories] = useState(() => initialSession?.showAccessories ?? true);
     const [isCameraClose, setIsCameraClose] = useState(false);
     const [selectedElevations, setSelectedElevations] = useState<number[]>(() => initialSession?.selectedElevations ?? []);
     const [selectedFaces, setSelectedFaces] = useState<string[]>(() => initialSession?.selectedFaces ?? []);
@@ -3268,12 +3328,13 @@ export function Structural3DViewer({
             showWater,
             showWeldNumbering,
             showElevations,
+            showAccessories,
             selectedElevations,
             selectedFaces,
             colorMode,
             selectedCompId: selectedCompId || null,
         });
-    }, [activePlatformId, showGrid, showWater, showWeldNumbering, showElevations, selectedElevations, selectedFaces, colorMode, selectedCompId]);
+    }, [activePlatformId, showGrid, showWater, showWeldNumbering, showElevations, showAccessories, selectedElevations, selectedFaces, colorMode, selectedCompId]);
 
     // Fetch and aggregate jobpacks strictly by structure_id registered in the jobpack (Inspection Workspace only)
     useEffect(() => {
@@ -3920,7 +3981,10 @@ export function Structural3DViewer({
                 }
 
                 const startY = layout.start ? layout.start[1] : (layout.position ? layout.position[1] : 0);
-                const endY = layout.end ? layout.end[1] : (layout.position ? layout.position[1] : 0);
+                // A hose hangs down from its hang-off elevation, so match it on the hang-off (start) elevation only
+                const endY = code === "HS"
+                    ? startY
+                    : (layout.end ? layout.end[1] : (layout.position ? layout.position[1] : 0));
 
                 const matchesElev = selectedElevations.some((elv) => {
                     const isHorizontal = Math.abs(startY - endY) < 1.0;
@@ -4301,6 +4365,7 @@ export function Structural3DViewer({
                             }}
                             isDirectClickRef={isDirectClickRef}
                             showWeldNumbering={showWeldNumbering}
+                            showAccessories={showAccessories}
                             isInspectionMode={isInspectionMode}
                             selectedInspectionFilters={selectedInspectionFilters}
                             colorMode={colorMode}
@@ -4888,6 +4953,15 @@ export function Structural3DViewer({
                                         className="rounded border-slate-300 text-blue-600 focus:ring-blue-500 w-4 h-4 cursor-pointer"
                                     />
                                     <span className="text-xs font-bold text-slate-700">Elevations</span>
+                                </label>
+                                <label className="flex items-center gap-3 hover:bg-slate-50 p-1.5 rounded-lg cursor-pointer transition-colors">
+                                    <input
+                                        type="checkbox"
+                                        checked={showAccessories}
+                                        onChange={() => setShowAccessories(!showAccessories)}
+                                        className="rounded border-slate-300 text-blue-600 focus:ring-blue-500 w-4 h-4 cursor-pointer"
+                                    />
+                                    <span className="text-xs font-bold text-slate-700">Valves, Hoses &amp; Beams</span>
                                 </label>
                             </div>
                         </div>
