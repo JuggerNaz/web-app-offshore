@@ -9,7 +9,7 @@ const COND_COLORS: Record<string, string> = { Intact: "#10b981", Wasted: "#f59e0
 interface AnodeCPData {
     anode: { total: number; depletionBuckets: Record<string, number>; avgDepletion: number | null };
     cp: { count: number; min: number | null; max: number | null; avg: number | null };
-    cpTrend?: { date: string; value: number }[];
+    cpTrend?: { date: string; value: number; readingsCount?: number; jobpacks?: string }[];
 }
 
 const deplConfig: ChartConfig = { count: { label: "Count", color: "#f59e0b" } };
@@ -87,12 +87,12 @@ export function AnodeCPSection({ data }: { data: AnodeCPData }) {
                             </div>
 
                              {/* CP Trend */}
-                             {data.cpTrend && data.cpTrend.length > 1 && (
+                             {data.cpTrend && data.cpTrend.length > 0 && (
                                  <ChartContainer config={cpConfig} className="h-[180px] w-full">
                                      <LineChart data={data.cpTrend} margin={{ left: 15, right: 10, bottom: 20, top: 10 }}>
                                          <CartesianGrid vertical={false} strokeDasharray="3 3" stroke="rgba(100,116,139,0.15)" />
                                          <XAxis dataKey="date" tickLine={false} axisLine={false} className="text-[10px]">
-                                             <Label value="Job Pack / Timeline" offset={-15} position="insideBottom" className="fill-slate-400 dark:fill-slate-500 text-[8px] font-black uppercase tracking-wider" />
+                                             <Label value="Year of Inspection" offset={-15} position="insideBottom" className="fill-slate-400 dark:fill-slate-500 text-[8px] font-black uppercase tracking-wider" />
                                          </XAxis>
                                          <YAxis tickLine={false} axisLine={false} width={45}>
                                              <Label value="CP (mV)" angle={-90} position="insideLeft" offset={-5} className="fill-slate-400 dark:fill-slate-500 text-[8px] font-black uppercase tracking-wider" />

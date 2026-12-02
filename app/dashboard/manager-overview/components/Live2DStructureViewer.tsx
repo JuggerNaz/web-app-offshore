@@ -144,6 +144,38 @@ const sanitizeElevation = (elvVal: any): number => {
     return val;
 };
 
+const DEFECT_SHORT_CODES: Record<string, string> = {
+    DEBRIS: "DB",
+    "PHYSICAL DAMAGE": "PD",
+    "MECHANICAL DAMAGE": "MD",
+    "LACK OF INTEGRITY": "LOI",
+    "ANODE WASTAGE": "AW",
+    "MARINE GROWTH": "MG",
+    CORROSION: "CR",
+    CRACK: "CK",
+    DENT: "DN",
+    FLOODED: "FL",
+    FLOODING: "FL",
+    SCOUR: "SC",
+    MISSING: "MS",
+    LOOSE: "LS",
+};
+
+const getShortDefectCode = (defectType?: string): string => {
+    const raw = (defectType || "ANOMALY").trim().toUpperCase();
+    if (!raw) return "AN";
+    if (raw.length <= 4 && !raw.includes(" ")) return raw;
+    if (DEFECT_SHORT_CODES[raw]) return DEFECT_SHORT_CODES[raw];
+    for (const [key, code] of Object.entries(DEFECT_SHORT_CODES)) {
+        if (raw.includes(key)) return code;
+    }
+    const words = raw.split(/[\s\-_/]+/).filter(w => w.length > 0 && !["OF", "TO", "THE", "AND", "IN", "ON"].includes(w));
+    if (words.length >= 2) {
+        return words.slice(0, 3).map(w => w[0]).join("");
+    }
+    return raw.slice(0, 3);
+};
+
 function getLegEndpoints(layout: any) {
     const compObj = layout.component || layout.originalComp || layout.structure_components || {};
     const md = compObj.metadata || layout.metadata || compObj || {};
@@ -191,10 +223,10 @@ function checkComponentOnFace(layout: any, faceName: string, faces: any[] = []):
             return fUpper === compFace;
         }
 
-        const compFacesArray = compFace.split(",").map((f: string) => f.trim()).filter(Boolean);
+        const compFacesArray = compFace.split(/[,;/]+/).map((f: string) => f.trim()).filter(Boolean);
         const isMatch = compFacesArray.some((cf: string) => {
             const cleanCompFace = cf.replace(/^ROW\s*|^FACE\s*/i, "").trim();
-            return cf === fUpper || cleanCompFace === cleanFace || cf.includes(cleanFace) || fUpper.includes(cleanCompFace);
+            return cf === fUpper || cleanCompFace === cleanFace;
         });
 
         if (isMatch) return true;
@@ -282,7 +314,7 @@ export function Live2DStructureViewer({
 
     // ─── SWR REAL DATA FETCHING ───
     // 1. Structure Components (Enriched with real anomalies and inspections)
-    const { data: rawComponentsRes } = useSWR(
+    const { data: rawComponentsRes, isLoading: isLoadingComponents } = useSWR(
         platId ? `/api/structure-components/${platId}` : null,
         fetcher,
         { revalidateOnFocus: false, dedupingInterval: 30000 }
@@ -290,7 +322,7 @@ export function Live2DStructureViewer({
     const rawComponents: any[] = rawComponentsRes?.data || [];
 
     // 2. WebApp 3D Coordinates & Foundation Layouts
-    const { data: webapp3dRes } = useSWR(
+    const { data: webapp3dRes, isLoading: isLoading3D } = useSWR(
         platId ? `/api/platform/webapp-3d/${platId}` : null,
         fetcher,
         { revalidateOnFocus: false, dedupingInterval: 30000 }
@@ -298,7 +330,7 @@ export function Live2DStructureViewer({
     const webapp3dData = webapp3dRes?.data;
 
     // 3. Platform Faces
-    const { data: facesRes } = useSWR(
+    const { data: facesRes, isLoading: isLoadingFaces } = useSWR(
         platId ? `/api/platform/faces/${platId}` : null,
         fetcher,
         { revalidateOnFocus: false, dedupingInterval: 30000 }
@@ -306,12 +338,23 @@ export function Live2DStructureViewer({
     const strFaces: any[] = facesRes?.data || [];
 
     // 4. Platform Elevations
-    const { data: elevationsRes } = useSWR(
+    const { data: elevationsRes, isLoading: isLoadingElevations } = useSWR(
         platId ? `/api/platform/elevation/${platId}` : null,
         fetcher,
         { revalidateOnFocus: false, dedupingInterval: 30000 }
     );
     const strElevations: any[] = elevationsRes?.data || [];
+
+    const isDrawingLoading = Boolean(
+        platId && (
+            isLoadingComponents ||
+            isLoading3D ||
+            isLoadingFaces ||
+            isLoadingElevations ||
+            !rawComponentsRes ||
+            !webapp3dRes
+        )
+    );
 
     // 5. Direct Anomaly Register for this Platform (Backup / Global enrichment)
     const { data: anomalyReportRes } = useSWR(
@@ -358,7 +401,9 @@ export function Live2DStructureViewer({
     }, [strFaces, rawComponents]);
 
     // ─── VIEW CONTROLS & STATE ───
+    const [viewMode, setViewMode] = useState<"face" | "elevation">("face");
     const [selectedFace, setSelectedFace] = useState<string>("ROW A");
+    const [selectedElevation, setSelectedElevation] = useState<number>(0);
     const [selectedPhase, setSelectedPhase] = useState<string>("ALL");
     const [viewTheme, setViewTheme] = useState<"dark" | "cad">("dark");
     const [zoomLevel, setZoomLevel] = useState<number>(1);
@@ -400,15 +445,13 @@ export function Live2DStructureViewer({
         const foundationMembers: any[] = webapp3dData?.foundationMembers || [];
 
         w3dComponents.forEach((w: any) => {
-            const cid = Number(w.component_id || w.comp_id || w.id);
+            const cid = Number(w.component_id || w.comp_id || w.custom_props?.comp_id || w.component?.id || w.id);
             if (cid && !isNaN(cid)) w3dMapByCompId.set(cid, w);
-            const qid = String(w.q_id || "").toUpperCase().trim();
+            const qid = String(w.q_id || w.custom_props?.q_id || w.component?.q_id || w.label || "").toUpperCase().trim();
             if (qid) w3dMapByQId.set(qid, w);
         });
 
         const isColSearch = /^(?:ROW|FACE)\s*\d+$/i.test(selectedFace) || /^\d+$/i.test(selectedFace);
-        const runsAlongX = !isColSearch;
-
         const get3DVector = (item: any, isEnd: boolean = false): number[] => {
             const parseVec = (v: any) => {
                 if (Array.isArray(v) && v.length >= 3) return [Number(v[0]), Number(v[1]), Number(v[2])];
@@ -439,16 +482,39 @@ export function Live2DStructureViewer({
             return [0, 0, 0];
         };
 
+        // Determine principal 2D projection axis (X vs Z) from actual face geometry when available
+        const faceFoundationForAxis = foundationMembers.filter((m: any) => checkComponentOnFace(m, selectedFace, strFaces));
+        const axisCoords = faceFoundationForAxis.flatMap((item: any) => [get3DVector(item, false), get3DVector(item, true)]);
+        let runsAlongX = !isColSearch;
+        if (axisCoords.length > 0) {
+            const xVals = axisCoords.map(c => c[0]).filter(isFinite);
+            const zVals = axisCoords.map(c => c[2]).filter(isFinite);
+            if (xVals.length > 0 && zVals.length > 0) {
+                const xSpan = Math.max(...xVals) - Math.min(...xVals);
+                const zSpan = Math.max(...zVals) - Math.min(...zVals);
+                if (xSpan > 0.1 || zSpan > 0.1) {
+                    runsAlongX = xSpan >= zSpan;
+                }
+            }
+        }
+
         const rawElvNumbers = new Set<number>();
+        const mainElvSet = new Set<number>();
         if (Array.isArray(strElevations)) {
             strElevations.forEach((e) => {
                 const val = typeof e === "number" ? sanitizeElevation(e) : sanitizeElevation(e?.elv);
-                if (isFinite(val)) rawElvNumbers.add(val);
+                if (isFinite(val)) {
+                    rawElvNumbers.add(val);
+                    mainElvSet.add(Number(val.toFixed(2)));
+                }
             });
         }
         rawElvNumbers.add(15.0);
         rawElvNumbers.add(0.0);
         rawElvNumbers.add(-waterDepth);
+        mainElvSet.add(15.0);
+        mainElvSet.add(0.0);
+        mainElvSet.add(Number((-waterDepth).toFixed(2)));
 
         const topHalfWidth = 9.0;
         const bottomHalfWidth = topHalfWidth + (waterDepth + 15) * 0.10;
@@ -479,9 +545,14 @@ export function Live2DStructureViewer({
         }
 
         const members: StructuralMember[] = [];
+        const legMembers: StructuralMember[] = [];
         const anodes: StructuralAnode[] = [];
         const clamps: StructuralClamp[] = [];
-        const risersAndCaissons: Array<{ id: string; label: string; code: string; x: number; topY: number; bottomY: number; color: string }> = [];
+        const risersAndCaissons: Array<{
+            id: string; label: string; code: string; x: number; topY: number; bottomY: number; color: string; member: StructuralMember;
+            terminators: Array<{ id: string; label: string; y: number; color: string; member: StructuralMember }>;
+        }> = [];
+        const pendingTerminators: Array<{ id: string; label: string; parentQid: string; code: string; x: number; y: number | null; color: string; member: StructuralMember }> = [];
         const anomalies: StructuralAnomaly[] = [];
         const nodesMap = new Map<string, StructuralNode>();
 
@@ -513,39 +584,7 @@ export function Live2DStructureViewer({
             activeSummary.anomalies.forEach((a: any) => registerAnomaly(a));
         }
 
-        // Add foundation leg members if present
-        foundationMembers.forEach((fm: any) => {
-            if (checkComponentOnFace(fm, selectedFace, strFaces)) {
-                const s = get3DVector(fm, false);
-                const e = get3DVector(fm, true);
-                const x1 = runsAlongX ? s[0] : s[2];
-                const x2 = runsAlongX ? e[0] : e[2];
-                const y1 = s[1];
-                const y2 = e[1];
-
-                const legLabel = fm.label || fm.q_id || "LEG";
-                members.push({
-                    id: `FND-${fm.id || legLabel}`,
-                    label: legLabel,
-                    code: "LG",
-                    startNodeId: legLabel.includes("1") ? resolvedLeftLeg : resolvedRightLeg,
-                    endNodeId: `ML-${legLabel}`,
-                    startX: x1,
-                    startY: y1,
-                    startZ: s[2],
-                    endX: x2,
-                    endY: y2,
-                    endZ: e[2],
-                    od: 1200,
-                    wt: 32,
-                    length: Math.hypot(x2 - x1, y2 - y1),
-                    face: selectedFace,
-                    elevationLevel: (y1 + y2) / 2,
-                    isLeg: true,
-                    condition: "NORMAL",
-                });
-            }
-        });
+        // Foundation leg members are only added later as a fallback if rawComponents has no leg members on this face
 
         // Process all database structure components
         rawComponents.forEach((c: any) => {
@@ -555,9 +594,11 @@ export function Live2DStructureViewer({
             const md = c.metadata || {};
 
             const w3d = w3dMapByCompId.get(cid) || w3dMapByQId.get(qid);
+            const w3dS = w3d ? get3DVector(w3d, false) : null;
+            const w3dE = w3d ? get3DVector(w3d, true) : null;
 
-            const elv1 = sanitizeElevation(md.elv_1 ?? md.elevation1 ?? w3d?.start_y ?? 0);
-            const elv2 = sanitizeElevation(md.elv_2 ?? md.elevation2 ?? w3d?.end_y ?? elv1);
+            const elv1 = sanitizeElevation(md.elv_1 ?? md.elevation1 ?? w3dS?.[1] ?? 0);
+            const elv2 = sanitizeElevation(md.elv_2 ?? md.elevation2 ?? w3dE?.[1] ?? elv1);
             if (isFinite(elv1)) rawElvNumbers.add(elv1);
             if (isFinite(elv2)) rawElvNumbers.add(elv2);
 
@@ -574,12 +615,16 @@ export function Live2DStructureViewer({
                 );
 
                 if (isOnFace || matchesFaceLegs || selectedFace === "ALL 3D WIREFRAME") {
-                    const y = elv1 || (w3d ? (w3d.start_y + w3d.end_y) / 2 : -20.0);
+                    let y = isFinite(elv1) ? elv1 : -20.0;
                     const isLeftLeg = targetLeg ? (targetLeg === resolvedLeftLeg || targetLeg.includes("1") || targetLeg.startsWith("A")) : (anodes.length % 2 === 0);
                     let x = isLeftLeg ? -topHalfWidth - (Math.abs(y) * batterSlope) : topHalfWidth + (Math.abs(y) * batterSlope);
-                    if (w3d) {
-                        const s = get3DVector(w3d, false);
-                        x = runsAlongX ? s[0] : s[2];
+                    if (w3dS && w3dE) {
+                        x = runsAlongX ? w3dS[0] : w3dS[2];
+                        if (isFinite(w3dS[1]) && isFinite(w3dE[1])) {
+                            y = (w3dS[1] + w3dE[1]) / 2;
+                        }
+                    } else if (!isFinite(y) || y === 0) {
+                        y = -20.0;
                     }
 
                     const inspList: any[] = c.inspections || [];
@@ -605,10 +650,11 @@ export function Live2DStructureViewer({
                         depletionPercent >= 80 || potentialMv > -800 ? "DEPLETED" :
                         depletionPercent >= 50 || potentialMv > -900 ? "MARGINAL" : "OPTIMAL";
 
+                    const rawDist = parseFloat(md.dist ?? md.distance ?? md.dist_from_s_node ?? "");
                     anodes.push({
                         id: String(c.id || qid),
                         label: qid || `ANODE-${c.id}`,
-                        memberId: targetLeg || (isLeftLeg ? resolvedLeftLeg : resolvedRightLeg),
+                        memberId: String(md.s_member || md.associated_member || md.parent_qid || ""),
                         x,
                         y,
                         z: 0,
@@ -618,7 +664,13 @@ export function Live2DStructureViewer({
                         status,
                         type: md.type || "ALUMINUM",
                         inspections: inspList,
-                    });
+                        sNode: String(md.s_node || md.start_node || "").trim().toUpperCase(),
+                        fNode: String(md.f_node || md.end_node || "").trim().toUpperCase(),
+                        sLeg,
+                        fLeg,
+                        elv: isFinite(elv1) ? elv1 : undefined,
+                        dist: !isNaN(rawDist) && rawDist >= 0 ? rawDist : undefined,
+                    } as any);
                 }
                 return;
             }
@@ -658,22 +710,88 @@ export function Live2DStructureViewer({
                 return;
             }
 
-            // C. RISERS & CAISSONS
+            // C. RISERS & CAISSONS (AND THEIR -TERM TERMINATORS)
             if (code === "RS" || code === "CS" || qid.startsWith("RS-") || qid.startsWith("CS-") || qid.includes("RISER") || qid.includes("CAISSON")) {
+                const isTerminator = qid.endsWith("-TERM") || /\bTERM\b/.test(qid);
+                const onSelectedFace = checkComponentOnFace(c, selectedFace, strFaces);
+                if (!isTerminator && !onSelectedFace) return;
+                if (isTerminator && (md.face || c.face) && !onSelectedFace) return;
                 let x = code === "CS" || qid.includes("CS") ? 4.2 : -2.5;
+                let topY = isFinite(elv1) && elv1 !== 0 ? elv1 : 15.0;
+                let bottomY = isFinite(elv2) && elv2 !== elv1 ? elv2 : -waterDepth;
                 if (w3d) {
                     const s = get3DVector(w3d, false);
+                    const e = get3DVector(w3d, true);
                     x = runsAlongX ? s[0] : s[2];
+                    if (isFinite(s[1]) && isFinite(e[1]) && Math.abs(s[1] - e[1]) > 0.5) {
+                        topY = Math.max(s[1], e[1]);
+                        bottomY = Math.min(s[1], e[1]);
+                    }
                 }
-                risersAndCaissons.push({
+                const compAnomalies = c.anomalies || [];
+                const hasAnomaly = compAnomalies.length > 0;
+                const anomalyPriority: "P1" | "P2" | "P3" | "OBSERVATION" | undefined = hasAnomaly
+                    ? (compAnomalies.some((a: any) => a.priority === "P1") ? "P1" : compAnomalies.some((a: any) => a.priority === "P2") ? "P2" : "P3")
+                    : undefined;
+                const condition: "NORMAL" | "ATTENTION" | "CRITICAL" | "FLOODED" =
+                    anomalyPriority === "P1" ? "CRITICAL" :
+                    compAnomalies.some((a: any) => a.defect_type?.toLowerCase().includes("flood") || a.description?.toLowerCase().includes("flood")) ? "FLOODED" :
+                    anomalyPriority === "P2" ? "ATTENTION" : "NORMAL";
+
+                const rcLabel = qid || (code === "RS" ? "RISER" : "CAISSON");
+                const rcColor = code === "RS" ? "#10b981" : "#a855f7";
+                const rcMember: StructuralMember = {
                     id: String(c.id || qid),
-                    label: qid || (code === "RS" ? "RISER" : "CAISSON"),
+                    label: rcLabel,
                     code,
-                    x,
-                    topY: 15.0,
-                    bottomY: -waterDepth,
-                    color: code === "RS" ? "#10b981" : "#a855f7",
-                });
+                    startNodeId: md.s_node || (isTerminator ? "TERMINATOR" : "TOPSIDE"),
+                    endNodeId: md.f_node || "MUDLINE",
+                    startX: x,
+                    startY: topY,
+                    startZ: 0,
+                    endX: x,
+                    endY: bottomY,
+                    endZ: 0,
+                    od: Number(md.od || md.diameter || md.outer_diameter || md.additionalInfo?.od || 324),
+                    wt: Number(md.wt || md.wall_thk || md.wall_thickness || md.nominal_wt || md.nominal_thickness || md.nominal_wall_thickness || md.additionalInfo?.wall_thk || md.additionalInfo?.wt || 12),
+                    length: Math.abs(topY - bottomY),
+                    face: md.face || selectedFace,
+                    elevationLevel: isTerminator ? (isFinite(elv1) ? elv1 : bottomY) : (topY + bottomY) / 2,
+                    isLeg: false,
+                    hasAnomaly,
+                    anomalyPriority,
+                    condition,
+                    inspections: c.inspections || [],
+                    anomalies: compAnomalies,
+                    dbRecord: c,
+                };
+
+                if (isTerminator) {
+                    const parentQid = rcLabel.replace(/[\-\s_]*TERM$/i, "").trim();
+                    const termY = isFinite(elv1) && elv1 !== 0 ? elv1 : (w3d ? Math.min(get3DVector(w3d, false)[1], get3DVector(w3d, true)[1]) : null);
+                    pendingTerminators.push({
+                        id: String(c.id || qid),
+                        label: rcLabel,
+                        parentQid,
+                        code,
+                        x,
+                        y: termY,
+                        color: rcColor,
+                        member: rcMember,
+                    });
+                } else {
+                    risersAndCaissons.push({
+                        id: String(c.id || qid),
+                        label: rcLabel,
+                        code,
+                        x,
+                        topY,
+                        bottomY,
+                        color: rcColor,
+                        member: rcMember,
+                        terminators: [],
+                    });
+                }
                 return;
             }
 
@@ -711,10 +829,25 @@ export function Live2DStructureViewer({
 
                     if (code === "LG") {
                         const isLeft = isLeftS || qid.includes(resolvedLeftLeg);
-                        sx = isLeft ? -topHalfWidth : topHalfWidth;
-                        sy = 15.0;
-                        ex = isLeft ? -bottomHalfWidth : bottomHalfWidth;
-                        ey = -waterDepth;
+                        const targetLegName = (sLeg && /^[A-Z]+\d+$/.test(sLeg)) ? sLeg : (isLeft ? resolvedLeftLeg : resolvedRightLeg);
+                        const matchedFndLeg = faceFoundationForAxis.find((fm: any) => {
+                            const fmId = String(fm.id || "").toUpperCase();
+                            const fmLbl = String(fm.label || "").toUpperCase().trim();
+                            return fmId === `LEG-${targetLegName}` || fmLbl === targetLegName;
+                        });
+                        if (matchedFndLeg) {
+                            const fs = get3DVector(matchedFndLeg, false);
+                            const fe = get3DVector(matchedFndLeg, true);
+                            sx = runsAlongX ? fs[0] : fs[2];
+                            sy = isFinite(elv1) && elv1 !== 0 ? elv1 : fs[1];
+                            ex = runsAlongX ? fe[0] : fe[2];
+                            ey = isFinite(elv2) && elv2 !== elv1 ? elv2 : fe[1];
+                        } else {
+                            sx = isLeft ? -topHalfWidth : topHalfWidth;
+                            sy = isFinite(elv1) && elv1 !== 0 ? elv1 : 15.0;
+                            ex = isLeft ? -bottomHalfWidth : bottomHalfWidth;
+                            ey = isFinite(elv2) && elv2 !== elv1 ? elv2 : -waterDepth;
+                        }
                     } else if (code === "HM" || Math.abs(sy - ey) < 0.5) {
                         sx = leftXs;
                         ex = rightXs;
@@ -726,8 +859,8 @@ export function Live2DStructureViewer({
                 }
 
                 const isLeg = code === "LG" || qid.startsWith("LG") || qid.startsWith("LEG");
-                const od = Number(md.od || md.diameter || (isLeg ? 1200 : 610));
-                const wt = Number(md.wt || md.wall_thickness || (isLeg ? 32 : 16));
+                const od = Number(md.od || md.diameter || md.outer_diameter || md.additionalInfo?.od || (isLeg ? 1200 : 610));
+                const wt = Number(md.wt || md.wall_thk || md.wall_thickness || md.nominal_wt || md.nominal_thickness || md.nominal_wall_thickness || md.additionalInfo?.wall_thk || md.additionalInfo?.wt || (isLeg ? 32 : 16));
                 const length = Math.hypot(ex - sx, ey - sy) || Number(md.dist || 12.0);
 
                 const compAnomalies = c.anomalies || [];
@@ -742,34 +875,36 @@ export function Live2DStructureViewer({
                 const sNodeId = md.s_node || (isLeg ? resolvedLeftLeg : `N-${sy.toFixed(0)}L`);
                 const fNodeId = md.f_node || (isLeg ? `ML-${resolvedLeftLeg}` : `N-${ey.toFixed(0)}R`);
 
-                if (!nodesMap.has(sNodeId)) {
-                    nodesMap.set(sNodeId, {
-                        id: sNodeId,
-                        label: sNodeId,
-                        x: sx,
-                        y: sy,
-                        z: sz,
-                        elevation: sy,
-                        connectedMembers: [qid],
-                        hasAnomaly,
-                    });
-                } else {
-                    nodesMap.get(sNodeId)!.connectedMembers.push(qid);
-                }
+                if (!isLeg) {
+                    if (!nodesMap.has(sNodeId)) {
+                        nodesMap.set(sNodeId, {
+                            id: sNodeId,
+                            label: sNodeId,
+                            x: sx,
+                            y: sy,
+                            z: sz,
+                            elevation: sy,
+                            connectedMembers: [qid],
+                            hasAnomaly,
+                        });
+                    } else {
+                        nodesMap.get(sNodeId)!.connectedMembers.push(qid);
+                    }
 
-                if (!nodesMap.has(fNodeId)) {
-                    nodesMap.set(fNodeId, {
-                        id: fNodeId,
-                        label: fNodeId,
-                        x: ex,
-                        y: ey,
-                        z: ez,
-                        elevation: ey,
-                        connectedMembers: [qid],
-                        hasAnomaly,
-                    });
-                } else {
-                    nodesMap.get(fNodeId)!.connectedMembers.push(qid);
+                    if (!nodesMap.has(fNodeId)) {
+                        nodesMap.set(fNodeId, {
+                            id: fNodeId,
+                            label: fNodeId,
+                            x: ex,
+                            y: ey,
+                            z: ez,
+                            elevation: ey,
+                            connectedMembers: [qid],
+                            hasAnomaly,
+                        });
+                    } else {
+                        nodesMap.get(fNodeId)!.connectedMembers.push(qid);
+                    }
                 }
 
                 const condition: "NORMAL" | "ATTENTION" | "CRITICAL" | "FLOODED" =
@@ -777,7 +912,7 @@ export function Live2DStructureViewer({
                     compAnomalies.some((a: any) => a.defect_type?.toLowerCase().includes("flood") || a.description?.toLowerCase().includes("flood")) ? "FLOODED" :
                     anomalyPriority === "P2" ? "ATTENTION" : "NORMAL";
 
-                members.push({
+                const memberObj: StructuralMember = {
                     id: String(c.id || qid),
                     label: qid,
                     code,
@@ -801,11 +936,40 @@ export function Live2DStructureViewer({
                     inspections: c.inspections || [],
                     anomalies: compAnomalies,
                     dbRecord: c,
+                };
+
+                if (isLeg) {
+                    legMembers.push(memberObj);
+                } else {
+                    members.push(memberObj);
+                }
+            }
+        });
+
+        // Attach caisson/riser terminators (-TERM) to the bottom of their parent caisson/riser
+        pendingTerminators.forEach(term => {
+            const parent = risersAndCaissons.find(rc =>
+                rc.label === term.parentQid ||
+                rc.label.startsWith(term.parentQid) ||
+                term.parentQid.startsWith(rc.label)
+            ) || risersAndCaissons.find(rc => rc.code === term.code);
+
+            if (parent) {
+                const finalY = term.y !== null && isFinite(term.y) ? term.y : parent.bottomY;
+                if (term.y !== null && isFinite(term.y)) {
+                    parent.bottomY = Math.min(parent.bottomY, term.y);
+                }
+                parent.terminators.push({
+                    id: term.id,
+                    label: term.label,
+                    y: finalY,
+                    color: term.color,
+                    member: term.member,
                 });
             }
         });
 
-        // 2. FALLBACK JACKET STRUCTURAL FRAMING IF NO MEMBERS DERIVED YET
+        // 2. SYNTHETIC FALLBACK JACKET FRAMING ONLY IF NO DB MEMBERS AT ALL
         if (members.length === 0) {
             members.push(
                 {
@@ -976,20 +1140,121 @@ export function Live2DStructureViewer({
             });
         });
 
+        // Place Face View anodes onto their exact parent member using s_node/f_node, elevation, s_leg/f_leg, and dist/member.length
+        if (members.length > 0 && anodes.length > 0) {
+            const normNode = (n?: string) => (n || "").trim().toUpperCase().replace(/^N/, "");
+            const snapToMember = (px: number, py: number, m: StructuralMember) => {
+                const dx = m.endX - m.startX;
+                const dy = m.endY - m.startY;
+                const lenSq = dx * dx + dy * dy;
+                if (lenSq < 1e-6) return { x: m.startX, y: m.startY, dist: Math.hypot(px - m.startX, py - m.startY) };
+                const t = Math.max(0.08, Math.min(0.92, ((px - m.startX) * dx + (py - m.startY) * dy) / lenSq));
+                const sx = m.startX + t * dx;
+                const sy = m.startY + t * dy;
+                return { x: sx, y: sy, dist: Math.hypot(px - sx, py - sy) };
+            };
+
+            const byMember = new Map<string, Array<{ anode: any; member: StructuralMember; reversed: boolean }>>();
+
+            anodes.forEach((anode: any) => {
+                const aS = normNode(anode.sNode);
+                const aF = normNode(anode.fNode);
+                let targetMember: StructuralMember | undefined;
+                let reversed = false;
+
+                // 1. Match by start node & end node
+                if (aS && aF && aS !== aF) {
+                    targetMember = members.find(m => {
+                        const mS = normNode(m.startNodeId);
+                        const mF = normNode(m.endNodeId);
+                        if (mS === aS && mF === aF) { reversed = false; return true; }
+                        if (mS === aF && mF === aS) { reversed = true; return true; }
+                        return false;
+                    });
+                }
+
+                // 2. Match by explicit parent member label
+                if (!targetMember && anode.memberId) {
+                    targetMember = members.find(m => m.label === anode.memberId || m.label.includes(anode.memberId));
+                }
+
+                // 3. Match by elevation + s_leg / f_leg
+                if (!targetMember && anode.elv !== undefined && (anode.sLeg || anode.fLeg)) {
+                    targetMember = members.find(m => {
+                        const mMd = m.dbRecord?.metadata || {};
+                        const mSLeg = String(mMd.s_leg || "").toUpperCase().trim();
+                        const mFLeg = String(mMd.f_leg || "").toUpperCase().trim();
+                        const elvMatch = Math.abs(m.elevationLevel - anode.elv) <= 1.5;
+                        const legMatch =
+                            (anode.sLeg && (mSLeg === anode.sLeg || mFLeg === anode.sLeg)) ||
+                            (anode.fLeg && (mSLeg === anode.fLeg || mFLeg === anode.fLeg));
+                        return elvMatch && legMatch;
+                    });
+                }
+
+                // 4. Fallback: nearest member within 3.5 units
+                if (!targetMember) {
+                    let bestDist = Infinity;
+                    for (const m of members) {
+                        const proj = snapToMember(anode.x, anode.y, m);
+                        if (proj.dist < bestDist) {
+                            bestDist = proj.dist;
+                            if (bestDist <= 3.5) targetMember = m;
+                        }
+                    }
+                }
+
+                if (targetMember) {
+                    const list = byMember.get(targetMember.id) || [];
+                    list.push({ anode, member: targetMember, reversed });
+                    byMember.set(targetMember.id, list);
+                }
+            });
+
+            byMember.forEach((items) => {
+                items.sort((a, b) => {
+                    const dA = a.anode.dist ?? Number.POSITIVE_INFINITY;
+                    const dB = b.anode.dist ?? Number.POSITIVE_INFINITY;
+                    if (dA !== dB) return dA - dB;
+                    return String(a.anode.label || "").localeCompare(String(b.anode.label || ""));
+                });
+
+                const count = items.length;
+                const m = items[0].member;
+                const totalLen = m.length > 0 ? m.length : Math.hypot(m.endX - m.startX, m.endY - m.startY);
+                const distinctDists = new Set(items.map(it => it.anode.dist).filter((d: any) => d !== undefined && d > 0));
+                const useExplicitDist = distinctDists.size === count && totalLen > 0;
+
+                items.forEach((item, idx) => {
+                    let t = count === 1 ? 0.5 : 0.12 + (idx / (count - 1)) * 0.76;
+                    if (useExplicitDist && item.anode.dist !== undefined) {
+                        t = Math.max(0.06, Math.min(0.94, item.anode.dist / totalLen));
+                    }
+                    if (item.reversed) t = 1 - t;
+                    item.anode.x = m.startX + (m.endX - m.startX) * t;
+                    item.anode.y = m.startY + (m.endY - m.startY) * t;
+                });
+            });
+        }
+
         // 4. SORT ELEVATIONS AND FILTER COLLIDING LABELS
         const sortedElevations = Array.from(rawElvNumbers)
             .filter(v => isFinite(v))
             .sort((a, b) => b - a)
-            .map(elv => ({
-                elv,
-                name: elv === 15.0 ? "TOPSIDE DECK (+15M)" :
-                      Math.abs(elv) < 0.01 ? "MSL (WATERLINE)" :
-                      elv === -3.0 ? "SPLASH ZONE (SZ)" :
-                      elv <= -waterDepth ? `SEABED MUDLINE (-${waterDepth.toFixed(1)}M)` :
-                      `EL ${elv >= 0 ? `(+) ${elv.toFixed(1)}M` : `(-) ${Math.abs(elv).toFixed(1)}M`}`,
-            }));
+            .map(elv => {
+                const isMain = mainElvSet.has(Number(elv.toFixed(2))) || Math.abs(elv) < 0.01 || elv === 15.0 || elv <= -waterDepth;
+                return {
+                    elv,
+                    isMain,
+                    name: elv === 15.0 ? "TOPSIDE DECK (+15M)" :
+                          Math.abs(elv) < 0.01 ? "MSL (WATERLINE)" :
+                          elv === -3.0 ? "SPLASH ZONE (SZ)" :
+                          elv <= -waterDepth ? `SEABED MUDLINE (-${waterDepth.toFixed(1)}M)` :
+                          `EL ${elv >= 0 ? `(+) ${elv.toFixed(1)}M` : `(-) ${Math.abs(elv).toFixed(1)}M`}`,
+                };
+            });
 
-        const filteredElevations: Array<{ elv: number; name: string }> = [];
+        const filteredElevations: Array<{ elv: number; isMain: boolean; name: string }> = [];
         let lastElv: number | null = null;
         sortedElevations.forEach(e => {
             const isCritical = e.elv === 15.0 || Math.abs(e.elv) < 0.01 || e.elv === -3.0 || e.elv <= -waterDepth;
@@ -1000,6 +1265,187 @@ export function Live2DStructureViewer({
         });
 
         const nodes = Array.from(nodesMap.values());
+
+        // ─── DERIVE LEG COLUMNS & LABELS FROM FACE + VERTICAL COLUMN MEMBERS ───
+        const extractLegCode = (m: StructuralMember): string | null => {
+            const md = m.dbRecord?.metadata || {};
+            const sLeg = String(md.s_leg || "").trim().toUpperCase();
+            const fLeg = String(md.f_leg || "").trim().toUpperCase();
+            if (sLeg && /^[A-Z]+\d+$/.test(sLeg)) return sLeg;
+            if (fLeg && /^[A-Z]+\d+$/.test(fLeg)) return fLeg;
+            const lbl = (m.label || "").toUpperCase();
+            const stripped = lbl.replace(/^(?:LEG|LG)[\-\s_]*/i, "");
+            const match = stripped.match(/^([A-Z]+\d+)\b/) || lbl.match(/\b([A-Z]+\d+)\b/);
+            if (match && !match[1].startsWith("LG")) return match[1];
+            return null;
+        };
+
+        // Use vertical/battered structural column segments (or legMembers if no column members) to locate leg X positions
+        const colSourceMembers = (() => {
+            const verticalCols = members.filter(m => {
+                const dx = Math.abs(m.startX - m.endX);
+                const dy = Math.abs(m.startY - m.endY);
+                return dy >= 2.0 && dx <= dy * 0.45;
+            });
+            if (verticalCols.length > 0) return verticalCols;
+            return legMembers;
+        })();
+
+        const legSegs = colSourceMembers
+            .map(m => {
+                const startIsTop = m.startY >= m.endY;
+                return {
+                    topX: startIsTop ? m.startX : m.endX,
+                    topY: startIsTop ? m.startY : m.endY,
+                    bottomX: startIsTop ? m.endX : m.startX,
+                    bottomY: startIsTop ? m.endY : m.startY,
+                    legCode: extractLegCode(m),
+                };
+            })
+            .sort((a, b) => b.topY - a.topY || a.topX - b.topX);
+
+        let rawLegCols: Array<{ topX: number; topY: number; minY: number; lastBottomX: number; legCode: string | null }> = [];
+        legSegs.forEach(seg => {
+            // Cluster strictly by spatial X proximity so separate columns are never merged by a shared legCode
+            const existing = rawLegCols.find(col =>
+                Math.abs(col.topX - seg.topX) <= 1.5 ||
+                Math.abs(col.lastBottomX - seg.topX) <= 1.5
+            );
+            if (existing) {
+                existing.lastBottomX = seg.bottomX;
+                existing.minY = Math.min(existing.minY, seg.bottomY);
+                if (!existing.legCode && seg.legCode) existing.legCode = seg.legCode;
+                if (seg.topY > existing.topY) {
+                    existing.topY = seg.topY;
+                    existing.topX = seg.topX;
+                }
+            } else {
+                rawLegCols.push({
+                    topX: seg.topX,
+                    topY: seg.topY,
+                    minY: seg.bottomY,
+                    lastBottomX: seg.bottomX,
+                    legCode: seg.legCode,
+                });
+            }
+        });
+
+        // Filter out short interior vertical braces (VM) so only true full-height jacket leg columns remain
+        if (rawLegCols.length > 2) {
+            const maxColTopY = Math.max(...rawLegCols.map(c => c.topY));
+            const minColBotY = Math.min(...rawLegCols.map(c => c.minY));
+            const fullHeight = Math.max(1, maxColTopY - minColBotY);
+            const fullCols = rawLegCols.filter(c => c.topY >= maxColTopY - 3.5 && (c.topY - c.minY) >= fullHeight * 0.45);
+            if (fullCols.length >= 2) {
+                rawLegCols = fullCols;
+            }
+        }
+
+        rawLegCols.sort((a, b) => a.topX - b.topX);
+
+        // For numbered transverse rows (e.g. ROW 1, ROW 2, ROW 3, ROW 4), keep only the 2 outer legs (leftmost & rightmost)
+        const isNumberedFace = /^(?:ROW|FACE)?\s*\d+$/i.test(cleanSelected);
+        if (isNumberedFace && rawLegCols.length > 2) {
+            rawLegCols = [rawLegCols[0], rawLegCols[rawLegCols.length - 1]];
+        }
+
+        const buildExpectedLegNames = (count: number): string[] => {
+            if (count <= 0) return [];
+            const fromMatch = resolvedLeftLeg.match(/^([A-Z]+)(\d+)$/);
+            const toMatch = resolvedRightLeg.match(/^([A-Z]+)(\d+)$/);
+
+            if (fromMatch && toMatch) {
+                const [, fChar, fNumStr] = fromMatch;
+                const [, tChar, tNumStr] = toMatch;
+                const fNum = Number(fNumStr);
+                const tNum = Number(tNumStr);
+
+                // Same row letter, varying number (e.g. A1 -> A4)
+                if (fChar === tChar) {
+                    const step = fNum <= tNum ? 1 : -1;
+                    return Array.from({ length: count }, (_, i) => `${fChar}${fNum + i * step}`);
+                }
+                // Same column number, varying letter (e.g. A1 -> B1)
+                if (fNum === tNum && fChar.length === 1 && tChar.length === 1) {
+                    const fCode = fChar.charCodeAt(0);
+                    const tCode = tChar.charCodeAt(0);
+                    const step = fCode <= tCode ? 1 : -1;
+                    return Array.from({ length: count }, (_, i) => `${String.fromCharCode(fCode + i * step)}${fNum}`);
+                }
+            }
+
+            const faceToken = cleanSelected.replace(/^ROW\s*|^FACE\s*/i, "").trim();
+            if (/^[A-Z]+$/.test(faceToken) && faceToken !== "ALL 3D WIREFRAME") {
+                return Array.from({ length: count }, (_, i) => `${faceToken}${i + 1}`);
+            }
+            if (/^\d+$/.test(faceToken)) {
+                return Array.from({ length: count }, (_, i) => `${String.fromCharCode(65 + i)}${faceToken}`);
+            }
+            return Array.from({ length: count }, (_, i) => `L${i + 1}`);
+        };
+
+        const expectedLegNames = buildExpectedLegNames(rawLegCols.length);
+        const faceToken = cleanSelected.replace(/^ROW\s*|^FACE\s*/i, "").trim();
+        const isLegValidForFace = (code: string | null): boolean => {
+            if (!code) return false;
+            if (cleanSelected === "ALL" || cleanSelected === "ALL 3D WIREFRAME") return true;
+            if (/^[A-Z]+$/.test(faceToken)) return code.startsWith(faceToken);
+            if (/^\d+$/.test(faceToken)) return code.endsWith(faceToken);
+            return true;
+        };
+
+        const findLegMemberForLabel = (label: string, idx: number, topX: number, topY: number): StructuralMember => {
+            const matched = legMembers.find(lm => {
+                const lmCode = extractLegCode(lm);
+                return lmCode === label || lm.label.includes(label);
+            }) || legMembers[idx];
+
+            if (matched) {
+                return matched;
+            }
+            return {
+                id: `LEG-COL-${label}`,
+                label: `LEG ${label}`,
+                code: "LG",
+                startNodeId: label,
+                endNodeId: `ML-${label}`,
+                startX: topX,
+                startY: topY,
+                startZ: 0,
+                endX: topX,
+                endY: -waterDepth,
+                endZ: 0,
+                od: 1200,
+                wt: 32,
+                length: topY + waterDepth,
+                face: selectedFace,
+                elevationLevel: (topY - waterDepth) / 2,
+                isLeg: true,
+                condition: "NORMAL",
+            };
+        };
+
+        const legColumns = rawLegCols.length > 0
+            ? rawLegCols.map((col, idx) => {
+                const label = (isLegValidForFace(col.legCode) ? col.legCode : null) || expectedLegNames[idx] || `L${idx + 1}`;
+                return {
+                    label,
+                    topX: col.topX,
+                    topY: col.topY,
+                    member: findLegMemberForLabel(label, idx, col.topX, col.topY),
+                };
+            })
+            : [
+                { label: resolvedLeftLeg, topX: -topHalfWidth * 0.85, topY: 15.0, member: findLegMemberForLabel(resolvedLeftLeg, 0, -topHalfWidth * 0.85, 15.0) },
+                { label: resolvedRightLeg, topX: topHalfWidth * 0.85, topY: 15.0, member: findLegMemberForLabel(resolvedRightLeg, 1, topHalfWidth * 0.85, 15.0) },
+            ];
+
+        const deckMinX = legColumns.length > 0
+            ? Math.min(...legColumns.map(l => l.topX), -topHalfWidth * 0.9) - 1.5
+            : -topHalfWidth * 0.9;
+        const deckMaxX = legColumns.length > 0
+            ? Math.max(...legColumns.map(l => l.topX), topHalfWidth * 0.9) + 1.5
+            : topHalfWidth * 0.9;
 
         return {
             members,
@@ -1012,8 +1458,11 @@ export function Live2DStructureViewer({
             allPlatformAnomalies,
             topHalfWidth,
             bottomHalfWidth,
-            colLeftLabel: resolvedLeftLeg,
-            colRightLabel: resolvedRightLeg,
+            deckMinX,
+            deckMaxX,
+            legColumns,
+            colLeftLabel: legColumns[0]?.label || resolvedLeftLeg,
+            colRightLabel: legColumns[legColumns.length - 1]?.label || resolvedRightLeg,
         };
     }, [
         rawComponents,
@@ -1029,7 +1478,7 @@ export function Live2DStructureViewer({
 
     // ─── FILTER MEMBERS, NODES, APPURTENANCES BY PHASE ───
     const filteredModel = useMemo(() => {
-        let { nodes, members, anodes, clamps, risersAndCaissons, anomalies, elevations, allPlatformAnomalies, topHalfWidth, bottomHalfWidth, colLeftLabel, colRightLabel } = projectedStructure;
+        let { nodes, members, anodes, clamps, risersAndCaissons, anomalies, elevations, allPlatformAnomalies, topHalfWidth, bottomHalfWidth, deckMinX, deckMaxX, legColumns, colLeftLabel, colRightLabel } = projectedStructure;
 
         if (selectedPhase === "PHASE_1") {
             // Topside & Splash Zone: +15m down to -5m
@@ -1065,10 +1514,767 @@ export function Live2DStructureViewer({
             allPlatformAnomalies,
             topHalfWidth,
             bottomHalfWidth,
+            deckMinX,
+            deckMaxX,
+            legColumns,
             colLeftLabel,
             colRightLabel,
         };
     }, [projectedStructure, selectedPhase]);
+
+    // ─── MAIN ELEVATION OPTIONS & PLAN VIEW DATA ───
+    const mainElevationOptions = useMemo(() => {
+        const set = new Set<number>();
+        if (Array.isArray(strElevations) && strElevations.length > 0) {
+            strElevations.forEach((e: any) => {
+                const v = typeof e === "number" ? sanitizeElevation(e) : sanitizeElevation(e?.elv);
+                if (isFinite(v)) set.add(Number(v.toFixed(2)));
+            });
+        } else {
+            projectedStructure.elevations.filter(e => e.isMain).forEach(e => set.add(Number(e.elv.toFixed(2))));
+        }
+        return Array.from(set).sort((a, b) => b - a);
+    }, [strElevations, projectedStructure.elevations]);
+
+    useEffect(() => {
+        if (mainElevationOptions.length > 0 && !mainElevationOptions.some(e => Math.abs(e - selectedElevation) < 0.05)) {
+            setSelectedElevation(mainElevationOptions[0]);
+        }
+    }, [mainElevationOptions, selectedElevation]);
+
+    const planViewData = useMemo(() => {
+        if (viewMode !== "elevation") return null;
+
+        const w3dMapByCompId = new Map<number, any>();
+        const w3dMapByQId = new Map<string, any>();
+        const w3dComponents: any[] = webapp3dData?.components || [];
+        const foundationMembers: any[] = webapp3dData?.foundationMembers || [];
+
+        const getVec = (item: any, isEnd: boolean = false): number[] => {
+            const parseVec = (v: any) => {
+                if (Array.isArray(v) && v.length >= 3) return [Number(v[0]), Number(v[1]), Number(v[2])];
+                if (v && v.x !== undefined && v.y !== undefined && v.z !== undefined) return [Number(v.x), Number(v.y), Number(v.z)];
+                return null;
+            };
+            if (isEnd) {
+                const end = parseVec(item.end);
+                if (end) return end;
+                if (item.end_x !== undefined && item.end_y !== undefined && item.end_z !== undefined) return [Number(item.end_x), Number(item.end_y), Number(item.end_z)];
+            } else {
+                const start = parseVec(item.start);
+                if (start) return start;
+                if (item.start_x !== undefined && item.start_y !== undefined && item.start_z !== undefined) return [Number(item.start_x), Number(item.start_y), Number(item.start_z)];
+            }
+            return [0, 0, 0];
+        };
+
+        w3dComponents.forEach((w: any) => {
+            const cid = Number(w.component_id || w.comp_id || w.custom_props?.comp_id || w.component?.id || w.id);
+            if (cid && !isNaN(cid)) w3dMapByCompId.set(cid, w);
+            const qid = String(w.q_id || w.custom_props?.q_id || w.component?.q_id || w.label || "").toUpperCase().trim();
+            if (qid) w3dMapByQId.set(qid, w);
+        });
+
+        const tol = 1.6;
+        const planMembers: StructuralMember[] = [];
+        const planNodes = new Map<string, StructuralNode>();
+        const planAnodes: Array<StructuralAnode & { angleDeg?: number }> = [];
+        const planAnomalies: StructuralAnomaly[] = [];
+        const planLegs: Array<{ label: string; x: number; z: number; member?: StructuralMember }> = [];
+        const planRisers: Array<{ id: string; label: string; code: string; x: number; z: number; color: string; member: StructuralMember }> = [];
+        const planConductors: Array<{ id: string; label: string; x: number; z: number; member: StructuralMember }> = [];
+        const conductorRawList: any[] = [];
+        const cgfRawList: any[] = [];
+
+        // Extract leg cross-sections at selectedElevation from foundationMembers
+        foundationMembers.forEach((fm: any) => {
+            const fmId = String(fm.id || "").toUpperCase();
+            if (!fmId.startsWith("LEG-")) return;
+            const s = getVec(fm, false);
+            const e = getVec(fm, true);
+            const dy = e[1] - s[1];
+            const t = Math.abs(dy) > 0.01 ? Math.max(0, Math.min(1, (selectedElevation - s[1]) / dy)) : 0;
+            const lx = s[0] + (e[0] - s[0]) * t;
+            const lz = s[2] + (e[2] - s[2]) * t;
+            const rawLbl = String(fm.label || fmId.replace("LEG-", "")).toUpperCase().trim();
+            const label = rawLbl.replace(/^LEG[\-\s_]*/i, "");
+            planLegs.push({ label, x: lx, z: lz });
+        });
+
+        rawComponents.forEach((c: any) => {
+            const cid = Number(c.id);
+            const qid = String(c.q_id || c.name || "").toUpperCase().trim();
+            const code = (c.code || "").toUpperCase().trim();
+            const md = c.metadata || {};
+            const w3d = w3dMapByCompId.get(cid) || w3dMapByQId.get(qid);
+            const w3dS = w3d ? getVec(w3d, false) : null;
+            const w3dE = w3d ? getVec(w3d, true) : null;
+
+            const elv1 = sanitizeElevation(md.elv_1 ?? md.elevation1 ?? w3dS?.[1] ?? 0);
+            const elv2 = sanitizeElevation(md.elv_2 ?? md.elevation2 ?? w3dE?.[1] ?? elv1);
+
+            if (code === "LG" || qid.startsWith("LG") || qid.startsWith("LEG")) {
+                const legMatch = planLegs.find(l => qid.includes(l.label) || String(md.s_leg || "").toUpperCase() === l.label);
+                if (legMatch && !legMatch.member) {
+                    legMatch.member = {
+                        id: String(c.id || qid),
+                        label: qid,
+                        code,
+                        startNodeId: md.s_node || legMatch.label,
+                        endNodeId: md.f_node || `ML-${legMatch.label}`,
+                        startX: legMatch.x,
+                        startY: selectedElevation,
+                        startZ: legMatch.z,
+                        endX: legMatch.x,
+                        endY: selectedElevation,
+                        endZ: legMatch.z,
+                        od: Number(md.od || md.diameter || md.outer_diameter || md.additionalInfo?.od || 1200),
+                        wt: Number(md.wt || md.wall_thk || md.wall_thickness || md.nominal_wt || md.nominal_thickness || md.nominal_wall_thickness || md.additionalInfo?.wall_thk || md.additionalInfo?.wt || 32),
+                        length: Number(md.dist || 12),
+                        face: md.face || "PLAN",
+                        elevationLevel: selectedElevation,
+                        isLeg: true,
+                        condition: (c.anomalies?.length > 0) ? "ATTENTION" : "NORMAL",
+                        inspections: c.inspections || [],
+                        anomalies: c.anomalies || [],
+                        dbRecord: c,
+                    };
+                }
+                return;
+            }
+
+            // Skip clamps/supports so they don't render as riser/caisson pipes
+            if (code === "CL" || code === "RC" || qid.includes("CLP") || qid.includes("SUPP") || qid.includes("CLAMP")) {
+                return;
+            }
+
+            if (code === "CF" || code === "CG" || code === "CB" || qid.includes("CGF") || qid.includes("GUIDE")) {
+                cgfRawList.push(c);
+                return;
+            }
+
+            if (code === "CD" || qid.startsWith("CD-") || qid.startsWith("CD ") || qid.startsWith("COND") || qid.includes("CONDUCTOR")) {
+                conductorRawList.push(c);
+                return;
+            }
+
+            if (code === "RS" || code === "CS" || qid.startsWith("RS-") || qid.startsWith("CS-")) {
+                if (qid.endsWith("-TERM") || /\bTERM\b/.test(qid)) return;
+                if (w3d) {
+                    const s = getVec(w3d, false);
+                    const e = getVec(w3d, true);
+                    const minY = Math.min(s[1], e[1]);
+                    const maxY = Math.max(s[1], e[1]);
+                    const dy = e[1] - s[1];
+                    const t = Math.abs(dy) > 0.01 ? Math.max(0, Math.min(1, (selectedElevation - s[1]) / dy)) : 0;
+                    const rx = s[0] + (e[0] - s[0]) * t;
+                    const rz = s[2] + (e[2] - s[2]) * t;
+                    if (selectedElevation <= maxY + tol && selectedElevation >= minY - tol) {
+                        const rcColor = code === "RS" ? "#10b981" : "#a855f7";
+                        planRisers.push({
+                            id: String(c.id || qid),
+                            label: qid,
+                            code,
+                            x: rx,
+                            z: rz,
+                            color: rcColor,
+                            member: {
+                                id: String(c.id || qid),
+                                label: qid,
+                                code,
+                                startNodeId: md.s_node || "TOPSIDE",
+                                endNodeId: md.f_node || "MUDLINE",
+                                startX: rx,
+                                startY: selectedElevation,
+                                startZ: rz,
+                                endX: rx,
+                                endY: selectedElevation,
+                                endZ: rz,
+                                od: Number(md.od || md.diameter || md.outer_diameter || md.additionalInfo?.od || 324),
+                                wt: Number(md.wt || md.wall_thk || md.wall_thickness || md.nominal_wt || md.nominal_thickness || md.nominal_wall_thickness || md.additionalInfo?.wall_thk || md.additionalInfo?.wt || 12),
+                                length: Math.abs(maxY - minY),
+                                face: md.face || "PLAN",
+                                elevationLevel: selectedElevation,
+                                isLeg: false,
+                                condition: c.anomalies?.length > 0 ? "ATTENTION" : "NORMAL",
+                                inspections: c.inspections || [],
+                                anomalies: c.anomalies || [],
+                                dbRecord: c,
+                            },
+                        });
+                    }
+                }
+                return;
+            }
+
+            if (code === "AN" || qid.startsWith("BAN") || qid.startsWith("AN")) {
+                const anY = w3d ? Number(getVec(w3d, false)[1]) : elv1;
+                if ((Math.abs(elv1 - selectedElevation) <= tol || Math.abs(anY - selectedElevation) <= tol) && w3d) {
+                    const s = getVec(w3d, false);
+                    const rawDist = parseFloat(md.dist ?? md.distance ?? md.dist_from_s_node ?? "");
+                    planAnodes.push({
+                        id: String(c.id || qid),
+                        label: qid,
+                        memberId: String(md.s_member || md.associated_member || md.parent_qid || ""),
+                        x: s[0],
+                        y: s[2],
+                        z: selectedElevation,
+                        depletionPct: 20,
+                        condition: "GOOD",
+                        potentialMv: -950,
+                        status: "PROTECTED",
+                        type: md.type || "ALUMINUM",
+                        inspections: c.inspections || [],
+                        sNode: String(md.s_node || md.start_node || "").trim().toUpperCase(),
+                        fNode: String(md.f_node || md.end_node || "").trim().toUpperCase(),
+                        sLeg: String(md.s_leg || md.leg || "").trim().toUpperCase(),
+                        fLeg: String(md.f_leg || "").trim().toUpperCase(),
+                        dist: !isNaN(rawDist) && rawDist >= 0 ? rawDist : undefined,
+                    } as any);
+                }
+                return;
+            }
+
+            const isHorizMember = code === "HM" || code === "HD" || code === "BR" || code === "DK" || qid.startsWith("HM") || qid.startsWith("HOM") || qid.startsWith("HDM");
+            if (isHorizMember && w3d) {
+                const s = getVec(w3d, false);
+                const e = getVec(w3d, true);
+                if (Math.abs(s[1] - selectedElevation) <= tol && Math.abs(e[1] - selectedElevation) <= tol) {
+                    const compAnomalies = c.anomalies || [];
+                    const hasAnomaly = compAnomalies.length > 0;
+                    const anomalyPriority: "P1" | "P2" | "P3" | "OBSERVATION" | undefined = hasAnomaly
+                        ? (compAnomalies.some((a: any) => a.priority === "P1") ? "P1" : compAnomalies.some((a: any) => a.priority === "P2") ? "P2" : "P3")
+                        : undefined;
+                    const condition: "NORMAL" | "ATTENTION" | "CRITICAL" | "FLOODED" =
+                        anomalyPriority === "P1" ? "CRITICAL" : anomalyPriority === "P2" ? "ATTENTION" : "NORMAL";
+
+                    const sNodeId = md.s_node || `N-${s[0].toFixed(0)}-${s[2].toFixed(0)}`;
+                    const fNodeId = md.f_node || `N-${e[0].toFixed(0)}-${e[2].toFixed(0)}`;
+                    if (!planNodes.has(sNodeId)) {
+                        planNodes.set(sNodeId, { id: sNodeId, label: sNodeId, x: s[0], y: s[2], z: selectedElevation, elevation: selectedElevation, connectedMembers: [qid], hasAnomaly });
+                    }
+                    if (!planNodes.has(fNodeId)) {
+                        planNodes.set(fNodeId, { id: fNodeId, label: fNodeId, x: e[0], y: e[2], z: selectedElevation, elevation: selectedElevation, connectedMembers: [qid], hasAnomaly });
+                    }
+
+                    planMembers.push({
+                        id: String(c.id || qid),
+                        label: qid,
+                        code,
+                        startNodeId: sNodeId,
+                        endNodeId: fNodeId,
+                        startX: s[0],
+                        startY: s[2],
+                        startZ: selectedElevation,
+                        endX: e[0],
+                        endY: e[2],
+                        endZ: selectedElevation,
+                        od: Number(md.od || md.diameter || md.outer_diameter || md.additionalInfo?.od || 610),
+                        wt: Number(md.wt || md.wall_thk || md.wall_thickness || md.nominal_wt || md.nominal_thickness || md.nominal_wall_thickness || md.additionalInfo?.wall_thk || md.additionalInfo?.wt || 16),
+                        length: Math.hypot(e[0] - s[0], e[2] - s[2]) || Number(md.dist || 10),
+                        face: md.face || "PLAN",
+                        elevationLevel: selectedElevation,
+                        isLeg: false,
+                        hasAnomaly,
+                        anomalyPriority,
+                        condition,
+                        inspections: c.inspections || [],
+                        anomalies: compAnomalies,
+                        dbRecord: c,
+                    });
+
+                    if (hasAnomaly) {
+                        const a0 = compAnomalies[0];
+                        planAnomalies.push({
+                            id: String(a0.id || `ANOM-${c.id}`),
+                            refNo: a0.display_ref_no || `ANM-${c.id}`,
+                            componentId: qid,
+                            priority: anomalyPriority || "P3",
+                            defectType: a0.defect_type || "ANOMALY",
+                            description: a0.description || "Structural anomaly",
+                            x: (s[0] + e[0]) / 2,
+                            y: (s[2] + e[2]) / 2,
+                            elevation: selectedElevation,
+                            status: a0.status || "OPEN",
+                        });
+                    }
+                }
+            }
+        });
+
+        // Resolve Conductors at selectedElevation using associated CGF / Conductor Guide (diagonal midpoint) first, then w3d segments
+        const lookupPlanNode = (nodeName: any): StructuralNode | undefined => {
+            if (!nodeName) return undefined;
+            const norm = String(nodeName).trim().toUpperCase();
+            if (planNodes.has(norm)) return planNodes.get(norm);
+            const bare = norm.replace(/^N/, "");
+            if (planNodes.has(bare)) return planNodes.get(bare);
+            if (planNodes.has(`N${bare}`)) return planNodes.get(`N${bare}`);
+            return undefined;
+        };
+
+        const extractIdx = (str: string): string | null => {
+            const m = str.match(/(?:CGF|CF|CG|CB|COND|CONDUCTOR|CD)[-_ ]*0*(\d+)/i);
+            if (m) return m[1];
+            const parts = str.match(/\d+/g);
+            return parts && parts.length > 0 ? String(Number(parts[parts.length - 1])) : null;
+        };
+
+        const cgfAtElv: Array<{
+            qid: string;
+            parentCompId: number | null;
+            parentQid: string;
+            idx: string | null;
+            midX: number;
+            midZ: number;
+        }> = [];
+
+        cgfRawList.forEach((cgf: any) => {
+            const cgfMd = cgf.metadata || {};
+            const cgfCid = Number(cgf.id);
+            const cgfQid = String(cgf.q_id || cgf.name || "").toUpperCase().trim();
+            const cgfW3d = w3dMapByCompId.get(cgfCid) || w3dMapByQId.get(cgfQid);
+
+            const elv1 = sanitizeElevation(cgfMd.elv_1 ?? cgfMd.elevation1 ?? cgfW3d?.start_y ?? NaN);
+            const elv2 = sanitizeElevation(cgfMd.elv_2 ?? cgfMd.elevation2 ?? cgfW3d?.end_y ?? elv1);
+            const sNode = lookupPlanNode(cgfMd.s_node || cgfMd.start_node);
+            const fNode = lookupPlanNode(cgfMd.f_node || cgfMd.end_node);
+
+            const elvMatches =
+                (isFinite(elv1) && Math.abs(elv1 - selectedElevation) <= tol) ||
+                (isFinite(elv2) && Math.abs(elv2 - selectedElevation) <= tol) ||
+                (!isFinite(elv1) && sNode !== undefined && fNode !== undefined);
+
+            if (!elvMatches) return;
+
+            let midX: number | null = null;
+            let midZ: number | null = null;
+
+            if (sNode && fNode) {
+                midX = (sNode.x + fNode.x) / 2;
+                midZ = (sNode.y + fNode.y) / 2;
+            } else if (cgfW3d) {
+                const gs = getVec(cgfW3d, false);
+                const ge = getVec(cgfW3d, true);
+                midX = (gs[0] + ge[0]) / 2;
+                midZ = (gs[2] + ge[2]) / 2;
+            } else if (sNode) {
+                midX = sNode.x;
+                midZ = sNode.y;
+            } else if (fNode) {
+                midX = fNode.x;
+                midZ = fNode.y;
+            }
+
+            if (midX !== null && midZ !== null && isFinite(midX) && isFinite(midZ)) {
+                const parentCompIdRaw = Number(cgfMd.associated_comp_id || cgf.associated_comp_id || cgfMd.parent_id || 0);
+                const parentQid = String(
+                    cgfMd.associated_qid || cgfMd.cgf_qid || cgfMd.s_member || cgfMd.associated_member || cgfMd.associated_pipe || cgfMd.parent_qid || ""
+                ).toUpperCase().trim();
+                cgfAtElv.push({
+                    qid: cgfQid,
+                    parentCompId: parentCompIdRaw > 0 ? parentCompIdRaw : null,
+                    parentQid,
+                    idx: extractIdx(cgfQid),
+                    midX,
+                    midZ,
+                });
+            }
+        });
+
+        conductorRawList.forEach((c: any) => {
+            const cid = Number(c.id);
+            const qid = String(c.q_id || c.name || "").toUpperCase().trim();
+            const md = c.metadata || {};
+            const condIdx = extractIdx(qid);
+
+            let posX: number | null = null;
+            let posZ: number | null = null;
+
+            // 1. Prefer associated CGF / Conductor Guide diagonal midpoint at selectedElevation
+            const matchedCgf =
+                cgfAtElv.find(g => g.parentCompId !== null && cid > 0 && g.parentCompId === cid) ||
+                cgfAtElv.find(g => g.parentQid && (g.parentQid === qid || qid.includes(g.parentQid) || g.parentQid.includes(qid))) ||
+                cgfAtElv.find(g => condIdx && g.idx && g.idx === condIdx);
+
+            if (matchedCgf) {
+                posX = matchedCgf.midX;
+                posZ = matchedCgf.midZ;
+            }
+
+            // 2. Fallback to w3d conductor segments spanning selectedElevation
+            if (posX === null || posZ === null) {
+                const matchingW3d = w3dComponents.filter((w: any) => {
+                    const wCid = Number(w.component_id || w.comp_id || w.custom_props?.comp_id || w.component?.id || w.id);
+                    const wQid = String(w.q_id || w.custom_props?.q_id || w.component?.q_id || w.label || "").toUpperCase().trim();
+                    return (cid && !isNaN(cid) && wCid === cid) || (qid && wQid === qid);
+                });
+                for (const w of matchingW3d) {
+                    const s = getVec(w, false);
+                    const e = getVec(w, true);
+                    const minY = Math.min(s[1], e[1]);
+                    const maxY = Math.max(s[1], e[1]);
+                    if ((Math.abs(maxY - minY) < 0.5) || (selectedElevation <= maxY + tol && selectedElevation >= minY - tol)) {
+                        const dy = e[1] - s[1];
+                        const t = Math.abs(dy) > 0.01 ? Math.max(0, Math.min(1, (selectedElevation - s[1]) / dy)) : 0;
+                        posX = s[0] + (e[0] - s[0]) * t;
+                        posZ = s[2] + (e[2] - s[2]) * t;
+                        break;
+                    }
+                }
+            }
+
+            if (posX !== null && posZ !== null && isFinite(posX) && isFinite(posZ)) {
+                const compAnomalies = c.anomalies || [];
+                planConductors.push({
+                    id: String(c.id || qid),
+                    label: qid || `CD-${c.id}`,
+                    x: posX,
+                    z: posZ,
+                    member: {
+                        id: String(c.id || qid),
+                        label: qid || `CD-${c.id}`,
+                        code: "CD",
+                        startNodeId: md.s_node || "TOPSIDE",
+                        endNodeId: md.f_node || "MUDLINE",
+                        startX: posX,
+                        startY: selectedElevation,
+                        startZ: posZ,
+                        endX: posX,
+                        endY: selectedElevation,
+                        endZ: posZ,
+                        od: Number(md.od || md.diameter || md.outer_diameter || md.additionalInfo?.od || 762),
+                        wt: Number(md.wt || md.wall_thk || md.wall_thickness || md.nominal_wt || md.nominal_thickness || md.nominal_wall_thickness || md.additionalInfo?.wall_thk || md.additionalInfo?.wt || 25),
+                        length: Number(md.dist || waterDepth + 15),
+                        face: md.face || "PLAN",
+                        elevationLevel: selectedElevation,
+                        isLeg: false,
+                        hasAnomaly: compAnomalies.length > 0,
+                        condition: compAnomalies.length > 0 ? "ATTENTION" : "NORMAL",
+                        inspections: c.inspections || [],
+                        anomalies: compAnomalies,
+                        dbRecord: c,
+                    },
+                });
+            }
+        });
+
+        // Place Elevation (Plan) View anodes onto their parent HM member by s_node/f_node, s_leg/f_leg, and dist/member.length
+        const projectPointToSegment = (px: number, py: number, x1: number, y1: number, x2: number, y2: number) => {
+            const dx = x2 - x1;
+            const dy = y2 - y1;
+            const lenSq = dx * dx + dy * dy;
+            if (lenSq < 1e-6) return { x: x1, y: y1, dist: Math.hypot(px - x1, py - y1) };
+            const t = Math.max(0.08, Math.min(0.92, ((px - x1) * dx + (py - y1) * dy) / lenSq));
+            const projX = x1 + t * dx;
+            const projY = y1 + t * dy;
+            return { x: projX, y: projY, dist: Math.hypot(px - projX, py - projY) };
+        };
+
+        if (planMembers.length > 0 && planAnodes.length > 0) {
+            const normNode = (n?: string) => (n || "").trim().toUpperCase().replace(/^N/, "");
+            const planByMember = new Map<string, Array<{ anode: any; member: StructuralMember; reversed: boolean }>>();
+
+            planAnodes.forEach((anode: any) => {
+                const aS = normNode(anode.sNode);
+                const aF = normNode(anode.fNode);
+                let targetMember: StructuralMember | undefined;
+                let reversed = false;
+
+                if (aS && aF && aS !== aF) {
+                    targetMember = planMembers.find(m => {
+                        const mS = normNode(m.startNodeId);
+                        const mF = normNode(m.endNodeId);
+                        if (mS === aS && mF === aF) { reversed = false; return true; }
+                        if (mS === aF && mF === aS) { reversed = true; return true; }
+                        return false;
+                    });
+                }
+                if (!targetMember && anode.memberId) {
+                    targetMember = planMembers.find(m => m.label === anode.memberId || m.label.includes(anode.memberId));
+                }
+                if (!targetMember && (anode.sLeg || anode.fLeg)) {
+                    targetMember = planMembers.find(m => {
+                        const mMd = m.dbRecord?.metadata || {};
+                        const mSLeg = String(mMd.s_leg || "").toUpperCase().trim();
+                        const mFLeg = String(mMd.f_leg || "").toUpperCase().trim();
+                        return (anode.sLeg && (mSLeg === anode.sLeg || mFLeg === anode.sLeg)) ||
+                               (anode.fLeg && (mSLeg === anode.fLeg || mFLeg === anode.fLeg));
+                    });
+                }
+                if (!targetMember) {
+                    let bestDist = Infinity;
+                    for (const m of planMembers) {
+                        const proj = projectPointToSegment(anode.x, anode.y, m.startX, m.startY, m.endX, m.endY);
+                        if (proj.dist < bestDist) {
+                            bestDist = proj.dist;
+                            if (bestDist <= 3.0) targetMember = m;
+                        }
+                    }
+                }
+
+                if (targetMember) {
+                    const list = planByMember.get(targetMember.id) || [];
+                    list.push({ anode, member: targetMember, reversed });
+                    planByMember.set(targetMember.id, list);
+                }
+            });
+
+            planByMember.forEach((items) => {
+                items.sort((a, b) => {
+                    const dA = a.anode.dist ?? Number.POSITIVE_INFINITY;
+                    const dB = b.anode.dist ?? Number.POSITIVE_INFINITY;
+                    if (dA !== dB) return dA - dB;
+                    return String(a.anode.label || "").localeCompare(String(b.anode.label || ""));
+                });
+
+                const count = items.length;
+                const m = items[0].member;
+                const totalLen = m.length > 0 ? m.length : Math.hypot(m.endX - m.startX, m.endY - m.startY);
+                const distinctDists = new Set(items.map(it => it.anode.dist).filter((d: any) => d !== undefined && d > 0));
+                const useExplicitDist = distinctDists.size === count && totalLen > 0;
+
+                items.forEach((item, idx) => {
+                    let t = count === 1 ? 0.5 : 0.12 + (idx / (count - 1)) * 0.76;
+                    if (useExplicitDist && item.anode.dist !== undefined) {
+                        t = Math.max(0.06, Math.min(0.94, item.anode.dist / totalLen));
+                    }
+                    if (item.reversed) t = 1 - t;
+                    item.anode.x = m.startX + (m.endX - m.startX) * t;
+                    item.anode.y = m.startY + (m.endY - m.startY) * t;
+                });
+            });
+        }
+
+        // Align planLegs to the actual HM outer perimeter row/column intersections at selectedElevation
+        // Group E-W HM segments by Z and N-S HM segments by X (summing split segments so subdivided edges still count 100%)
+        const ewBuckets: Array<{ z: number; spanX: number; minX: number; maxX: number }> = [];
+        const nsBuckets: Array<{ x: number; spanZ: number; minZ: number; maxZ: number }> = [];
+
+        planMembers.forEach(m => {
+            const dx = Math.abs(m.startX - m.endX);
+            const dz = Math.abs(m.startY - m.endY);
+            if (dz <= 1.0 && dx >= 2.0) {
+                const avgZ = (m.startY + m.endY) / 2;
+                const b = ewBuckets.find(item => Math.abs(item.z - avgZ) <= 1.0);
+                const lo = Math.min(m.startX, m.endX);
+                const hi = Math.max(m.startX, m.endX);
+                if (b) {
+                    b.spanX += dx;
+                    b.minX = Math.min(b.minX, lo);
+                    b.maxX = Math.max(b.maxX, hi);
+                } else {
+                    ewBuckets.push({ z: avgZ, spanX: dx, minX: lo, maxX: hi });
+                }
+            } else if (dx <= 1.0 && dz >= 1.5) {
+                const avgX = (m.startX + m.endX) / 2;
+                const b = nsBuckets.find(item => Math.abs(item.x - avgX) <= 1.0);
+                const lo = Math.min(m.startY, m.endY);
+                const hi = Math.max(m.startY, m.endY);
+                if (b) {
+                    b.spanZ += dz;
+                    b.minZ = Math.min(b.minZ, lo);
+                    b.maxZ = Math.max(b.maxZ, hi);
+                } else {
+                    nsBuckets.push({ x: avgX, spanZ: dz, minZ: lo, maxZ: hi });
+                }
+            }
+        });
+
+        const maxEwSpan = ewBuckets.length > 0 ? Math.max(...ewBuckets.map(b => b.spanX)) : 0;
+        const mainEwRows = ewBuckets
+            .filter(b => b.spanX >= maxEwSpan * 0.55)
+            .sort((a, b) => a.z - b.z);
+
+        const rawPerimZ = planMembers.flatMap(m => [m.startY, m.endY]).filter(isFinite);
+        let hmMinZVal = mainEwRows.length >= 2 ? mainEwRows[0].z : (rawPerimZ.length > 0 ? Math.min(...rawPerimZ) : null);
+        let hmMaxZVal = mainEwRows.length >= 2 ? mainEwRows[mainEwRows.length - 1].z : (rawPerimZ.length > 0 ? Math.max(...rawPerimZ) : null);
+        if (hmMinZVal !== null && hmMaxZVal !== null && Math.abs(hmMaxZVal - hmMinZVal) < 2.0) {
+            hmMinZVal = null;
+            hmMaxZVal = null;
+        }
+        const zSpan = hmMinZVal !== null && hmMaxZVal !== null ? Math.abs(hmMaxZVal - hmMinZVal) : 0;
+
+        // Full-span N-S transverse HM lines (Row 1, Row 2, Row 3, Row 4)
+        const transverseXs = nsBuckets
+            .filter(b => zSpan > 2.0 ? (b.maxZ - b.minZ) >= zSpan * 0.75 : b.spanZ >= 4.0)
+            .map(b => b.x)
+            .sort((a, b) => a - b);
+
+        // If foundationMembers had no LEG-* entries, synthesize leg labels from transverseXs / perimeter
+        if (planLegs.length === 0 && hmMinZVal !== null && hmMaxZVal !== null) {
+            const perimX = planMembers.flatMap(m => [m.startX, m.endX]).filter(isFinite);
+            const fallbackXs = transverseXs.length >= 2
+                ? transverseXs
+                : (perimX.length >= 2 ? [Math.min(...perimX), Math.max(...perimX)] : []);
+            fallbackXs.forEach((x, idx) => {
+                planLegs.push({ label: `A${idx + 1}`, x, z: hmMaxZVal! });
+                planLegs.push({ label: `B${idx + 1}`, x, z: hmMinZVal! });
+            });
+        }
+
+        const nodeList = Array.from(planNodes.values());
+        const alignRowLegs = (rowLegs: typeof planLegs, targetZ: number | null) => {
+            if (rowLegs.length === 0) return;
+            rowLegs.sort((a, b) => a.x - b.x);
+
+            if (targetZ !== null && transverseXs.length === rowLegs.length) {
+                rowLegs.forEach((leg, idx) => {
+                    leg.x = transverseXs[idx];
+                    leg.z = targetZ;
+                });
+                return;
+            }
+
+            if (targetZ !== null && transverseXs.length > rowLegs.length) {
+                // Pick the closest distinct transverseX for each leg
+                const used = new Set<number>();
+                rowLegs.forEach(leg => {
+                    let bestIdx = -1;
+                    let bestDist = Infinity;
+                    transverseXs.forEach((tx, idx) => {
+                        if (used.has(idx)) return;
+                        const d = Math.abs(tx - leg.x);
+                        if (d < bestDist) {
+                            bestDist = d;
+                            bestIdx = idx;
+                        }
+                    });
+                    if (bestIdx !== -1) {
+                        used.add(bestIdx);
+                        leg.x = transverseXs[bestIdx];
+                        leg.z = targetZ;
+                    }
+                });
+                return;
+            }
+
+            if (nodeList.length > 0 && targetZ !== null) {
+                const edgeNodes = nodeList.filter(n => Math.abs(n.y - targetZ) <= 1.5);
+                const pool = edgeNodes.length > 0 ? edgeNodes : nodeList;
+                const usedNodeIds = new Set<string>();
+                rowLegs.forEach(leg => {
+                    let bestNode: StructuralNode | null = null;
+                    let bestDist = Infinity;
+                    for (const n of pool) {
+                        if (usedNodeIds.has(n.id)) continue;
+                        const d = Math.hypot(n.x - leg.x, n.y - targetZ);
+                        if (d < bestDist) {
+                            bestDist = d;
+                            bestNode = n;
+                        }
+                    }
+                    if (bestNode) {
+                        usedNodeIds.add(bestNode.id);
+                        leg.x = bestNode.x;
+                        leg.z = targetZ;
+                    }
+                });
+            }
+        };
+
+        const rowALegs = planLegs.filter(l => l.label.startsWith("A"));
+        const rowBLegs = planLegs.filter(l => l.label.startsWith("B"));
+        const otherLegs = planLegs.filter(l => !l.label.startsWith("A") && !l.label.startsWith("B"));
+
+        alignRowLegs(rowALegs, hmMaxZVal);
+        alignRowLegs(rowBLegs, hmMinZVal);
+        if (otherLegs.length > 0 && nodeList.length > 0) {
+            otherLegs.forEach(leg => {
+                let bestNode: StructuralNode | null = null;
+                let bestDist = Infinity;
+                for (const n of nodeList) {
+                    const d = Math.hypot(n.x - leg.x, n.y - leg.z);
+                    if (d < bestDist) {
+                        bestDist = d;
+                        bestNode = n;
+                    }
+                }
+                if (bestNode && bestDist <= 10.0) {
+                    leg.x = bestNode.x;
+                    leg.z = bestNode.y;
+                }
+            });
+        }
+
+        // Ensure Risers (RS) are positioned outside the HM jacket perimeter at selectedElevation
+        const perimX = [...planMembers.flatMap(m => [m.startX, m.endX]), ...planLegs.map(l => l.x)].filter(isFinite);
+        const perimZ = [...planMembers.flatMap(m => [m.startY, m.endY]), ...planLegs.map(l => l.z)].filter(isFinite);
+        if (perimX.length > 0 && perimZ.length > 0) {
+            const hmMinX = Math.min(...perimX);
+            const hmMaxX = Math.max(...perimX);
+            const hmMinZ = Math.min(...perimZ);
+            const hmMaxZ = Math.max(...perimZ);
+            const riserOffset = Math.max(1.5, (hmMaxX - hmMinX) * 0.06);
+
+            planRisers.forEach(rc => {
+                if (rc.code !== "RS" && !rc.label.startsWith("RS-") && !rc.label.includes("RISER")) return;
+                const insideX = rc.x >= hmMinX - 0.3 && rc.x <= hmMaxX + 0.3;
+                const insideZ = rc.z >= hmMinZ - 0.3 && rc.z <= hmMaxZ + 0.3;
+                if (!insideX || !insideZ) return;
+
+                const faceUpper = String(rc.member.face || "").toUpperCase();
+                if (faceUpper.includes("B") && !faceUpper.includes("A")) {
+                    rc.z = hmMinZ - riserOffset;
+                } else if (faceUpper.includes("A") && !faceUpper.includes("B")) {
+                    rc.z = hmMaxZ + riserOffset;
+                } else if (faceUpper.includes("1")) {
+                    rc.x = hmMinX - riserOffset;
+                } else if (faceUpper.includes("4") || faceUpper.includes("3") || faceUpper.includes("2")) {
+                    // Check distance to nearest edge among minZ, maxZ, minX, maxX
+                    const dMinZ = Math.abs(rc.z - hmMinZ);
+                    const dMaxZ = Math.abs(hmMaxZ - rc.z);
+                    const dMinX = Math.abs(rc.x - hmMinX);
+                    const dMaxX = Math.abs(hmMaxX - rc.x);
+                    const minD = Math.min(dMinZ, dMaxZ, dMinX, dMaxX);
+                    if (minD === dMinZ) rc.z = hmMinZ - riserOffset;
+                    else if (minD === dMaxZ) rc.z = hmMaxZ + riserOffset;
+                    else if (minD === dMinX) rc.x = hmMinX - riserOffset;
+                    else rc.x = hmMaxX + riserOffset;
+                } else {
+                    const dMinZ = Math.abs(rc.z - hmMinZ);
+                    const dMaxZ = Math.abs(hmMaxZ - rc.z);
+                    const dMinX = Math.abs(rc.x - hmMinX);
+                    const dMaxX = Math.abs(hmMaxX - rc.x);
+                    const minD = Math.min(dMinZ, dMaxZ, dMinX, dMaxX);
+                    if (minD === dMinZ) rc.z = hmMinZ - riserOffset;
+                    else if (minD === dMaxZ) rc.z = hmMaxZ + riserOffset;
+                    else if (minD === dMinX) rc.x = hmMinX - riserOffset;
+                    else rc.x = hmMaxX + riserOffset;
+                }
+                rc.member.startX = rc.x;
+                rc.member.endX = rc.x;
+                rc.member.startZ = rc.z;
+                rc.member.endZ = rc.z;
+            });
+        }
+
+        const allX = [...planMembers.flatMap(m => [m.startX, m.endX]), ...planLegs.map(l => l.x), ...planConductors.map(c => c.x), ...planRisers.map(r => r.x)].filter(isFinite);
+        const allZ = [...planMembers.flatMap(m => [m.startY, m.endY]), ...planLegs.map(l => l.z), ...planConductors.map(c => c.z), ...planRisers.map(r => r.z)].filter(isFinite);
+        const minX = allX.length > 0 ? Math.min(...allX) : -15;
+        const maxX = allX.length > 0 ? Math.max(...allX) : 15;
+        const minZ = allZ.length > 0 ? Math.min(...allZ) : -15;
+        const maxZ = allZ.length > 0 ? Math.max(...allZ) : 15;
+        const span = Math.max(maxX - minX, maxZ - minZ, 12);
+        const cx = (minX + maxX) / 2;
+        const cz = (minZ + maxZ) / 2;
+
+        return {
+            members: planMembers,
+            nodes: Array.from(planNodes.values()),
+            anodes: planAnodes,
+            anomalies: planAnomalies,
+            legs: planLegs,
+            risers: planRisers,
+            conductors: planConductors,
+            bounds: {
+                minX: cx - span * 0.65,
+                maxX: cx + span * 0.65,
+                minZ: cz - span * 0.65,
+                maxZ: cz + span * 0.65,
+            },
+        };
+    }, [viewMode, selectedElevation, rawComponents, webapp3dData]);
 
     // ─── 2D COORDINATE PROJECTION SYSTEM ───
     const svgWidth = 840;
@@ -1141,30 +2347,34 @@ export function Live2DStructureViewer({
     return (
         <div className={cn("space-y-4", className)}>
             {/* ═══ TOP CONTROLS & PHASE SWITCHER ═══ */}
-            <div className="flex flex-wrap items-center justify-between gap-3 p-4 rounded-2xl bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border border-slate-200 dark:border-slate-800 shadow-sm">
-                {/* Dynamic Face Selector */}
-                <div className="flex items-center gap-1.5 overflow-x-auto py-1 max-w-full">
-                    <span className="text-[10px] font-black uppercase text-slate-400 tracking-wider flex items-center gap-1 mr-1 shrink-0">
-                        <Compass className="w-3.5 h-3.5 text-blue-500" />
-                        Face:
-                    </span>
-                    {availableFaces.map(face => (
-                        <button
-                            key={face}
-                            onClick={() => setSelectedFace(face)}
-                            className={cn(
-                                "px-3 py-1.5 rounded-xl text-xs font-black uppercase tracking-tight transition-all shrink-0",
-                                selectedFace === face
-                                    ? "bg-blue-600 text-white shadow-md shadow-blue-500/25"
-                                    : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700"
-                            )}
-                        >
-                            {face}
-                        </button>
-                    ))}
-                </div>
+            <div className="flex flex-col gap-3 p-4 rounded-2xl bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border border-slate-200 dark:border-slate-800 shadow-sm">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                    {/* Dynamic Face Selector */}
+                    <div className="flex items-center gap-1.5 overflow-x-auto py-1 max-w-full">
+                        <span className="text-[10px] font-black uppercase text-slate-400 tracking-wider flex items-center gap-1 mr-1 shrink-0">
+                            <Compass className="w-3.5 h-3.5 text-blue-500" />
+                            Face:
+                        </span>
+                        {availableFaces.map(face => (
+                            <button
+                                key={face}
+                                onClick={() => {
+                                    setViewMode("face");
+                                    setSelectedFace(face);
+                                }}
+                                className={cn(
+                                    "px-3 py-1.5 rounded-xl text-xs font-black uppercase tracking-tight transition-all shrink-0",
+                                    viewMode === "face" && selectedFace === face
+                                        ? "bg-blue-600 text-white shadow-md shadow-blue-500/25"
+                                        : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700"
+                                )}
+                            >
+                                {face}
+                            </button>
+                        ))}
+                    </div>
 
-                {/* Campaign Phase dropdown & Action buttons */}
+                    {/* Campaign Phase dropdown & Action buttons */}
                 <div className="flex items-center gap-2">
                     {/* Phase selection */}
                     <div className="flex items-center gap-1.5 bg-slate-100 dark:bg-slate-800/80 px-2.5 py-1 rounded-xl border border-slate-200 dark:border-slate-700">
@@ -1223,6 +2433,34 @@ export function Live2DStructureViewer({
                         <span>Print 2D Report</span>
                     </Button>
                 </div>
+                </div>
+
+                {/* Dynamic Elevation (Plan View) Selector */}
+                {mainElevationOptions.length > 0 && (
+                    <div className="flex items-center gap-1.5 overflow-x-auto pt-2 border-t border-slate-100 dark:border-slate-800/80 max-w-full">
+                        <span className="text-[10px] font-black uppercase text-slate-400 tracking-wider flex items-center gap-1 mr-1 shrink-0">
+                            <Layers className="w-3.5 h-3.5 text-emerald-500" />
+                            Elevation (Plan):
+                        </span>
+                        {mainElevationOptions.map(elv => (
+                            <button
+                                key={`elv-tab-${elv}`}
+                                onClick={() => {
+                                    setViewMode("elevation");
+                                    setSelectedElevation(elv);
+                                }}
+                                className={cn(
+                                    "px-2.5 py-1 rounded-lg text-[11px] font-black uppercase tracking-tight transition-all shrink-0",
+                                    viewMode === "elevation" && Math.abs(selectedElevation - elv) < 0.05
+                                        ? "bg-emerald-600 text-white shadow-md shadow-emerald-500/25"
+                                        : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700"
+                                )}
+                            >
+                                {elv >= 0 ? `EL (+) ${elv.toFixed(1)}M` : `EL (-) ${Math.abs(elv).toFixed(1)}M`}
+                            </button>
+                        ))}
+                    </div>
+                )}
             </div>
 
             {/* ═══ MAIN 2D SCHEMATIC CANVAS ═══ */}
@@ -1299,6 +2537,17 @@ export function Live2DStructureViewer({
                     onMouseUp={handleMouseUp}
                     onMouseLeave={handleMouseUp}
                 >
+                    {isDrawingLoading ? (
+                        <div className="flex flex-col items-center justify-center gap-3 text-center px-6 z-10">
+                            <div className="w-12 h-12 border-4 border-slate-700 border-t-blue-500 rounded-full animate-spin" />
+                            <div className="text-sm font-black uppercase tracking-wider text-blue-400">
+                                Generating 2D Structural Drawing...
+                            </div>
+                            <p className="text-xs font-medium text-slate-400 max-w-sm">
+                                Please wait while components, 3D geometry, faces, and elevations are plotted for <span className="font-bold text-slate-200">{structureName}</span>.
+                            </p>
+                        </div>
+                    ) : (
                     <svg
                         className="w-full h-full max-w-[850px] transition-transform duration-75"
                         viewBox={`0 0 ${svgWidth} ${svgHeight}`}
@@ -1317,9 +2566,10 @@ export function Live2DStructureViewer({
                         {viewTheme === "cad" && <rect width={svgWidth} height={svgHeight} fill="url(#cadGrid)" />}
 
                         {/* ─── 1. ELEVATION DATUM AXIS (LEFT SIDE) ─── */}
-                        {showElevations && filteredModel.elevations.map(elv => {
+                        {viewMode === "face" && showElevations && filteredModel.elevations.map(elv => {
                             const py = mapY(elv.elv);
                             const isMSL = Math.abs(elv.elv) < 0.01;
+                            const isMain = elv.isMain || isMSL;
                             const strokeColor = viewTheme === "cad" ? "#0f172a" : "#38bdf8";
 
                             return (
@@ -1330,18 +2580,24 @@ export function Live2DStructureViewer({
                                         x2={svgWidth - paddingRight}
                                         y2={py}
                                         stroke={strokeColor}
-                                        strokeWidth={isMSL ? "1.5" : "1"}
-                                        strokeDasharray={isMSL ? "none" : "3,3"}
-                                        opacity={isMSL ? 0.7 : 0.25}
+                                        strokeWidth={isMSL ? "1.8" : isMain ? "1.3" : "0.8"}
+                                        strokeDasharray={isMSL ? "none" : isMain ? "4,3" : "2,4"}
+                                        opacity={isMSL ? 0.8 : isMain ? 0.45 : 0.18}
                                     />
                                     <text
                                         x={paddingLeft - 35}
                                         y={py - 4}
                                         textAnchor="end"
                                         fontFamily="monospace"
-                                        fontSize="9.5"
-                                        fontWeight="800"
-                                        fill={isMSL ? (viewTheme === "cad" ? "#0284c7" : "#38bdf8") : (viewTheme === "cad" ? "#475569" : "#94a3b8")}
+                                        fontSize={isMain ? "10.5" : "8.5"}
+                                        fontWeight={isMain ? "900" : "600"}
+                                        fill={
+                                            isMSL
+                                                ? (viewTheme === "cad" ? "#0284c7" : "#38bdf8")
+                                                : isMain
+                                                    ? (viewTheme === "cad" ? "#0f172a" : "#f8fafc")
+                                                    : (viewTheme === "cad" ? "#64748b" : "#64748b")
+                                        }
                                     >
                                         {elv.elv >= 0 ? `EL (+) ${elv.elv.toFixed(1)}M` : `EL (-) ${Math.abs(elv.elv).toFixed(1)}M`}
                                     </text>
@@ -1356,6 +2612,219 @@ export function Live2DStructureViewer({
                                 </g>
                             );
                         })}
+
+                        {/* ═══ ELEVATION (PLAN) VIEW RENDERING ═══ */}
+                        {viewMode === "elevation" && planViewData && (() => {
+                            const pMapX = (x: number) => {
+                                const norm = (x - planViewData.bounds.minX) / (planViewData.bounds.maxX - planViewData.bounds.minX || 1);
+                                return 110 + norm * (svgWidth - 220);
+                            };
+                            const pMapY = (z: number) => {
+                                const norm = (z - planViewData.bounds.minZ) / (planViewData.bounds.maxZ - planViewData.bounds.minZ || 1);
+                                return (svgHeight - 90) - norm * (svgHeight - 170);
+                            };
+                            const elvLabel = selectedElevation >= 0 ? `EL (+) ${selectedElevation.toFixed(1)}M` : `EL (-) ${Math.abs(selectedElevation).toFixed(1)}M`;
+                            return (
+                                <g>
+                                    {/* Plan View Header */}
+                                    <text x={svgWidth / 2} y={38} textAnchor="middle" fontSize="13" fontWeight="900" letterSpacing="0.1em" fill={viewTheme === "cad" ? "#0f172a" : "#38bdf8"}>
+                                        PLAN VIEW &middot; {elvLabel} &middot; {structureName.toUpperCase()}
+                                    </text>
+
+                                    {/* Horizontal Structural Members */}
+                                    {planViewData.members.map(member => {
+                                        const sx = pMapX(member.startX);
+                                        const sy = pMapY(member.startY);
+                                        const ex = pMapX(member.endX);
+                                        const ey = pMapY(member.endY);
+                                        const isSelected = selectedMember?.id === member.id;
+                                        let strokeColor = viewTheme === "cad" ? "#0f172a" : "#60a5fa";
+                                        if (member.condition === "CRITICAL") strokeColor = "#ef4444";
+                                        else if (member.condition === "ATTENTION") strokeColor = "#f59e0b";
+                                        if (isSelected) strokeColor = "#38bdf8";
+
+                                        return (
+                                            <g key={`plan-m-${member.id}`} className="cursor-pointer" onClick={() => setSelectedMember(member)}>
+                                                <line x1={sx} y1={sy} x2={ex} y2={ey} stroke="transparent" strokeWidth="14" />
+                                                <line x1={sx} y1={sy} x2={ex} y2={ey} stroke={strokeColor} strokeWidth={isSelected ? "4.5" : "2.8"} strokeLinecap="round" />
+                                                {showMemberLabels && (
+                                                    <text
+                                                        x={(sx + ex) / 2}
+                                                        y={(sy + ey) / 2 - 5}
+                                                        textAnchor="middle"
+                                                        fontSize="7.5"
+                                                        fontWeight="800"
+                                                        fill={viewTheme === "cad" ? "#1e293b" : "#cbd5e1"}
+                                                    >
+                                                        &oslash;{member.od}x{member.wt}WT
+                                                    </text>
+                                                )}
+                                            </g>
+                                        );
+                                    })}
+
+                                    {/* Risers & Caissons Labels (rendered beneath objects, angled downward to avoid overlap) */}
+                                    {showAppurtenances && planViewData.risers.map(rc => {
+                                        const rx = pMapX(rc.x);
+                                        const rz = pMapY(rc.z);
+                                        const shortLbl = rc.label.replace(/-BODP-[A-Z0-9]+$/i, "").replace(/-JTUBE/i, "");
+                                        return (
+                                            <text
+                                                key={`plan-rc-lbl-${rc.id}`}
+                                                x={rx}
+                                                y={rz + 13}
+                                                transform={`rotate(55, ${rx}, ${rz + 13})`}
+                                                fontSize="7.5"
+                                                fontWeight="900"
+                                                fill={rc.color}
+                                                pointerEvents="none"
+                                                style={{ paintOrder: "stroke", stroke: viewTheme === "cad" ? "#ffffff" : "#020817", strokeWidth: 2 }}
+                                            >
+                                                {shortLbl}
+                                            </text>
+                                        );
+                                    })}
+
+                                    {/* Risers & Caissons Cross-sections (rendered on top so every object is clickable) */}
+                                    {showAppurtenances && planViewData.risers.map(rc => {
+                                        const isRcSelected = selectedMember?.id === rc.member.id;
+                                        const rx = pMapX(rc.x);
+                                        const rz = pMapY(rc.z);
+                                        return (
+                                            <g
+                                                key={`plan-rc-${rc.id}`}
+                                                className="cursor-pointer"
+                                                onClick={() => setSelectedMember(rc.member)}
+                                                onMouseEnter={() => setHoveredElement({ type: rc.code === "RS" ? "Riser" : "Caisson", id: rc.id, label: rc.label })}
+                                                onMouseLeave={() => setHoveredElement(null)}
+                                            >
+                                                <circle cx={rx} cy={rz} r="10" fill="transparent" />
+                                                <circle
+                                                    cx={rx}
+                                                    cy={rz}
+                                                    r={isRcSelected ? "8" : "6.5"}
+                                                    fill={rc.color}
+                                                    stroke={isRcSelected ? "#38bdf8" : "#ffffff"}
+                                                    strokeWidth={isRcSelected ? "2.2" : "1.5"}
+                                                />
+                                            </g>
+                                        );
+                                    })}
+
+                                    {/* Conductors Cross-sections (Elevation / Plan View Only) */}
+                                    {showAppurtenances && planViewData.conductors.map(cd => {
+                                        const isCdSelected = selectedMember?.id === cd.member.id;
+                                        const cx = pMapX(cd.x);
+                                        const cz = pMapY(cd.z);
+                                        return (
+                                            <g
+                                                key={`plan-cd-${cd.id}`}
+                                                transform={`translate(${cx}, ${cz})`}
+                                                className="cursor-pointer"
+                                                onClick={() => setSelectedMember(cd.member)}
+                                                onMouseEnter={() => setHoveredElement({ type: "Conductor", id: cd.id, label: cd.label })}
+                                                onMouseLeave={() => setHoveredElement(null)}
+                                            >
+                                                <circle cx="0" cy="0" r="9" fill="transparent" />
+                                                <circle
+                                                    cx="0"
+                                                    cy="0"
+                                                    r="5.5"
+                                                    fill={isCdSelected ? "#38bdf8" : "#f59e0b"}
+                                                    stroke="#ffffff"
+                                                    strokeWidth="1.5"
+                                                />
+                                                <circle cx="0" cy="0" r="2" fill="#0f172a" />
+                                            </g>
+                                        );
+                                    })}
+
+                                    {/* Nodes */}
+                                    {showNodes && planViewData.nodes.map(n => (
+                                        <g key={`plan-node-${n.id}`} transform={`translate(${pMapX(n.x)}, ${pMapY(n.y)})`}>
+                                            <circle cx="0" cy="0" r="3" fill={n.hasAnomaly ? "#ef4444" : "#38bdf8"} />
+                                            <text x="5" y="-5" fontSize="7" fontWeight="800" fill={viewTheme === "cad" ? "#334155" : "#94a3b8"}>{n.label}</text>
+                                        </g>
+                                    ))}
+
+                                    {/* Anodes (Amber markers centered directly on member) */}
+                                    {showAnodes && planViewData.anodes.map(a => {
+                                        const isAnSelected = selectedAnode?.id === a.id;
+                                        const ax = pMapX(a.x);
+                                        const ay = pMapY(a.y);
+                                        return (
+                                            <g
+                                                key={`plan-an-${a.id}`}
+                                                className="cursor-pointer"
+                                                onClick={() => setSelectedAnode(a)}
+                                                onMouseEnter={() => setHoveredElement({ type: "Anode", id: a.id, label: a.label })}
+                                                onMouseLeave={() => setHoveredElement(null)}
+                                            >
+                                                <rect
+                                                    x={ax - 4}
+                                                    y={ay - 4}
+                                                    width="8"
+                                                    height="8"
+                                                    rx="1.5"
+                                                    fill={isAnSelected ? "#38bdf8" : "#f59e0b"}
+                                                    stroke="#ffffff"
+                                                    strokeWidth={isAnSelected ? "1.8" : "1"}
+                                                />
+                                            </g>
+                                        );
+                                    })}
+
+                                    {/* Leg Cross-sections (rendered above framing & anodes so always visible) */}
+                                    {planViewData.legs.map((leg, idx) => {
+                                        const lx = pMapX(leg.x);
+                                        const lz = pMapY(leg.z);
+                                        const isSelected = leg.member && selectedMember?.id === leg.member.id;
+                                        return (
+                                            <g
+                                                key={`plan-leg-${leg.label}-${idx}`}
+                                                transform={`translate(${lx}, ${lz})`}
+                                                className="cursor-pointer"
+                                                onClick={() => leg.member && setSelectedMember(leg.member)}
+                                            >
+                                                <circle cx="0" cy="0" r="14" fill={isSelected ? "#0284c7" : (viewTheme === "cad" ? "#ffffff" : "#1e293b")} stroke={isSelected ? "#7dd3fc" : "#38bdf8"} strokeWidth="2.5" />
+                                                <text x="0" y="4" textAnchor="middle" fontSize="10" fontWeight="900" fill={isSelected ? "#ffffff" : (viewTheme === "cad" ? "#0f172a" : "#ffffff")}>
+                                                    {leg.label}
+                                                </text>
+                                            </g>
+                                        );
+                                    })}
+
+                                    {/* Anomalies */}
+                                    {showAnomalies && planViewData.anomalies.map(an => {
+                                        const isAnomSelected = selectedAnomaly?.id === an.id;
+                                        return (
+                                            <g
+                                                key={`plan-anom-${an.id}`}
+                                                transform={`translate(${pMapX(an.x)}, ${pMapY(an.y)})`}
+                                                className="cursor-pointer"
+                                                onClick={() => setSelectedAnomaly(an)}
+                                                onMouseEnter={() => setHoveredElement({ type: `Anomaly (${an.priority})`, id: an.id, label: `${an.refNo} · ${an.defectType}` })}
+                                                onMouseLeave={() => setHoveredElement(null)}
+                                            >
+                                                <circle cx="0" cy="0" r="12" fill="transparent" />
+                                                <circle
+                                                    cx="0"
+                                                    cy="0"
+                                                    r={isAnomSelected ? "8" : "6"}
+                                                    fill="#ef4444"
+                                                    stroke={isAnomSelected ? "#38bdf8" : "#ffffff"}
+                                                    strokeWidth={isAnomSelected ? "2.5" : "1.5"}
+                                                />
+                                                <text x="9" y="3" fontSize="8" fontWeight="900" fill="#ef4444">[{an.priority}] {getShortDefectCode(an.defectType)}</text>
+                                            </g>
+                                        );
+                                    })}
+                                </g>
+                            );
+                        })()}
+
+                        {viewMode === "face" && (
+                        <>
 
                         {/* ─── 2. SEABED BATHYMETRY & SCOUR PROFILE ─── */}
                         <g>
@@ -1381,9 +2850,9 @@ export function Live2DStructureViewer({
                         {/* ─── 3. TOPSIDE DECK BOX (+15M) ─── */}
                         <g>
                             <rect
-                                x={mapX(-projectedStructure.topHalfWidth * 0.9)}
+                                x={mapX(filteredModel.deckMinX)}
                                 y={mapY(18.0)}
-                                width={mapX(projectedStructure.topHalfWidth * 0.9) - mapX(-projectedStructure.topHalfWidth * 0.9)}
+                                width={mapX(filteredModel.deckMaxX) - mapX(filteredModel.deckMinX)}
                                 height={mapY(15.0) - mapY(18.0)}
                                 rx="4"
                                 fill={viewTheme === "cad" ? "#f8fafc" : "#1e293b"}
@@ -1391,7 +2860,7 @@ export function Live2DStructureViewer({
                                 strokeWidth="2"
                             />
                             <text
-                                x={mapX(0)}
+                                x={(mapX(filteredModel.deckMinX) + mapX(filteredModel.deckMaxX)) / 2}
                                 y={(mapY(18.0) + mapY(15.0)) / 2 + 4}
                                 textAnchor="middle"
                                 fontSize="10"
@@ -1404,29 +2873,80 @@ export function Live2DStructureViewer({
                         </g>
 
                         {/* ─── 4. RISERS & CAISSONS ─── */}
-                        {showAppurtenances && filteredModel.risersAndCaissons.map(rc => (
-                            <g key={rc.id}>
-                                <line
-                                    x1={mapX(rc.x)}
-                                    y1={mapY(rc.topY)}
-                                    x2={mapX(rc.x)}
-                                    y2={mapY(rc.bottomY)}
-                                    stroke={rc.color}
-                                    strokeWidth="3.5"
-                                    strokeLinecap="round"
-                                />
-                                <text
-                                    x={mapX(rc.x) + 6}
-                                    y={mapY(-8.0)}
-                                    fontSize="8"
-                                    fontWeight="900"
-                                    fill={rc.color}
-                                    style={{ paintOrder: "stroke", stroke: viewTheme === "cad" ? "#ffffff" : "#020817", strokeWidth: 2 }}
-                                >
-                                    {rc.label}
-                                </text>
-                            </g>
-                        ))}
+                        {showAppurtenances && filteredModel.risersAndCaissons.map(rc => {
+                            const isSelected = selectedMember?.id === rc.member.id;
+                            return (
+                                <g key={rc.id}>
+                                    <g
+                                        className="cursor-pointer"
+                                        onClick={() => setSelectedMember(rc.member)}
+                                        onMouseEnter={() => setHoveredElement({ type: rc.code === "RS" ? "Riser" : "Caisson", id: rc.id, label: rc.label })}
+                                        onMouseLeave={() => setHoveredElement(null)}
+                                    >
+                                        <line
+                                            x1={mapX(rc.x)}
+                                            y1={mapY(rc.topY)}
+                                            x2={mapX(rc.x)}
+                                            y2={mapY(rc.bottomY)}
+                                            stroke="transparent"
+                                            strokeWidth="14"
+                                        />
+                                        <line
+                                            x1={mapX(rc.x)}
+                                            y1={mapY(rc.topY)}
+                                            x2={mapX(rc.x)}
+                                            y2={mapY(rc.bottomY)}
+                                            stroke={isSelected ? "#38bdf8" : rc.color}
+                                            strokeWidth={isSelected ? "5.5" : "3.5"}
+                                            strokeLinecap="round"
+                                        />
+                                        <text
+                                            x={mapX(rc.x) + 6}
+                                            y={mapY(-8.0)}
+                                            fontSize="8"
+                                            fontWeight="900"
+                                            fill={isSelected ? "#38bdf8" : rc.color}
+                                            style={{ paintOrder: "stroke", stroke: viewTheme === "cad" ? "#ffffff" : "#020817", strokeWidth: 2 }}
+                                        >
+                                            {rc.label}
+                                        </text>
+                                    </g>
+                                    {rc.terminators.map(term => {
+                                        const isTermSelected = selectedMember?.id === term.member.id;
+                                        const tx = mapX(rc.x);
+                                        const ty = mapY(term.y);
+                                        return (
+                                            <g
+                                                key={term.id}
+                                                transform={`translate(${tx}, ${ty})`}
+                                                className="cursor-pointer"
+                                                onClick={() => setSelectedMember(term.member)}
+                                                onMouseEnter={() => setHoveredElement({ type: "Caisson Terminator", id: term.id, label: term.label })}
+                                                onMouseLeave={() => setHoveredElement(null)}
+                                            >
+                                                <circle cx="0" cy="0" r="11" fill="transparent" />
+                                                <polygon
+                                                    points="-7,-3 7,-3 10,4 -10,4"
+                                                    fill={isTermSelected ? "#38bdf8" : term.color}
+                                                    stroke={viewTheme === "cad" ? "#0f172a" : "#ffffff"}
+                                                    strokeWidth="1.2"
+                                                />
+                                                <text
+                                                    x="13"
+                                                    y="3"
+                                                    fontSize="7.5"
+                                                    fontWeight="900"
+                                                    fill={isTermSelected ? "#38bdf8" : term.color}
+                                                    style={{ paintOrder: "stroke", stroke: viewTheme === "cad" ? "#ffffff" : "#020817", strokeWidth: 2 }}
+                                                >
+                                                    {term.label}
+                                                </text>
+                                            </g>
+                                        );
+                                    })}
+                                </g>
+                            );
+                        })}
 
                         {/* ─── 5. STRUCTURAL STEEL MEMBERS ─── */}
                         {filteredModel.members.map(member => {
@@ -1545,14 +3065,14 @@ export function Live2DStructureViewer({
                         })}
 
                         {/* ─── 7. SACRIFICIAL ANODES (CP) ─── */}
-                        {showAnodes && filteredModel.anodes.map(anode => {
+                        {showAnodes && filteredModel.anodes.map((anode: any) => {
                             const ax = mapX(anode.x);
                             const ay = mapY(anode.y);
                             const isSelected = selectedAnode?.id === anode.id;
 
                             const anodeColor =
                                 anode.depletionPercent >= 80 ? "#ef4444" :
-                                anode.depletionPercent >= 50 ? "#f59e0b" : "#10b981";
+                                anode.depletionPercent >= 50 ? "#f97316" : "#f59e0b";
 
                             return (
                                 <g
@@ -1562,27 +3082,16 @@ export function Live2DStructureViewer({
                                     onMouseEnter={() => setHoveredElement({ type: "ANODE", id: anode.id, label: `${anode.label} (${anode.depletionPercent}% Depleted)` })}
                                     onMouseLeave={() => setHoveredElement(null)}
                                 >
-                                    <line x1={ax} y1={ay} x2={ax + (anode.x > 0 ? 8 : -8)} y2={ay} stroke="#94a3b8" strokeWidth="1.5" />
                                     <rect
-                                        x={anode.x > 0 ? ax + 8 : ax - 16}
-                                        y={ay - 3.5}
-                                        width="9"
-                                        height="7"
-                                        rx="1"
-                                        fill={anodeColor}
-                                        stroke={isSelected ? "#ffffff" : "#78350f"}
-                                        strokeWidth="1"
+                                        x={ax - 4}
+                                        y={ay - 4}
+                                        width="8"
+                                        height="8"
+                                        rx="1.5"
+                                        fill={isSelected ? "#38bdf8" : anodeColor}
+                                        stroke="#ffffff"
+                                        strokeWidth={isSelected ? "1.8" : "1"}
                                     />
-                                    <text
-                                        x={anode.x > 0 ? ax + 20 : ax - 20}
-                                        y={ay + 2}
-                                        textAnchor={anode.x > 0 ? "start" : "end"}
-                                        fontSize="6.5"
-                                        fontWeight="800"
-                                        fill={anodeColor}
-                                    >
-                                        Zn {anode.depletionPercent}%
-                                    </text>
                                 </g>
                             );
                         })}
@@ -1676,28 +3185,55 @@ export function Live2DStructureViewer({
                                         fill="#ffffff"
                                         letterSpacing="0.05em"
                                     >
-                                        [{anomaly.priority}] {anomaly.defectType.slice(0, 10)}..
+                                        [{anomaly.priority}] {getShortDefectCode(anomaly.defectType)}
                                     </text>
                                 </g>
                             );
                         })}
 
-                        {/* ─── 10. TOP COLUMN INDICATOR AXIS CIRCLES ─── */}
+                        {/* ─── 10. TOP COLUMN INDICATOR AXIS CIRCLES (CLICKABLE LEG SELECTORS) ─── */}
                         <g>
-                            <g transform={`translate(${mapX(-projectedStructure.topHalfWidth * 0.85)}, ${paddingTop - 45})`}>
-                                <line x1="0" y1="16" x2="0" y2={mapY(15.0) - (paddingTop - 45)} stroke={viewTheme === "cad" ? "#0f172a" : "#64748b"} strokeWidth="1.2" strokeDasharray="3,3" />
-                                <circle cx="0" cy="0" r="14" fill={viewTheme === "cad" ? "#ffffff" : "#1e293b"} stroke={viewTheme === "cad" ? "#0f172a" : "#38bdf8"} strokeWidth="2" />
-                                <text x="0" y="4" textAnchor="middle" fontSize="10" fontWeight="900" fill={viewTheme === "cad" ? "#0f172a" : "#ffffff"}>
-                                    {filteredModel.colLeftLabel}
-                                </text>
-                            </g>
-                            <g transform={`translate(${mapX(projectedStructure.topHalfWidth * 0.85)}, ${paddingTop - 45})`}>
-                                <line x1="0" y1="16" x2="0" y2={mapY(15.0) - (paddingTop - 45)} stroke={viewTheme === "cad" ? "#0f172a" : "#64748b"} strokeWidth="1.2" strokeDasharray="3,3" />
-                                <circle cx="0" cy="0" r="14" fill={viewTheme === "cad" ? "#ffffff" : "#1e293b"} stroke={viewTheme === "cad" ? "#0f172a" : "#38bdf8"} strokeWidth="2" />
-                                <text x="0" y="4" textAnchor="middle" fontSize="10" fontWeight="900" fill={viewTheme === "cad" ? "#0f172a" : "#ffffff"}>
-                                    {filteredModel.colRightLabel}
-                                </text>
-                            </g>
+                            {filteredModel.legColumns.map((leg, idx) => {
+                                const isLegSelected = selectedMember?.id === leg.member?.id;
+                                return (
+                                    <g
+                                        key={`leg-axis-${leg.label}-${idx}`}
+                                        transform={`translate(${mapX(leg.topX)}, ${paddingTop - 45})`}
+                                        className="cursor-pointer"
+                                        onClick={() => leg.member && setSelectedMember(leg.member)}
+                                        onMouseEnter={() => leg.member && setHoveredElement({ type: "Jacket Leg", id: leg.member.id, label: `${leg.label} (${leg.member.label})` })}
+                                        onMouseLeave={() => setHoveredElement(null)}
+                                    >
+                                        <line
+                                            x1="0"
+                                            y1="16"
+                                            x2="0"
+                                            y2={Math.max(16, mapY(leg.topY) - (paddingTop - 45))}
+                                            stroke={isLegSelected ? "#38bdf8" : (viewTheme === "cad" ? "#0f172a" : "#64748b")}
+                                            strokeWidth={isLegSelected ? "2" : "1.2"}
+                                            strokeDasharray="3,3"
+                                        />
+                                        <circle
+                                            cx="0"
+                                            cy="0"
+                                            r="14"
+                                            fill={isLegSelected ? "#0284c7" : (viewTheme === "cad" ? "#ffffff" : "#1e293b")}
+                                            stroke={isLegSelected ? "#7dd3fc" : (viewTheme === "cad" ? "#0f172a" : "#38bdf8")}
+                                            strokeWidth={isLegSelected ? "3" : "2"}
+                                        />
+                                        <text
+                                            x="0"
+                                            y="4"
+                                            textAnchor="middle"
+                                            fontSize="10"
+                                            fontWeight="900"
+                                            fill={isLegSelected ? "#ffffff" : (viewTheme === "cad" ? "#0f172a" : "#ffffff")}
+                                        >
+                                            {leg.label}
+                                        </text>
+                                    </g>
+                                );
+                            })}
                         </g>
 
                         {/* Centered Drawing Title */}
@@ -1712,7 +3248,10 @@ export function Live2DStructureViewer({
                         >
                             ELEVATION {selectedFace} &middot; {structureName.toUpperCase()} PLATFORM
                         </text>
+                        </>
+                        )}
                     </svg>
+                    )}
 
                     {/* Bottom Floating Hover Status Bar */}
                     <div className="absolute bottom-3 left-4 right-4 z-20 flex items-center justify-between pointer-events-none">
@@ -1729,7 +3268,7 @@ export function Live2DStructureViewer({
 
                         <div className="bg-slate-900/90 backdrop-blur-md px-3 py-1.5 rounded-xl border border-slate-800 text-[10px] font-black text-slate-300 flex items-center gap-3">
                             <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-blue-500" /> Member</span>
-                            <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-rose-500" /> P1 Defect</span>
+                            <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-rose-500" /> Anomaly</span>
                             <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-amber-500" /> Anode</span>
                             <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-indigo-500" /> Clamp</span>
                             <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-emerald-500" /> Riser</span>
@@ -2038,15 +3577,15 @@ export function Live2DStructureViewer({
                                 })}
 
                                 <rect
-                                    x={mapX(-projectedStructure.topHalfWidth * 0.9)}
+                                    x={mapX(filteredModel.deckMinX)}
                                     y={mapY(18.0)}
-                                    width={mapX(projectedStructure.topHalfWidth * 0.9) - mapX(-projectedStructure.topHalfWidth * 0.9)}
+                                    width={mapX(filteredModel.deckMaxX) - mapX(filteredModel.deckMinX)}
                                     height={mapY(15.0) - mapY(18.0)}
                                     fill="#ffffff"
                                     stroke="#000000"
                                     strokeWidth="2"
                                 />
-                                <text x={mapX(0)} y={(mapY(18.0) + mapY(15.0)) / 2 + 4} textAnchor="middle" fontSize="10" fontWeight="bold" fill="#000000">
+                                <text x={(mapX(filteredModel.deckMinX) + mapX(filteredModel.deckMaxX)) / 2} y={(mapY(18.0) + mapY(15.0)) / 2 + 4} textAnchor="middle" fontSize="10" fontWeight="bold" fill="#000000">
                                     TOPSIDE DECK &middot; {structureName.toUpperCase()}
                                 </text>
 
@@ -2112,14 +3651,13 @@ export function Live2DStructureViewer({
                                     );
                                 })}
 
-                                <g transform={`translate(${mapX(-projectedStructure.topHalfWidth * 0.85)}, ${paddingTop - 45})`}>
-                                    <circle cx="0" cy="0" r="14" fill="#ffffff" stroke="#000000" strokeWidth="2" />
-                                    <text x="0" y="4" textAnchor="middle" fontSize="10" fontWeight="bold" fill="#000000">{filteredModel.colLeftLabel}</text>
-                                </g>
-                                <g transform={`translate(${mapX(projectedStructure.topHalfWidth * 0.85)}, ${paddingTop - 45})`}>
-                                    <circle cx="0" cy="0" r="14" fill="#ffffff" stroke="#000000" strokeWidth="2" />
-                                    <text x="0" y="4" textAnchor="middle" fontSize="10" fontWeight="bold" fill="#000000">{filteredModel.colRightLabel}</text>
-                                </g>
+                                {filteredModel.legColumns.map((leg, idx) => (
+                                    <g key={`print-leg-axis-${leg.label}-${idx}`} transform={`translate(${mapX(leg.topX)}, ${paddingTop - 45})`}>
+                                        <line x1="0" y1="16" x2="0" y2={Math.max(16, mapY(leg.topY) - (paddingTop - 45))} stroke="#000000" strokeWidth="1" strokeDasharray="3,3" />
+                                        <circle cx="0" cy="0" r="14" fill="#ffffff" stroke="#000000" strokeWidth="2" />
+                                        <text x="0" y="4" textAnchor="middle" fontSize="10" fontWeight="bold" fill="#000000">{leg.label}</text>
+                                    </g>
+                                ))}
                             </svg>
                         </div>
 

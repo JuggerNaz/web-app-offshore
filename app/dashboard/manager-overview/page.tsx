@@ -56,13 +56,19 @@ export default function ManagerOverviewPage() {
     const [selectedSowReportNo, setSelectedSowReportNo] = useState<string | null>(null);
 
     // ─── SWR Data Fetching ──────────────────────────────────────────────────
-    const { data: fieldsData } = useSWR("/api/library/fields-stats", fetcher);
+    const { data: fieldsData } = useSWR("/api/library/fields-stats", fetcher, {
+        revalidateOnFocus: false,
+        dedupingInterval: 60000,
+        keepPreviousData: true,
+    });
     const fields = fieldsData?.data || [];
 
-    const platformUrl = filterState.fieldId
-        ? `/api/platform?field=${filterState.fieldId}&pageSize=200`
-        : "/api/platform?pageSize=200";
-    const { data: platformsData } = useSWR(platformUrl, fetcher);
+    // Fetch all platforms once and filter client-side in GlobalFilterBar for instant cascading updates
+    const { data: platformsData } = useSWR("/api/platform?pageSize=500", fetcher, {
+        revalidateOnFocus: false,
+        dedupingInterval: 60000,
+        keepPreviousData: true,
+    });
     const platforms = platformsData?.data || [];
 
     // Build manager-summary API URL with cascading filters
@@ -87,6 +93,8 @@ export default function ManagerOverviewPage() {
     const summaries = summaryData?.data?.summaries || [];
     const predictions = summaryData?.data?.predictions || null;
     const gisFields = summaryData?.data?.context?.gis_fields || [];
+    const fieldPlatforms = summaryData?.data?.context?.field_platforms || [];
+    const fieldPipelines = summaryData?.data?.context?.field_pipelines || [];
 
     // Selected structure object for Micro View
     const selectedPlatformObj = useMemo(() => {
@@ -143,19 +151,61 @@ export default function ManagerOverviewPage() {
 
     // Anode/CP aggregation
     const anodeCPAgg = useMemo(() => {
+        const targetSummaries = filterState.structureId
+            ? summaries.filter((s: any) => String(s.structure_id) === String(filterState.structureId))
+            : summaries;
+
         const buckets: Record<string, number> = { "0–25%": 0, "25–50%": 0, "50–75%": 0, "75–100%": 0 };
-        summaries.forEach((s: any) => {
+        targetSummaries.forEach((s: any) => {
             Object.entries(s.anode.depletionBuckets || {}).forEach(([k, v]) => { buckets[k] = (buckets[k] || 0) + (v as number); });
         });
-        const cpTrend = summaries.filter((s: any) => s.cp.avg !== null).map((s: any) => ({
-            date: s.jobpack_name?.split("/").pop() || s.jobpack_id, value: s.cp.avg,
-        }));
+
+        // Group CP readings by Year of Inspection (weighted avg) and sort chronologically
+        const byYear = new Map<string, { yearNum: number; weightedSum: number; totalCount: number; simpleSum: number; entries: number; jobpacks: Set<string> }>();
+        targetSummaries
+            .filter((s: any) => s.cp.avg !== null)
+            .forEach((s: any) => {
+                const rawYear = s.inspection_year
+                    ?? (s.date_start ? new Date(s.date_start).getFullYear() : null)
+                    ?? (s.created_at ? new Date(s.created_at).getFullYear() : null);
+                const validYear = rawYear && !isNaN(Number(rawYear)) ? Number(rawYear) : null;
+                const key = validYear ? String(validYear) : (s.jobpack_name || String(s.jobpack_id));
+                const cnt = Number(s.cp.count || 0);
+                const existing = byYear.get(key) || {
+                    yearNum: validYear ?? 9999,
+                    weightedSum: 0,
+                    totalCount: 0,
+                    simpleSum: 0,
+                    entries: 0,
+                    jobpacks: new Set<string>(),
+                };
+                existing.weightedSum += s.cp.avg * (cnt > 0 ? cnt : 1);
+                existing.totalCount += cnt;
+                existing.simpleSum += s.cp.avg;
+                existing.entries += 1;
+                if (s.jobpack_name) existing.jobpacks.add(s.jobpack_name);
+                byYear.set(key, existing);
+            });
+
+        const cpTrend = Array.from(byYear.entries())
+            .sort((a, b) => a[1].yearNum - b[1].yearNum)
+            .map(([label, agg]) => {
+                const denom = agg.totalCount > 0 ? agg.totalCount : agg.entries;
+                const avgVal = denom > 0 ? Math.round((agg.weightedSum / denom) * 100) / 100 : 0;
+                return {
+                    date: label,
+                    value: avgVal,
+                    readingsCount: agg.totalCount,
+                    jobpacks: Array.from(agg.jobpacks).join(", "),
+                };
+            });
+
         return {
             anode: { total: kpiData.anodeTotal, depletionBuckets: buckets, avgDepletion: kpiData.anodeAvgDepletion },
-            cp: { count: summaries.reduce((a: number, s: any) => a + s.cp.count, 0), min: kpiData.cpMin, max: kpiData.cpMax, avg: kpiData.cpAvg },
+            cp: { count: targetSummaries.reduce((a: number, s: any) => a + s.cp.count, 0), min: kpiData.cpMin, max: kpiData.cpMax, avg: kpiData.cpAvg },
             cpTrend,
         };
-    }, [summaries, kpiData]);
+    }, [summaries, kpiData, filterState.structureId]);
 
     // FMD aggregation
     const fmdAgg = useMemo(() => {
@@ -202,7 +252,6 @@ export default function ManagerOverviewPage() {
     const TABS = useMemo(() => [
         { id: "overview", label: "Executive Summary" },
         { id: "execution", label: "Progress & Execution" },
-        { id: "anomalies", label: "Anomalies & Findings" },
         { id: "anode-cp", label: "Anode & CP Survey" },
         { id: "fmd", label: "FMD & Marine Growth" },
         { id: "trends", label: "Multi-Campaign Compare" },
@@ -265,7 +314,7 @@ export default function ManagerOverviewPage() {
                 <GlobalFilterBar
                     filters={filterState}
                     onChange={(updated) => setFilterState(prev => ({ ...prev, ...updated }))}
-                    fields={gisFields.length > 0 ? gisFields : fields}
+                    fields={fields}
                     platforms={platforms}
                     onReset={handleResetFilters}
                 />
@@ -350,8 +399,12 @@ export default function ManagerOverviewPage() {
                                 kpiData={kpiData}
                                 predictions={predictions}
                                 summaries={summaries}
+                                selectedFieldId={filterState.fieldId}
+                                fieldPlatforms={fieldPlatforms}
+                                fieldPipelines={fieldPipelines}
                                 onSelectField={handleSelectFieldFromMap}
                                 onSelectPlatform={handleSelectPlatformFromTable}
+                                onClearField={() => setFilterState(prev => ({ ...prev, fieldId: null, structureId: null, scope: "global" }))}
                             />
                         )}
 
@@ -404,7 +457,6 @@ export default function ManagerOverviewPage() {
                                             <AnodeCPSection data={anodeCPAgg} />
                                         </div>
                                     )}
-                                    {activeTab === "anomalies" && <AnomalyBreakdownChart data={anomalyAgg} />}
                                     {activeTab === "anode-cp" && <AnodeCPSection data={anodeCPAgg} />}
                                     {activeTab === "fmd" && <FMDMGISection data={fmdAgg} />}
                                     {activeTab === "trends" && (

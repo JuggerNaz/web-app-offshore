@@ -52,8 +52,8 @@ export const GET = withTenant(async (request, { companyId }) => {
         const dateFrom = searchParams.get("date_from");
         const dateTo = searchParams.get("date_to");
 
-        // ─── Fetch oil fields and platforms in parallel ──────────────────────
-        const [allFieldsRes, allPlatformsRes] = await Promise.all([
+        // ─── Fetch oil fields, platforms, and pipelines in parallel ──────────
+        const [allFieldsRes, allPlatformsRes, allPipelinesRes] = await Promise.all([
             (supabase as any)
                 .from("u_lib_list")
                 .select("lib_id, lib_desc")
@@ -62,9 +62,14 @@ export const GET = withTenant(async (request, { companyId }) => {
                 .from("platform")
                 .select("plat_id, title, pfield, inst_date, desg_life, wall_thk, depth, st_north, st_east")
                 .eq("company_id", companyId),
+            (supabase as any)
+                .from("u_pipeline")
+                .select("*")
+                .eq("company_id", companyId),
         ]);
         const allFields = allFieldsRes.data || [];
         const allPlatforms = allPlatformsRes.data || [];
+        const allPipelines = allPipelinesRes.data || [];
 
         // Build fieldMap and platformMap with clean fallbacks
         const fieldMap = new Map<string, string>();
@@ -136,8 +141,14 @@ export const GET = withTenant(async (request, { companyId }) => {
                 jobpackFilter = filtered.map((jp: any) => jp.id);
             }
         } else if (scope === "field" && fieldId) {
+            const cleanFieldTarget = String(fieldId).toUpperCase().replace(/\.$/, "").trim();
+            const resolvedFieldName = (fieldMap.get(fieldId) || fieldId).toUpperCase().replace(/\.$/, "").trim();
             const platIds = allPlatforms
-                .filter((p: any) => String(p.pfield).toUpperCase().includes(fieldId.toUpperCase()) || String(p.pfield) === String(fieldId))
+                .filter((p: any) => {
+                    const pf = String(p.pfield || "").toUpperCase().replace(/\.$/, "").trim();
+                    const pfName = (fieldMap.get(String(p.pfield || "")) || pf).toUpperCase().replace(/\.$/, "").trim();
+                    return pf === cleanFieldTarget || pfName === resolvedFieldName || (pf && cleanFieldTarget.includes(pf)) || (cleanFieldTarget && pf.includes(cleanFieldTarget));
+                })
                 .map((p: any) => p.plat_id);
 
             if (platIds.length > 0) {
@@ -166,8 +177,14 @@ export const GET = withTenant(async (request, { companyId }) => {
         let jobpacks: any[] = [];
         let fieldPlatIds: number[] = [];
         if (scope === "field" && fieldId) {
+            const cleanFieldTarget = String(fieldId).toUpperCase().replace(/\.$/, "").trim();
+            const resolvedFieldName = (fieldMap.get(fieldId) || fieldId).toUpperCase().replace(/\.$/, "").trim();
             fieldPlatIds = allPlatforms
-                .filter((p: any) => String(p.pfield).toUpperCase().includes(fieldId.toUpperCase()) || String(p.pfield) === String(fieldId))
+                .filter((p: any) => {
+                    const pf = String(p.pfield || "").toUpperCase().replace(/\.$/, "").trim();
+                    const pfName = (fieldMap.get(String(p.pfield || "")) || pf).toUpperCase().replace(/\.$/, "").trim();
+                    return pf === cleanFieldTarget || pfName === resolvedFieldName || (pf && cleanFieldTarget.includes(pf)) || (cleanFieldTarget && pf.includes(cleanFieldTarget));
+                })
                 .map((p: any) => p.plat_id);
         }
 
@@ -430,8 +447,14 @@ export const GET = withTenant(async (request, { companyId }) => {
                 // ── CP Readings & Depth Scatter Data ──
                 let cpCount = 0, cpMin: number | null = null, cpMax: number | null = null, cpSum = 0;
                 const cpDepthPoints: { depth: number; potential_mv: number; component: string; status: string }[] = [];
+                const cpYears: number[] = [];
+                const recYears: number[] = [];
 
                 recs.forEach((r: any) => {
+                    if (r.inspection_date) {
+                        const ry = new Date(r.inspection_date).getFullYear();
+                        if (!isNaN(ry) && ry >= 1970 && ry <= 2100) recYears.push(ry);
+                    }
                     // Exclude pre-replacement readings if this anode was replaced in this same jobpack
                     if (
                         r.component_id &&
@@ -447,6 +470,10 @@ export const GET = withTenant(async (request, { companyId }) => {
                     const compCode = (r.component_type || r.structure_components?.code || "Member").toUpperCase();
 
                     if (!isNaN(v) && isFinite(v)) {
+                        if (r.inspection_date) {
+                            const cy = new Date(r.inspection_date).getFullYear();
+                            if (!isNaN(cy) && cy >= 1970 && cy <= 2100) cpYears.push(cy);
+                        }
                         cpCount++;
                         cpSum += v;
                         if (cpMin === null || v < cpMin) cpMin = v;
@@ -462,6 +489,10 @@ export const GET = withTenant(async (request, { companyId }) => {
                     adds.forEach((a: any) => {
                         const av = parseFloat(a.reading ?? a.cp_rdg ?? "");
                         if (!isNaN(av) && isFinite(av)) {
+                            if (r.inspection_date) {
+                                const cy = new Date(r.inspection_date).getFullYear();
+                                if (!isNaN(cy) && cy >= 1970 && cy <= 2100) cpYears.push(cy);
+                            }
                             cpCount++;
                             cpSum += av;
                             if (cpMin === null || av < cpMin) cpMin = av;
@@ -604,7 +635,14 @@ export const GET = withTenant(async (request, { companyId }) => {
                     : Math.max(10, nominalThickness * 0.92);
                 const minAllowableThickness = Math.round(nominalThickness * 0.80 * 10) / 10;
                 const installYear = pInfo?.inst_year || 1990;
-                const inspYear = jp.created_at ? new Date(jp.created_at).getFullYear() : 2025;
+                const parsedStartYear = meta.istart ? new Date(meta.istart).getFullYear() : NaN;
+                const parsedEndYear = meta.iend ? new Date(meta.iend).getFullYear() : NaN;
+                const parsedCreatedYear = jp.created_at ? new Date(jp.created_at).getFullYear() : NaN;
+                const inspYear = cpYears.length > 0
+                    ? Math.max(...cpYears)
+                    : recYears.length > 0
+                        ? Math.max(...recYears)
+                        : (!isNaN(parsedStartYear) ? parsedStartYear : !isNaN(parsedEndYear) ? parsedEndYear : !isNaN(parsedCreatedYear) ? parsedCreatedYear : 2025);
                 const yearsElapsed = Math.max(1, inspYear - installYear);
                 const corrosionRate = Math.max(0.01, Math.round(((nominalThickness - measuredCurrentThickness) / yearsElapsed) * 1000) / 1000);
                 const rulYears = Math.max(0, Math.round((measuredCurrentThickness - minAllowableThickness) / corrosionRate));
@@ -614,6 +652,7 @@ export const GET = withTenant(async (request, { companyId }) => {
                     jobpack_name: jp.name,
                     jobpack_status: jp.status,
                     created_at: jp.created_at,
+                    inspection_year: inspYear,
                     structure_id: structId,
                     field_name: fieldMap.get(String(pInfo?.pfield || "")) || pInfo?.pfield || targetStruct?.fieldName || "West Lutong",
                     structure_name: pInfo?.plat_name || targetStruct?.title || `Platform ${structId}`,
@@ -735,6 +774,144 @@ export const GET = withTenant(async (request, { companyId }) => {
 
         if (scope === "global") {
             context.fields = gisFieldNodes;
+        }
+
+        if (fieldId) {
+            const cleanFieldTarget = String(fieldId).toUpperCase().replace(/\.$/, "").trim();
+            const resolvedFieldName = (fieldMap.get(fieldId) || fieldId).toUpperCase().replace(/\.$/, "").trim();
+            const matchingPlats = allPlatforms.filter((p: any) => {
+                const pf = String(p.pfield || "").toUpperCase().replace(/\.$/, "").trim();
+                const pfName = (fieldMap.get(String(p.pfield || "")) || pf).toUpperCase().replace(/\.$/, "").trim();
+                return pf === cleanFieldTarget || pfName === resolvedFieldName || pf.includes(cleanFieldTarget) || cleanFieldTarget.includes(pf);
+            });
+
+            // Compute normalized map_x, map_y from st_east / st_north when available, else clean grid/arc layout
+            const validCoords = matchingPlats
+                .map((p: any) => ({ e: Number(p.st_east), n: Number(p.st_north) }))
+                .filter((c: any) => isFinite(c.e) && isFinite(c.n) && (c.e !== 0 || c.n !== 0));
+            const hasGeoSpread = validCoords.length >= 2 && (
+                Math.max(...validCoords.map((c: any) => c.e)) - Math.min(...validCoords.map((c: any) => c.e)) > 0.0001 ||
+                Math.max(...validCoords.map((c: any) => c.n)) - Math.min(...validCoords.map((c: any) => c.n)) > 0.0001
+            );
+            const minE = hasGeoSpread ? Math.min(...validCoords.map((c: any) => c.e)) : 0;
+            const maxE = hasGeoSpread ? Math.max(...validCoords.map((c: any) => c.e)) : 1;
+            const minN = hasGeoSpread ? Math.min(...validCoords.map((c: any) => c.n)) : 0;
+            const maxN = hasGeoSpread ? Math.max(...validCoords.map((c: any) => c.n)) : 1;
+
+            // Fetch real-time open anomaly counts directly for all platforms in this field
+            const matchingPlatIds = matchingPlats.map((p: any) => p.plat_id).filter(Boolean);
+            const directAnomByPlat = new Map<string, { total: number; open: number }>();
+            if (matchingPlatIds.length > 0) {
+                const { data: fieldAnomRecs } = await (supabase as any)
+                    .from("insp_records")
+                    .select(`
+                        structure_id,
+                        meta_status:inspection_data->>_meta_status,
+                        priority:inspection_data->>priority,
+                        insp_anomalies(status, priority_code, severity)
+                    `)
+                    .eq("company_id", companyId)
+                    .in("structure_id", matchingPlatIds)
+                    .eq("has_anomaly", true);
+
+                (fieldAnomRecs || []).forEach((r: any) => {
+                    const ms = (r.meta_status || "").toLowerCase();
+                    if (ms === "finding") return;
+                    const a = r.insp_anomalies?.[0];
+                    const rawP = a ? (a.priority_code || a.severity || "") : (r.priority || "");
+                    if (!VALID_PRIORITY(rawP)) return;
+                    const sid = String(r.structure_id);
+                    const cur = directAnomByPlat.get(sid) || { total: 0, open: 0 };
+                    cur.total++;
+                    if (a?.status !== "CLOSED" && a?.status !== "RECTIFIED") {
+                        cur.open++;
+                    }
+                    directAnomByPlat.set(sid, cur);
+                });
+            }
+
+            const fieldPlatformNodes = matchingPlats.map((p: any, idx: number) => {
+                const pTitle = p.title || `Platform ${p.plat_id}`;
+                const pSummaries = summaries.filter(s =>
+                    String(s.structure_id) === String(p.plat_id) ||
+                    String(s.structure_name || "").toUpperCase().trim() === pTitle.toUpperCase().trim()
+                );
+                const directStats = directAnomByPlat.get(String(p.plat_id));
+                const summaryTotalAnom = pSummaries.reduce((a, s) => a + s.anomalies.total, 0);
+                const summaryTotalOpen = pSummaries.reduce((a, s) => a + s.anomalies.open, 0);
+                const totalAnom = directStats ? Math.max(directStats.total, summaryTotalAnom) : summaryTotalAnom;
+                const totalOpen = directStats ? Math.max(directStats.open, summaryTotalOpen) : summaryTotalOpen;
+                const avgRul = pSummaries.length > 0
+                    ? Math.round(pSummaries.reduce((a, s) => a + s.wall_thickness.rul_years, 0) / pSummaries.length)
+                    : (p.desg_life ? Number(p.desg_life) : 20);
+                let healthScore = 100 - (totalOpen * 5);
+                pSummaries.forEach(s => {
+                    if (s.cp.avg && Math.abs(s.cp.avg) < 850) healthScore -= 10;
+                    if (s.fmd.conditions.flooded > 0) healthScore -= 15;
+                });
+                healthScore = Math.max(20, Math.min(100, healthScore));
+                const pinColor = healthScore < 50 ? "RED" : healthScore < 75 ? "AMBER" : "GREEN";
+
+                let map_x = 500;
+                let map_y = 300;
+                const eVal = Number(p.st_east);
+                const nVal = Number(p.st_north);
+                if (hasGeoSpread && isFinite(eVal) && isFinite(nVal) && (eVal !== 0 || nVal !== 0)) {
+                    map_x = 220 + ((eVal - minE) / (maxE - minE || 1)) * 560;
+                    map_y = 430 - ((nVal - minN) / (maxN - minN || 1)) * 260;
+                } else if (matchingPlats.length > 1) {
+                    const cols = Math.ceil(Math.sqrt(matchingPlats.length));
+                    const rows = Math.ceil(matchingPlats.length / cols);
+                    const col = idx % cols;
+                    const row = Math.floor(idx / cols);
+                    map_x = cols > 1 ? 260 + (col / (cols - 1)) * 480 : 500;
+                    map_y = rows > 1 ? 200 + (row / (rows - 1)) * 200 : 300;
+                }
+
+                return {
+                    plat_id: p.plat_id,
+                    name: pTitle,
+                    title: pTitle,
+                    field_name: fieldMap.get(String(p.pfield || "")) || p.pfield || fieldId,
+                    water_depth: p.depth ? Number(p.depth) : 55,
+                    map_x: Math.round(map_x),
+                    map_y: Math.round(map_y),
+                    total_anomalies: totalAnom,
+                    open_anomalies: totalOpen,
+                    avg_rul_years: avgRul,
+                    health_score: healthScore,
+                    pin_color: pinColor,
+                };
+            });
+
+            const platTitleSet = new Set(fieldPlatformNodes.map(p => p.name.toUpperCase().trim()));
+            const platIdSet = new Set(fieldPlatformNodes.map(p => String(p.plat_id)));
+            const fieldPipelines = allPipelines
+                .filter((pl: any) => {
+                    const pf = String(pl.pfield || "").toUpperCase().replace(/\.$/, "").trim();
+                    const fromLoc = String(pl.st_loc || pl.from_plat || "").toUpperCase().trim();
+                    const toLoc = String(pl.end_loc || pl.to_plat || "").toUpperCase().trim();
+                    return (
+                        pf === cleanFieldTarget ||
+                        pf === resolvedFieldName ||
+                        platTitleSet.has(fromLoc) ||
+                        platTitleSet.has(toLoc) ||
+                        platIdSet.has(fromLoc) ||
+                        platIdSet.has(toLoc)
+                    );
+                })
+                .map((pl: any) => ({
+                    pipe_id: pl.pipe_id || pl.id,
+                    title: pl.title || pl.name || `Pipeline ${pl.pipe_id || pl.id}`,
+                    from_loc: pl.st_loc || pl.from_plat || "",
+                    to_loc: pl.end_loc || pl.to_plat || "",
+                    diameter: pl.line_diam ?? pl.outer_diam ?? null,
+                    length_m: pl.plength ?? pl.pipe_len ?? null,
+                    ptype: pl.ptype || "PIPELINE",
+                }));
+
+            context.field_platforms = fieldPlatformNodes;
+            context.field_pipelines = fieldPipelines;
         }
 
         if (scope === "field" && fieldId) {
