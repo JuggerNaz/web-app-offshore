@@ -33,6 +33,7 @@ import {
   ArrowLeft,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { navigateBackWithFallback } from "@/components/navigation-history-tracker";
 
 export default function DetailPage() {
   return (
@@ -83,20 +84,22 @@ function DetailPageContent() {
   // Handle back navigation intelligently
   const handleBackNavigation = () => {
     const from = searchParams.get("from");
-    const fieldId = data?.data?.pfield;
+    const fieldId = data?.data?.pfield || searchParams.get("field");
 
-    // If we have a 'from' parameter, use it
+    let fallbackUrl = `/dashboard/field/${type}`;
     if (from === "list") {
-      router.push(`/dashboard/field/${type}`);
+      fallbackUrl = fieldId ? `/dashboard/field/${type}?field=${fieldId}` : `/dashboard/field/${type}`;
     } else if (from === "structures" && fieldId) {
-      router.push(`/dashboard/field/structures?field=${fieldId}`);
+      fallbackUrl = `/dashboard/field/structures?field=${fieldId}`;
     } else if (fieldId) {
-      // Default: if we have a field ID, go to structures page
-      router.push(`/dashboard/field/structures?field=${fieldId}`);
-    } else {
-      // Fallback: go to the type list page
-      router.push(`/dashboard/field/${type}`);
+      fallbackUrl = `/dashboard/field/structures?field=${fieldId}`;
     }
+
+    navigateBackWithFallback({
+      router,
+      searchParams,
+      fallbackUrl,
+    });
   };
 
   if (error)

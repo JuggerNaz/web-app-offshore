@@ -655,7 +655,16 @@ export const InspectionForm: React.FC<InspectionFormProps> = ({
     const isDepActive = !!activeDep && activeDep.raw?.status !== 'COMPLETED';
     const isAtWorksite = React.useMemo(() => {
         const movement = String(currentMovement || '').toUpperCase();
-        return ["ARRIVED BOTTOM", "DIVER AT WORKSITE", "BELL AT WORKING DEPTH", "DIVER LOCKED OUT", "AT_WORKSITE", "AT WORKSITE", "ROV AT THE WORKSITE"].some(ws => movement.includes(ws));
+        return [
+            "ARRIVED BOTTOM",
+            "DIVER AT WORKSITE",
+            "DIVER LOCKED OUT",
+            "DIVER_EXITING_BELL",
+            "DIVER LEFT BELL",
+            "AT_WORKSITE",
+            "AT WORKSITE",
+            "ROV AT THE WORKSITE",
+        ].some(ws => movement.includes(ws));
     }, [currentMovement]);
     const hasTape = !!tapeId;
     const isRecording = vidState === 'RECORDING';

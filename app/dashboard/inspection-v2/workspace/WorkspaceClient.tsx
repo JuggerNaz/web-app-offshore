@@ -7592,7 +7592,10 @@ function V10PreviewLayout() {
       actionLower.includes("leaving the worksite") ||
       actionLower.includes("left bottom") ||
       actionLower.includes("leaving_worksite") ||
-      actionLower.includes("rov_leaving_worksite");
+      actionLower.includes("rov_leaving_worksite") ||
+      actionLower.includes("diver locked in") ||
+      actionLower.includes("diver_returning_to_bell") ||
+      actionLower.includes("diver left worksite");
 
     // Find the database record value for the label
     const dbValue = actionLabel;
@@ -7677,10 +7680,24 @@ function V10PreviewLayout() {
         );
       }
 
-      // Check if we need to alert or auto-stop video recording
-      if (isLeavingWorksite && vidState === "RECORDING") {
+      // Check if we need to alert, auto-resume, or auto-stop video recording
+      const isDiverLockedOut =
+        actionLower.includes("diver locked out") ||
+        actionLower.includes("diver_exiting_bell") ||
+        actionLower.includes("diver left bell");
+
+      if (isDiverLockedOut && vidState === "PAUSED") {
+        toast.info("Diver locked out. Auto-resuming video recording.");
+        await handleLogEvent("Resume");
+        if (isStreamPaused) {
+          handleResumeStreamRecording();
+        }
+      } else if (isLeavingWorksite && vidState === "RECORDING") {
         setShowVideoActionPrompt(true);
       } else {
+        const isBellLeavingBottomWhilePaused =
+          (actionLower.includes("bell left bottom") || actionLower.includes("bell_ascending")) &&
+          vidState === "PAUSED";
         const isBackToSurfaceOrRecovered =
           actionLower.includes("arrived surface") ||
           actionLower.includes("bell on surface") ||
@@ -7689,7 +7706,13 @@ function V10PreviewLayout() {
           actionLower.includes("system on deck") ||
           actionLower.includes("off hire");
 
-        if (isBackToSurfaceOrRecovered && (vidState === "RECORDING" || vidState === "PAUSED")) {
+        if (isBellLeavingBottomWhilePaused) {
+          toast.info("Bell leaving bottom. Auto-stopping paused video recording.");
+          await handleLogEvent("Stop Tape");
+          if (isStreamRecording) {
+            handleStopStreamRecording();
+          }
+        } else if (isBackToSurfaceOrRecovered && (vidState === "RECORDING" || vidState === "PAUSED")) {
           // Auto STOP video and log STOP (no prompt, and do not blank the tape no)
           toast.info("Diver/ROV back to surface. Auto-stopping video recording.");
           await handleLogEvent("Stop Tape");
@@ -7729,6 +7752,21 @@ function V10PreviewLayout() {
 
     if (data && !error) {
       await supabase.from(mvtTable).delete().eq("movement_id", data.movement_id);
+      if (activeDep.raw?.status === "COMPLETED") {
+        const jobTable = inspMethod === "DIVING" ? "insp_dive_jobs" : "insp_rov_jobs";
+        const depJobId = Number(activeDep.raw?.dive_job_id || activeDep.raw?.rov_job_id || activeDep.raw?.id || activeDep.id);
+        await supabase.from(jobTable).update({ status: "IN_PROGRESS" }).eq(mvtCol, depJobId);
+        setActiveDep((prev: any) =>
+          prev ? { ...prev, raw: { ...prev.raw, status: "IN_PROGRESS" } } : prev
+        );
+        setDeployments((prev: any[]) =>
+          prev.map((d: any) =>
+            String(d.id) === String(activeDep?.id)
+              ? { ...d, raw: { ...d.raw, status: "IN_PROGRESS" } }
+              : d
+          )
+        );
+      }
       syncDeploymentState(); // triggers refresh
     }
   };
@@ -11262,8 +11300,9 @@ function V10PreviewLayout() {
           const isAtWorksite = [
             "Arrived Bottom",
             "Diver at Worksite",
-            "Bell at Working Depth",
             "Diver Locked Out",
+            "DIVER_EXITING_BELL",
+            "Diver Left Bell",
             "AT_WORKSITE",
             "At Worksite",
             "Rov at the Worksite",

@@ -13,6 +13,7 @@ import {
 import { Plus, Edit, Settings, ArrowLeft, ArrowRight, ChevronDown, Check, Wrench } from "lucide-react";
 import { format } from "date-fns";
 import { formatClientTime } from "@/utils/client-date";
+import { BELL_MOVEMENT_BRANCHES } from "../../constants";
 
 interface DiverLogPanelProps {
   inspMethod: "DIVING" | "ROV";
@@ -353,19 +354,80 @@ export function DiverLogPanel({
             </Button>
 
             {inspMethod === "DIVING" ? (
-              <Button
-                onClick={handleMovementNext}
-                disabled={currentMovement === diveActionsList[diveActionsList.length - 1]?.label}
-                className="flex-[1.5] h-8 text-[11px] font-black uppercase tracking-wider bg-gradient-to-r from-blue-600 to-cyan-600 hover:from-blue-700 hover:to-cyan-700 text-white shadow-md shadow-blue-500/20"
-              >
-                {currentMovement === "Awaiting Deployment"
-                  ? "Next"
-                  : diveActionsList.findIndex((a) => a.label === currentMovement) <
-                      diveActionsList.length - 1
-                    ? "Next Action"
-                    : "Completed"}{" "}
-                <ArrowRight className="w-3.5 h-3.5 ml-1" />
-              </Button>
+              (() => {
+                const isBellDive =
+                  ((activeDep as any)?.raw?.dive_type?.toUpperCase() || "AIR").includes("BELL") ||
+                  ((activeDep as any)?.raw?.dive_type?.toUpperCase() || "AIR").includes("SAT");
+
+                if (!isBellDive) {
+                  return (
+                    <Button
+                      onClick={handleMovementNext}
+                      disabled={currentMovement === diveActionsList[diveActionsList.length - 1]?.label}
+                      className="flex-[1.5] h-8 text-[11px] font-black uppercase tracking-wider bg-gradient-to-r from-blue-600 to-cyan-600 hover:from-blue-700 hover:to-cyan-700 text-white shadow-md shadow-blue-500/20"
+                    >
+                      {currentMovement === "Awaiting Deployment"
+                        ? "Next"
+                        : diveActionsList.findIndex((a) => a.label === currentMovement) <
+                            diveActionsList.length - 1
+                          ? "Next Action"
+                          : "Completed"}{" "}
+                      <ArrowRight className="w-3.5 h-3.5 ml-1" />
+                    </Button>
+                  );
+                }
+
+                const bellOptions = BELL_MOVEMENT_BRANCHES[currentMovement || "Awaiting Deployment"] || [];
+                if (bellOptions.length === 0) {
+                  return (
+                    <Button
+                      disabled
+                      className="flex-[1.5] h-8 text-[11px] font-black uppercase tracking-wider bg-gradient-to-r from-blue-600 to-cyan-600 text-white opacity-80"
+                    >
+                      Completed <ArrowRight className="w-3.5 h-3.5 ml-1" />
+                    </Button>
+                  );
+                }
+
+                if (bellOptions.length === 1) {
+                  const labelText = `Next: ${bellOptions[0]}`;
+                  const isLong = labelText.length > 18;
+                  return (
+                    <Button
+                      onClick={() => handleMovementLog && handleMovementLog(bellOptions[0])}
+                      className={`flex-[1.5] h-8 font-black uppercase bg-gradient-to-r from-blue-600 to-cyan-600 hover:from-blue-700 hover:to-cyan-700 text-white shadow-md shadow-blue-500/20 flex items-center justify-center min-w-0 ${
+                        isLong
+                          ? "text-[9px] tracking-tighter px-1.5 leading-tight whitespace-normal text-center"
+                          : "text-[11px] tracking-wider whitespace-nowrap"
+                      }`}
+                    >
+                      <span className="line-clamp-2">{labelText}</span>
+                      <ArrowRight className="w-3.5 h-3.5 ml-1 shrink-0" />
+                    </Button>
+                  );
+                }
+
+                return (
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <Button className="flex-[1.5] h-8 text-[11px] font-black uppercase tracking-wider bg-gradient-to-r from-blue-600 to-cyan-600 hover:from-blue-700 hover:to-cyan-700 text-white shadow-md shadow-blue-500/20">
+                        Next Action... <ChevronDown className="w-3.5 h-3.5 ml-1 shrink-0" />
+                      </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent className="bg-white dark:bg-slate-950 border-slate-300 dark:border-slate-800 shadow-xl min-w-[190px]">
+                      {bellOptions.map((opt) => (
+                        <DropdownMenuItem
+                          key={opt}
+                          onClick={() => handleMovementLog && handleMovementLog(opt)}
+                          className="text-[11px] font-bold uppercase tracking-wider cursor-pointer py-2 text-blue-600 dark:text-blue-400 font-mono"
+                        >
+                          Select: {opt}
+                        </DropdownMenuItem>
+                      ))}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                );
+              })()
             ) : (
               (() => {
                 const options = ROV_MOVEMENT_BRANCHES[currentMovement || "Awaiting Deployment"] || [];

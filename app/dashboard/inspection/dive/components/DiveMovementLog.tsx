@@ -26,13 +26,13 @@ const AIR_DIVE_ACTIONS = [
 ];
 
 const BELL_DIVE_ACTIONS = [
-    { value: "Left Surface", label: "Left Surface", location: "Surface" },
-    { value: "Arrived Bottom", label: "Arrived Bottom", location: "Bottom" },
-    { value: "Diver Left Bell", label: "Diver Left Bell", location: "Bell" },
-    { value: "Diver Return Bell", label: "Diver Return Bell", location: "Bell" },
-    { value: "Left Bottom", label: "Left Bottom", location: "Bottom" },
-    { value: "Bell on Surface", label: "Bell on Surface", location: "Surface" },
-    { value: "TUP Complete", label: "TUP Complete", location: "Surface" }
+    { value: "BELL_LAUNCHED", label: "Left Surface", location: "Surface" },
+    { value: "BELL_AT_DEPTH", label: "Bell at Working Depth", location: "Bottom" },
+    { value: "DIVER_EXITING_BELL", label: "Diver Locked Out", location: "Worksite" },
+    { value: "DIVER_RETURNING_TO_BELL", label: "Diver Locked In", location: "Bell" },
+    { value: "BELL_ASCENDING", label: "Bell Left Bottom", location: "Bottom" },
+    { value: "BELL_AT_SURFACE", label: "Bell on Surface", location: "Surface" },
+    { value: "BELL_MATED_TO_CHAMBER", label: "TUP Complete", location: "Deck" }
 ];
 
 interface DiveMovementLogProps {
@@ -254,6 +254,25 @@ export default function DiveMovementLog({ diveJob, onRefresh }: DiveMovementLogP
             const pkField = activeSchema === "corrected" ? "movement_id" : "id";
             const { error } = await supabase.from("insp_dive_movements").delete().eq(pkField, id);
             if (error) throw error;
+
+            const remaining = movements.filter(m => m.id !== id);
+            const hasCompletionMovement = remaining.some(m => {
+                const act = (m.activity || "").toLowerCase();
+                return (
+                    act.includes("arrived surface") ||
+                    act.includes("bell on surface") ||
+                    act.includes("bell_at_surface") ||
+                    act.includes("tup complete") ||
+                    act.includes("bell_mated_to_chamber") ||
+                    act.includes("back_to_surface")
+                );
+            });
+
+            if (diveJob?.status === "COMPLETED" && !hasCompletionMovement) {
+                const depId = Number(diveJob.id || diveJob.dive_job_id);
+                await supabase.from("insp_dive_jobs").update({ status: "IN_PROGRESS" }).eq("dive_job_id", depId);
+            }
+
             toast.success("Movement deleted");
             await loadMovements();
             onRefresh?.();

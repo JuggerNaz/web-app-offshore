@@ -17,6 +17,27 @@ export const BELL_DIVE_ACTIONS = [
     { label: "TUP Complete", value: "BELL_MATED_TO_CHAMBER", location: "Deck" }
 ];
 
+export const BELL_MOVEMENT_BRANCHES: Record<string, string[]> = {
+    'Awaiting Deployment': ['Left Surface'],
+    'Left Surface': ['Bell at Working Depth'],
+    'BELL_LAUNCHED': ['Bell at Working Depth'],
+    'Bell at Working Depth': ['Diver Locked Out'],
+    'BELL_AT_DEPTH': ['Diver Locked Out'],
+    'Diver Locked Out': ['Diver Locked In'],
+    'DIVER_EXITING_BELL': ['Diver Locked In'],
+    'Diver Left Bell': ['Diver Locked In'],
+    'Diver Locked In': ['Diver Locked Out', 'Bell Left Bottom'],
+    'DIVER_RETURNING_TO_BELL': ['Diver Locked Out', 'Bell Left Bottom'],
+    'Diver Return Bell': ['Diver Locked Out', 'Bell Left Bottom'],
+    'Bell Left Bottom': ['Bell on Surface'],
+    'BELL_ASCENDING': ['Bell on Surface'],
+    'Left Bottom': ['Bell on Surface'],
+    'Bell on Surface': ['TUP Complete'],
+    'BELL_AT_SURFACE': ['TUP Complete'],
+    'TUP Complete': [],
+    'BELL_MATED_TO_CHAMBER': []
+};
+
 export const MARINE_GROWTH_LIST = [
     "0-20%", "20-40%", "40-60%", "60-80%", "80-100%", "All Over"
 ];
