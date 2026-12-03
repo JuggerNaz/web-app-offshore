@@ -134,7 +134,7 @@ export const GET = withAuth(
       const { data: aRecs, error: aErr } = await (supabase as any)
         .from("v_anomaly_details")
         .select(
-          "anomaly_id, component_id, component_qid, priority, status, defect_type, category, description, display_ref_no, jobpack_name"
+          "anomaly_id, component_id, component_qid, priority, status, defect_type, category, description, display_ref_no, jobpack_name, elevation, rectified, inspection_date, recommended_action"
         )
         .eq("structure_id", structureIdNumber)
         .range(anomPage * anomPageSize, (anomPage + 1) * anomPageSize - 1);

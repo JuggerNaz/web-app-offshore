@@ -421,6 +421,7 @@ export function Live2DStructureViewer({
     const [showNodes, setShowNodes] = useState(true);
     const [showMemberLabels, setShowMemberLabels] = useState(true);
     const [showAnomalies, setShowAnomalies] = useState(true);
+    const [includeRectifiedAnomalies, setIncludeRectifiedAnomalies] = useState(false);
     const [showAnodes, setShowAnodes] = useState(true);
     const [showClamps, setShowClamps] = useState(true);
     const [showAppurtenances, setShowAppurtenances] = useState(true);
@@ -498,6 +499,20 @@ export function Live2DStructureViewer({
             }
         }
 
+        // Compute 3D platform leg footprint (at top/upper jacket) to detect interior vs exterior caissons
+        const fndTopCoords = foundationMembers
+            .map((item: any) => {
+                const s = get3DVector(item, false);
+                const e = get3DVector(item, true);
+                return s[1] >= e[1] ? s : e;
+            })
+            .filter(c => isFinite(c[0]) && isFinite(c[2]));
+        const hasPlatFootprint = fndTopCoords.length >= 2;
+        const platMinX = hasPlatFootprint ? Math.min(...fndTopCoords.map(c => c[0])) : -Infinity;
+        const platMaxX = hasPlatFootprint ? Math.max(...fndTopCoords.map(c => c[0])) : Infinity;
+        const platMinZ = hasPlatFootprint ? Math.min(...fndTopCoords.map(c => c[2])) : -Infinity;
+        const platMaxZ = hasPlatFootprint ? Math.max(...fndTopCoords.map(c => c[2])) : Infinity;
+
         const rawElvNumbers = new Set<number>();
         const mainElvSet = new Set<number>();
         if (Array.isArray(strElevations)) {
@@ -556,10 +571,20 @@ export function Live2DStructureViewer({
         const anomalies: StructuralAnomaly[] = [];
         const nodesMap = new Map<string, StructuralNode>();
 
+        const isAnomalyRectified = (a: any): boolean => {
+            if (!a) return false;
+            if (a.rectified === true || a.is_rectified === true) return true;
+            const st = String(a.status || a.anomaly_status || "").toUpperCase().trim();
+            return st === "RECTIFIED" || st === "CLOSED" || st === "RESOLVED";
+        };
+        const filterActiveAnomalies = (list: any[] = []) =>
+            includeRectifiedAnomalies ? list : list.filter(a => !isAnomalyRectified(a));
+
         const allPlatformAnomalies: any[] = [];
         const seenAnomalyIds = new Set<string>();
 
         const registerAnomaly = (a: any, sourceComp?: any) => {
+            if (!includeRectifiedAnomalies && isAnomalyRectified(a)) return;
             const anomId = String(a.anomaly_id || a.id || a.display_ref_no || `${a.component_qid || "A"}-${Math.random()}`);
             if (seenAnomalyIds.has(anomId)) return;
             seenAnomalyIds.add(anomId);
@@ -604,17 +629,12 @@ export function Live2DStructureViewer({
 
             // A. SACRIFICIAL ANODES
             if (code === "AN" || qid.startsWith("BAN") || qid.startsWith("AN") || qid.includes("ANODE")) {
-                const sLeg = (md.s_leg || md.leg || "").toString().toUpperCase();
-                const fLeg = (md.f_leg || "").toString().toUpperCase();
+                const sLeg = (md.s_leg || md.leg || "").toString().toUpperCase().trim();
+                const fLeg = (md.f_leg || "").toString().toUpperCase().trim();
                 const targetLeg = sLeg || fLeg;
                 const isOnFace = checkComponentOnFace(c, selectedFace, strFaces);
 
-                const matchesFaceLegs = targetLeg && (
-                    targetLeg.includes(resolvedLeftLeg) || targetLeg.includes(resolvedRightLeg) ||
-                    resolvedLeftLeg.includes(targetLeg) || resolvedRightLeg.includes(targetLeg)
-                );
-
-                if (isOnFace || matchesFaceLegs || selectedFace === "ALL 3D WIREFRAME") {
+                if (isOnFace || selectedFace === "ALL 3D WIREFRAME") {
                     let y = isFinite(elv1) ? elv1 : -20.0;
                     const isLeftLeg = targetLeg ? (targetLeg === resolvedLeftLeg || targetLeg.includes("1") || targetLeg.startsWith("A")) : (anodes.length % 2 === 0);
                     let x = isLeftLeg ? -topHalfWidth - (Math.abs(y) * batterSlope) : topHalfWidth + (Math.abs(y) * batterSlope);
@@ -710,13 +730,29 @@ export function Live2DStructureViewer({
                 return;
             }
 
-            // C. RISERS & CAISSONS (AND THEIR -TERM TERMINATORS)
-            if (code === "RS" || code === "CS" || qid.startsWith("RS-") || qid.startsWith("CS-") || qid.includes("RISER") || qid.includes("CAISSON")) {
+            // C. RISERS, CAISSONS, J-TUBES & I-TUBES (AND THEIR -TERM TERMINATORS)
+            if (
+                code === "RS" || code === "CS" || code === "JT" ||
+                qid.startsWith("RS-") || qid.startsWith("CS-") || qid.startsWith("JT-") ||
+                qid.includes("RISER") || qid.includes("CAISSON") || qid.includes("J-TUBE") || qid.includes("JTUBE") || qid.includes("I-TUBE") || qid.includes("ITUBE")
+            ) {
                 const isTerminator = qid.endsWith("-TERM") || /\bTERM\b/.test(qid);
                 const onSelectedFace = checkComponentOnFace(c, selectedFace, strFaces);
                 if (!isTerminator && !onSelectedFace) return;
                 if (isTerminator && (md.face || c.face) && !onSelectedFace) return;
-                let x = code === "CS" || qid.includes("CS") ? 4.2 : -2.5;
+
+                // Interior caissons (inside platform leg footprint) only show in Elevation (Plan) View, not on Row/Column faces
+                const isCaisson = code === "CS" || qid.startsWith("CS-") || qid.includes("CAISSON");
+                if (isCaisson && !isTerminator && selectedFace !== "ALL 3D WIREFRAME" && hasPlatFootprint && w3d) {
+                    const csVec = get3DVector(w3d, false);
+                    const isInsidePlat =
+                        csVec[0] > platMinX + 0.8 &&
+                        csVec[0] < platMaxX - 0.8 &&
+                        csVec[2] > platMinZ + 0.8 &&
+                        csVec[2] < platMaxZ - 0.8;
+                    if (isInsidePlat) return;
+                }
+                let x = code === "CS" || qid.includes("CS") ? 4.2 : (code === "JT" || qid.includes("TUBE") ? 2.5 : -2.5);
                 let topY = isFinite(elv1) && elv1 !== 0 ? elv1 : 15.0;
                 let bottomY = isFinite(elv2) && elv2 !== elv1 ? elv2 : -waterDepth;
                 if (w3d) {
@@ -728,7 +764,7 @@ export function Live2DStructureViewer({
                         bottomY = Math.min(s[1], e[1]);
                     }
                 }
-                const compAnomalies = c.anomalies || [];
+                const compAnomalies = filterActiveAnomalies(c.anomalies || []);
                 const hasAnomaly = compAnomalies.length > 0;
                 const anomalyPriority: "P1" | "P2" | "P3" | "OBSERVATION" | undefined = hasAnomaly
                     ? (compAnomalies.some((a: any) => a.priority === "P1") ? "P1" : compAnomalies.some((a: any) => a.priority === "P2") ? "P2" : "P3")
@@ -738,8 +774,8 @@ export function Live2DStructureViewer({
                     compAnomalies.some((a: any) => a.defect_type?.toLowerCase().includes("flood") || a.description?.toLowerCase().includes("flood")) ? "FLOODED" :
                     anomalyPriority === "P2" ? "ATTENTION" : "NORMAL";
 
-                const rcLabel = qid || (code === "RS" ? "RISER" : "CAISSON");
-                const rcColor = code === "RS" ? "#10b981" : "#a855f7";
+                const rcLabel = qid || (code === "CS" ? "CAISSON" : (code === "JT" || qid.includes("J-TUBE") || qid.includes("JTUBE")) ? "J-TUBE" : (qid.includes("I-TUBE") || qid.includes("ITUBE")) ? "I-TUBE" : "RISER");
+                const rcColor = code === "RS" ? "#10b981" : code === "CS" ? "#a855f7" : "#06b6d4";
                 const rcMember: StructuralMember = {
                     id: String(c.id || qid),
                     label: rcLabel,
@@ -863,7 +899,7 @@ export function Live2DStructureViewer({
                 const wt = Number(md.wt || md.wall_thk || md.wall_thickness || md.nominal_wt || md.nominal_thickness || md.nominal_wall_thickness || md.additionalInfo?.wall_thk || md.additionalInfo?.wt || (isLeg ? 32 : 16));
                 const length = Math.hypot(ex - sx, ey - sy) || Number(md.dist || 12.0);
 
-                const compAnomalies = c.anomalies || [];
+                const compAnomalies = filterActiveAnomalies(c.anomalies || []);
                 const hasAnomaly = compAnomalies.length > 0;
                 let anomalyPriority: "P1" | "P2" | "P3" | "OBSERVATION" | undefined;
                 if (hasAnomaly) {
@@ -1088,60 +1124,11 @@ export function Live2DStructureViewer({
             });
         }
 
-        // 3. PIN ACTUAL ANOMALIES TO THE 2D STRUCTURE
-        allPlatformAnomalies.forEach((a: any) => {
-            const qid = (a.component_qid || a.component_name || "").toUpperCase().trim();
-            const cid = Number(a.component_id);
+        // (Anomalies are pinned after anode placement so anode coordinates are finalized)
 
-            const targetMember = members.find(m =>
-                (cid && m.id === String(cid)) ||
-                (qid && m.label.toUpperCase().includes(qid)) ||
-                (qid && qid.includes(m.label.toUpperCase()))
-            );
-
-            let pinX = 0;
-            let pinY = sanitizeElevation(a.elevation);
-
-            if (targetMember) {
-                pinX = (targetMember.startX + targetMember.endX) / 2;
-                if (!pinY || pinY === 0) {
-                    pinY = (targetMember.startY + targetMember.endY) / 2;
-                }
-            } else {
-                const belongsToFace = checkComponentOnFace(a, selectedFace, strFaces);
-                if (!belongsToFace && selectedFace !== "ALL 3D WIREFRAME") return;
-
-                pinY = pinY || -15.0;
-                pinX = Math.random() > 0.5 ? -3.0 : 3.0;
-            }
-
-            const priority: "P1" | "P2" | "P3" | "OBSERVATION" =
-                a.priority === "P1" ? "P1" :
-                a.priority === "P2" ? "P2" :
-                a.priority === "P3" ? "P3" : "OBSERVATION";
-
-            anomalies.push({
-                id: String(a.anomaly_id || a.id || a.display_ref_no),
-                refNo: a.display_ref_no || a.anomaly_ref_no || `ANO-${structureName}-${a.anomaly_id || "001"}`,
-                componentId: String(a.component_id || targetMember?.id || "COMP"),
-                componentName: a.component_qid || targetMember?.label || "Structural Member",
-                face: selectedFace,
-                elevation: pinY,
-                x: pinX,
-                y: pinY,
-                priority,
-                defectType: a.defect_type || a.category || "Inspection Defect",
-                description: a.description || a.defect_description || "Inspection finding logged during campaign.",
-                dimensions: a.dimensions || a.defect_size || "N/A",
-                mitigationPlan: a.recommended_action || a.mitigation_plan || "Integrity review scheduled.",
-                status: a.status || "OPEN",
-                inspectionDate: a.inspection_date ? new Date(a.inspection_date).toLocaleDateString("en-GB") : "RECENT",
-                jobpackName: a.jobpack_name || "Integrity Campaign",
-            });
-        });
-
-        // Place Face View anodes onto their exact parent member using s_node/f_node, elevation, s_leg/f_leg, and dist/member.length
-        if (members.length > 0 && anodes.length > 0) {
+        // Place Face View anodes onto their exact parent member (including legs) using s_node/f_node, elevation, s_leg/f_leg, and dist/member.length
+        const allFaceMembers = [...members, ...legMembers];
+        if (allFaceMembers.length > 0 && anodes.length > 0) {
             const normNode = (n?: string) => (n || "").trim().toUpperCase().replace(/^N/, "");
             const snapToMember = (px: number, py: number, m: StructuralMember) => {
                 const dx = m.endX - m.startX;
@@ -1164,7 +1151,7 @@ export function Live2DStructureViewer({
 
                 // 1. Match by start node & end node
                 if (aS && aF && aS !== aF) {
-                    targetMember = members.find(m => {
+                    targetMember = allFaceMembers.find(m => {
                         const mS = normNode(m.startNodeId);
                         const mF = normNode(m.endNodeId);
                         if (mS === aS && mF === aF) { reversed = false; return true; }
@@ -1173,29 +1160,41 @@ export function Live2DStructureViewer({
                     });
                 }
 
-                // 2. Match by explicit parent member label
+                // 2. Match by explicit parent member label (exact first, then partial)
                 if (!targetMember && anode.memberId) {
-                    targetMember = members.find(m => m.label === anode.memberId || m.label.includes(anode.memberId));
+                    const mid = String(anode.memberId).toUpperCase().trim();
+                    targetMember =
+                        allFaceMembers.find(m => m.label.toUpperCase().trim() === mid) ||
+                        allFaceMembers.find(m => m.label.toUpperCase().includes(mid) || mid.includes(m.label.toUpperCase()));
                 }
 
-                // 3. Match by elevation + s_leg / f_leg
+                // 3. Match by elevation span + s_leg / f_leg
                 if (!targetMember && anode.elv !== undefined && (anode.sLeg || anode.fLeg)) {
-                    targetMember = members.find(m => {
+                    const hasTwoLegs = Boolean(anode.sLeg && anode.fLeg && anode.sLeg !== anode.fLeg);
+                    const matchesElvAndLegs = (m: StructuralMember) => {
+                        const minY = Math.min(m.startY, m.endY) - 1.5;
+                        const maxY = Math.max(m.startY, m.endY) + 1.5;
+                        if (anode.elv < minY || anode.elv > maxY) return false;
                         const mMd = m.dbRecord?.metadata || {};
                         const mSLeg = String(mMd.s_leg || "").toUpperCase().trim();
                         const mFLeg = String(mMd.f_leg || "").toUpperCase().trim();
-                        const elvMatch = Math.abs(m.elevationLevel - anode.elv) <= 1.5;
-                        const legMatch =
-                            (anode.sLeg && (mSLeg === anode.sLeg || mFLeg === anode.sLeg)) ||
-                            (anode.fLeg && (mSLeg === anode.fLeg || mFLeg === anode.fLeg));
-                        return elvMatch && legMatch;
-                    });
+                        if (hasTwoLegs) {
+                            if (mSLeg === anode.sLeg && mFLeg === anode.fLeg) { reversed = false; return true; }
+                            if (mSLeg === anode.fLeg && mFLeg === anode.sLeg) { reversed = true; return true; }
+                            return false;
+                        }
+                        const targetL = anode.sLeg || anode.fLeg;
+                        return mSLeg === targetL || mFLeg === targetL;
+                    };
+                    targetMember = hasTwoLegs
+                        ? allFaceMembers.find(matchesElvAndLegs)
+                        : (legMembers.find(matchesElvAndLegs) || allFaceMembers.find(matchesElvAndLegs));
                 }
 
                 // 4. Fallback: nearest member within 3.5 units
                 if (!targetMember) {
                     let bestDist = Infinity;
-                    for (const m of members) {
+                    for (const m of allFaceMembers) {
                         const proj = snapToMember(anode.x, anode.y, m);
                         if (proj.dist < bestDist) {
                             bestDist = proj.dist;
@@ -1221,14 +1220,31 @@ export function Live2DStructureViewer({
 
                 const count = items.length;
                 const m = items[0].member;
+
+                // Full-height leg spanning multiple bays: position each anode at its own elevation
+                if (m.isLeg && Math.abs(m.startY - m.endY) > 25 && items.every(it => it.anode.elv !== undefined)) {
+                    const dy = m.endY - m.startY;
+                    items.forEach((item) => {
+                        const t = Math.max(0.04, Math.min(0.96, (item.anode.elv - m.startY) / dy));
+                        item.anode.x = m.startX + (m.endX - m.startX) * t;
+                        item.anode.y = m.startY + dy * t;
+                    });
+                    return;
+                }
+
                 const totalLen = m.length > 0 ? m.length : Math.hypot(m.endX - m.startX, m.endY - m.startY);
                 const distinctDists = new Set(items.map(it => it.anode.dist).filter((d: any) => d !== undefined && d > 0));
-                const useExplicitDist = distinctDists.size === count && totalLen > 0;
+                const maxDist = distinctDists.size > 0 ? Math.max(...Array.from(distinctDists) as number[]) : 0;
+                const distScale = maxDist > totalLen * 1.15 && maxDist > 100 && maxDist / 1000 <= totalLen * 1.15 ? 0.001 : 1;
+                const useExplicitDist =
+                    distinctDists.size === count &&
+                    totalLen > 0 &&
+                    maxDist * distScale <= totalLen * 1.15;
 
                 items.forEach((item, idx) => {
-                    let t = count === 1 ? 0.5 : 0.12 + (idx / (count - 1)) * 0.76;
+                    let t = (idx + 1) / (count + 1);
                     if (useExplicitDist && item.anode.dist !== undefined) {
-                        t = Math.max(0.06, Math.min(0.94, item.anode.dist / totalLen));
+                        t = Math.max(0.06, Math.min(0.94, (item.anode.dist * distScale) / totalLen));
                     }
                     if (item.reversed) t = 1 - t;
                     item.anode.x = m.startX + (m.endX - m.startX) * t;
@@ -1236,6 +1252,215 @@ export function Live2DStructureViewer({
                 });
             });
         }
+
+        // Ensure skirt piles (PL) on outer face legs sit outside the leg rather than inside the jacket
+        if (selectedFace !== "ALL 3D WIREFRAME" && legMembers.length >= 2) {
+            const getLegKey = (lm: StructuralMember) => {
+                const mMd = lm.dbRecord?.metadata || {};
+                const sL = String(mMd.s_leg || "").toUpperCase().trim();
+                if (/^[A-Z]+\d+$/.test(sL)) return sL;
+                const match = lm.label.toUpperCase().match(/\b([A-Z]+\d+)\b/);
+                return match ? match[1] : `X-${Math.round((lm.startX + lm.endX) / 2)}`;
+            };
+            const legGroups = new Map<string, StructuralMember[]>();
+            legMembers.forEach(lm => {
+                const key = getLegKey(lm);
+                const arr = legGroups.get(key) || [];
+                arr.push(lm);
+                legGroups.set(key, arr);
+            });
+            if (legGroups.size >= 2) {
+                const sortedGroups = Array.from(legGroups.entries()).sort((a, b) => {
+                    const avgXa = a[1].reduce((s, m) => s + m.startX + m.endX, 0) / (2 * a[1].length);
+                    const avgXb = b[1].reduce((s, m) => s + m.startX + m.endX, 0) / (2 * b[1].length);
+                    return avgXa - avgXb;
+                });
+                const leftKey = sortedGroups[0][0];
+                const leftSegs = sortedGroups[0][1];
+                const rightKey = sortedGroups[sortedGroups.length - 1][0];
+                const rightSegs = sortedGroups[sortedGroups.length - 1][1];
+
+                const interpLegX = (segs: StructuralMember[], y: number) => {
+                    let best = segs[0];
+                    let bestDist = Infinity;
+                    for (const s of segs) {
+                        const lo = Math.min(s.startY, s.endY);
+                        const hi = Math.max(s.startY, s.endY);
+                        const d = y >= lo && y <= hi ? 0 : Math.min(Math.abs(y - lo), Math.abs(y - hi));
+                        if (d < bestDist) { bestDist = d; best = s; }
+                    }
+                    const dy = best.endY - best.startY;
+                    if (Math.abs(dy) < 0.01) return (best.startX + best.endX) / 2;
+                    const t = Math.max(0, Math.min(1, (y - best.startY) / dy));
+                    return best.startX + (best.endX - best.startX) * t;
+                };
+
+                const mirroredNodeX = new Map<string, number>();
+                const normN = (n?: string) => (n || "").trim().toUpperCase().replace(/^N/, "");
+
+                members.forEach(m => {
+                    const isPile = m.code === "PL" || m.code === "SP" || /PILE|SKIRT|^SP[-_\s]/i.test(m.label);
+                    if (!isPile) return;
+
+                    const mMd = m.dbRecord?.metadata || {};
+                    const pLeg = String(mMd.s_leg || mMd.f_leg || mMd.leg || "").toUpperCase().trim();
+                    const midY = (m.startY + m.endY) / 2;
+                    const midX = (m.startX + m.endX) / 2;
+                    const lX = interpLegX(leftSegs, midY);
+                    const rX = interpLegX(rightSegs, midY);
+
+                    let onLeft = false;
+                    let onRight = false;
+                    if (pLeg && pLeg === leftKey) {
+                        onLeft = true;
+                    } else if (pLeg && pLeg === rightKey) {
+                        onRight = true;
+                    } else if (Math.abs(midX - lX) <= Math.abs(midX - rX)) {
+                        onLeft = true;
+                    } else {
+                        onRight = true;
+                    }
+
+                    const lSX = interpLegX(leftSegs, m.startY);
+                    const lEX = interpLegX(leftSegs, m.endY);
+                    const rSX = interpLegX(rightSegs, m.startY);
+                    const rEX = interpLegX(rightSegs, m.endY);
+
+                    if (onLeft && (m.startX >= lSX - 0.5 || m.endX >= lEX - 0.5)) {
+                        const offS = Math.max(1.8, Math.abs(m.startX - lSX));
+                        const offE = Math.max(1.8, Math.abs(m.endX - lEX));
+                        const newSX = lSX - offS;
+                        const newEX = lEX - offE;
+                        m.startX = newSX;
+                        m.endX = newEX;
+                        if (m.startNodeId) mirroredNodeX.set(normN(m.startNodeId), newSX);
+                        if (m.endNodeId) mirroredNodeX.set(normN(m.endNodeId), newEX);
+                    } else if (onRight && (m.startX <= rSX + 0.5 || m.endX <= rEX + 0.5)) {
+                        const offS = Math.max(1.8, Math.abs(m.startX - rSX));
+                        const offE = Math.max(1.8, Math.abs(m.endX - rEX));
+                        const newSX = rSX + offS;
+                        const newEX = rEX + offE;
+                        m.startX = newSX;
+                        m.endX = newEX;
+                        if (m.startNodeId) mirroredNodeX.set(normN(m.startNodeId), newSX);
+                        if (m.endNodeId) mirroredNodeX.set(normN(m.endNodeId), newEX);
+                    }
+                });
+
+                if (mirroredNodeX.size > 0) {
+                    members.forEach(m => {
+                        const sKey = normN(m.startNodeId);
+                        const fKey = normN(m.endNodeId);
+                        if (mirroredNodeX.has(sKey)) m.startX = mirroredNodeX.get(sKey)!;
+                        if (mirroredNodeX.has(fKey)) m.endX = mirroredNodeX.get(fKey)!;
+                    });
+                    nodesMap.forEach((node, key) => {
+                        const nKey = normN(key);
+                        if (mirroredNodeX.has(nKey)) {
+                            node.x = mirroredNodeX.get(nKey)!;
+                        }
+                    });
+                }
+            }
+        }
+
+        // 3. PIN ACTUAL ANOMALIES TO THE 2D STRUCTURE (Members, Legs, Risers/Caissons/J-Tubes/I-Tubes, Clamps, Anodes)
+        const allPinMembers: StructuralMember[] = [
+            ...members,
+            ...legMembers,
+            ...risersAndCaissons.map(rc => rc.member),
+        ];
+
+        const resolveInspectionElevation = (a: any): number | null => {
+            if (a.elevation !== undefined && a.elevation !== null && String(a.elevation).trim() !== "") {
+                const v = sanitizeElevation(a.elevation);
+                if (isFinite(v)) return v;
+            }
+            const insps: any[] = a.sourceComp?.inspections || [];
+            const anomInsp = insps.find((i: any) => i.has_anomaly && i.elevation !== undefined && i.elevation !== null)
+                || insps.find((i: any) => i.elevation !== undefined && i.elevation !== null);
+            if (anomInsp) {
+                const v = sanitizeElevation(anomInsp.elevation);
+                if (isFinite(v)) return v;
+            }
+            return null;
+        };
+
+        allPlatformAnomalies.forEach((a: any) => {
+            const qid = (a.component_qid || a.component_name || "").toUpperCase().trim();
+            const cid = Number(a.component_id);
+
+            const targetMember =
+                allPinMembers.find(m => cid && m.id === String(cid)) ||
+                allPinMembers.find(m => qid && m.label.toUpperCase().trim() === qid) ||
+                allPinMembers.find(m => qid && (m.label.toUpperCase().includes(qid) || qid.includes(m.label.toUpperCase())));
+
+            const targetAnode = !targetMember
+                ? (anodes.find(an => cid && an.id === String(cid)) ||
+                   anodes.find(an => qid && an.label.toUpperCase().trim() === qid) ||
+                   anodes.find(an => qid && (an.label.toUpperCase().includes(qid) || qid.includes(an.label.toUpperCase()))))
+                : undefined;
+
+            const targetClamp = !targetMember && !targetAnode
+                ? (clamps.find(cl => cid && cl.id === String(cid)) ||
+                   clamps.find(cl => qid && cl.label.toUpperCase().trim() === qid))
+                : undefined;
+
+            let pinX = 0;
+            const inspElv = resolveInspectionElevation(a);
+            let pinY = inspElv !== null ? inspElv : sanitizeElevation(a.elevation);
+
+            if (targetMember) {
+                const minY = Math.min(targetMember.startY, targetMember.endY);
+                const maxY = Math.max(targetMember.startY, targetMember.endY);
+                const dy = targetMember.endY - targetMember.startY;
+                if (inspElv !== null && Math.abs(dy) > 0.5) {
+                    const clampedY = Math.max(minY, Math.min(maxY, inspElv));
+                    const t = (clampedY - targetMember.startY) / dy;
+                    pinX = targetMember.startX + (targetMember.endX - targetMember.startX) * t;
+                    pinY = clampedY;
+                } else {
+                    pinX = (targetMember.startX + targetMember.endX) / 2;
+                    pinY = (targetMember.startY + targetMember.endY) / 2;
+                }
+            } else if (targetAnode) {
+                pinX = targetAnode.x;
+                pinY = targetAnode.y;
+            } else if (targetClamp) {
+                pinX = targetClamp.x;
+                pinY = targetClamp.y;
+            } else {
+                const belongsToFace = checkComponentOnFace(a, selectedFace, strFaces);
+                if (!belongsToFace && selectedFace !== "ALL 3D WIREFRAME") return;
+
+                pinY = inspElv !== null ? inspElv : (pinY || -15.0);
+                pinX = 0;
+            }
+
+            const priority: "P1" | "P2" | "P3" | "OBSERVATION" =
+                a.priority === "P1" ? "P1" :
+                a.priority === "P2" ? "P2" :
+                a.priority === "P3" ? "P3" : "OBSERVATION";
+
+            anomalies.push({
+                id: String(a.anomaly_id || a.id || a.display_ref_no),
+                refNo: a.display_ref_no || a.anomaly_ref_no || `ANO-${structureName}-${a.anomaly_id || "001"}`,
+                componentId: String(a.component_id || targetMember?.id || targetAnode?.id || targetClamp?.id || "COMP"),
+                componentName: a.component_qid || targetMember?.label || targetAnode?.label || targetClamp?.label || "Structural Member",
+                face: selectedFace,
+                elevation: pinY,
+                x: pinX,
+                y: pinY,
+                priority,
+                defectType: a.defect_type || a.category || "Inspection Defect",
+                description: a.description || a.defect_description || "Inspection finding logged during campaign.",
+                dimensions: a.dimensions || a.defect_size || "N/A",
+                mitigationPlan: a.recommended_action || a.mitigation_plan || "Integrity review scheduled.",
+                status: a.status || "OPEN",
+                inspectionDate: a.inspection_date ? new Date(a.inspection_date).toLocaleDateString("en-GB") : "RECENT",
+                jobpackName: a.jobpack_name || "Integrity Campaign",
+            });
+        });
 
         // 4. SORT ELEVATIONS AND FILTER COLLIDING LABELS
         const sortedElevations = Array.from(rawElvNumbers)
@@ -1474,6 +1699,7 @@ export function Live2DStructureViewer({
         selectedFace,
         waterDepth,
         structureName,
+        includeRectifiedAnomalies,
     ]);
 
     // ─── FILTER MEMBERS, NODES, APPURTENANCES BY PHASE ───
@@ -1709,7 +1935,9 @@ export function Live2DStructureViewer({
 
             if (code === "AN" || qid.startsWith("BAN") || qid.startsWith("AN")) {
                 const anY = w3d ? Number(getVec(w3d, false)[1]) : elv1;
-                if ((Math.abs(elv1 - selectedElevation) <= tol || Math.abs(anY - selectedElevation) <= tol) && w3d) {
+                const spansAwayFromElv = isFinite(elv1) && isFinite(elv2) && Math.abs(elv2 - elv1) > tol && (Math.abs(elv1 - selectedElevation) > tol || Math.abs(elv2 - selectedElevation) > tol);
+                const isAtSelectedElv = !spansAwayFromElv && (Math.abs(elv1 - selectedElevation) <= tol || Math.abs(anY - selectedElevation) <= tol);
+                if (isAtSelectedElv && w3d) {
                     const s = getVec(w3d, false);
                     const rawDist = parseFloat(md.dist ?? md.distance ?? md.dist_from_s_node ?? "");
                     planAnodes.push({
@@ -1740,7 +1968,14 @@ export function Live2DStructureViewer({
                 const s = getVec(w3d, false);
                 const e = getVec(w3d, true);
                 if (Math.abs(s[1] - selectedElevation) <= tol && Math.abs(e[1] - selectedElevation) <= tol) {
-                    const compAnomalies = c.anomalies || [];
+                    const rawCompAnoms: any[] = c.anomalies || [];
+                    const compAnomalies = includeRectifiedAnomalies
+                        ? rawCompAnoms
+                        : rawCompAnoms.filter((a: any) => {
+                            if (a?.rectified === true || a?.is_rectified === true) return false;
+                            const st = String(a?.status || a?.anomaly_status || "").toUpperCase().trim();
+                            return st !== "RECTIFIED" && st !== "CLOSED" && st !== "RESOLVED";
+                        });
                     const hasAnomaly = compAnomalies.length > 0;
                     const anomalyPriority: "P1" | "P2" | "P3" | "OBSERVATION" | undefined = hasAnomaly
                         ? (compAnomalies.some((a: any) => a.priority === "P1") ? "P1" : compAnomalies.some((a: any) => a.priority === "P2") ? "P2" : "P3")
@@ -1784,22 +2019,28 @@ export function Live2DStructureViewer({
                     });
 
                     if (hasAnomaly) {
-                        const a0 = compAnomalies[0];
-                        planAnomalies.push({
-                            id: String(a0.id || `ANOM-${c.id}`),
-                            refNo: a0.display_ref_no || `ANM-${c.id}`,
-                            componentId: qid,
-                            componentName: a0.component_qid || qid || "Structural Member",
-                            face: a0.face || md.face || "PLAN",
-                            priority: anomalyPriority || "P3",
-                            defectType: a0.defect_type || "ANOMALY",
-                            description: a0.description || "Structural anomaly",
-                            x: (s[0] + e[0]) / 2,
-                            y: (s[2] + e[2]) / 2,
-                            elevation: selectedElevation,
-                            mitigationPlan: a0.recommended_action || a0.mitigation_plan || "Integrity review scheduled.",
-                            status: a0.status || "OPEN",
-                            inspectionDate: a0.inspection_date ? new Date(a0.inspection_date).toLocaleDateString("en-GB") : "RECENT",
+                        compAnomalies.forEach((aItem: any, aIdx: number) => {
+                            const prio: "P1" | "P2" | "P3" | "OBSERVATION" =
+                                aItem.priority === "P1" ? "P1" :
+                                aItem.priority === "P2" ? "P2" :
+                                aItem.priority === "P3" ? "P3" : "OBSERVATION";
+                            const t = compAnomalies.length === 1 ? 0.5 : 0.25 + (aIdx / (compAnomalies.length - 1)) * 0.5;
+                            planAnomalies.push({
+                                id: String(aItem.anomaly_id || aItem.id || `ANOM-${c.id}-${aIdx}`),
+                                refNo: aItem.display_ref_no || `ANM-${c.id}-${aIdx + 1}`,
+                                componentId: qid,
+                                componentName: aItem.component_qid || qid || "Structural Member",
+                                face: aItem.face || md.face || "PLAN",
+                                priority: prio,
+                                defectType: aItem.defect_type || aItem.category || "ANOMALY",
+                                description: aItem.description || "Structural anomaly",
+                                x: s[0] + (e[0] - s[0]) * t,
+                                y: s[2] + (e[2] - s[2]) * t,
+                                elevation: selectedElevation,
+                                mitigationPlan: aItem.recommended_action || aItem.mitigation_plan || "Integrity review scheduled.",
+                                status: aItem.status || "OPEN",
+                                inspectionDate: aItem.inspection_date ? new Date(aItem.inspection_date).toLocaleDateString("en-GB") : "RECENT",
+                            });
                         });
                     }
                 }
@@ -1995,18 +2236,24 @@ export function Live2DStructureViewer({
                     });
                 }
                 if (!targetMember && anode.memberId) {
-                    targetMember = planMembers.find(m => m.label === anode.memberId || m.label.includes(anode.memberId));
+                    const mid = String(anode.memberId).toUpperCase().trim();
+                    targetMember =
+                        planMembers.find(m => m.label.toUpperCase().trim() === mid) ||
+                        planMembers.find(m => m.label.toUpperCase().includes(mid) || mid.includes(m.label.toUpperCase()));
                 }
-                if (!targetMember && (anode.sLeg || anode.fLeg)) {
+                const hasTwoLegs = Boolean(anode.sLeg && anode.fLeg && anode.sLeg !== anode.fLeg);
+                if (!targetMember && hasTwoLegs) {
                     targetMember = planMembers.find(m => {
                         const mMd = m.dbRecord?.metadata || {};
                         const mSLeg = String(mMd.s_leg || "").toUpperCase().trim();
                         const mFLeg = String(mMd.f_leg || "").toUpperCase().trim();
-                        return (anode.sLeg && (mSLeg === anode.sLeg || mFLeg === anode.sLeg)) ||
-                               (anode.fLeg && (mSLeg === anode.fLeg || mFLeg === anode.fLeg));
+                        if (mSLeg === anode.sLeg && mFLeg === anode.fLeg) { reversed = false; return true; }
+                        if (mSLeg === anode.fLeg && mFLeg === anode.sLeg) { reversed = true; return true; }
+                        return false;
                     });
                 }
-                if (!targetMember) {
+                const hasExplicitSpan = Boolean((aS && aF && aS !== aF) || hasTwoLegs);
+                if (!targetMember && !hasExplicitSpan) {
                     let bestDist = Infinity;
                     for (const m of planMembers) {
                         const proj = projectPointToSegment(anode.x, anode.y, m.startX, m.startY, m.endX, m.endY);
@@ -2036,12 +2283,17 @@ export function Live2DStructureViewer({
                 const m = items[0].member;
                 const totalLen = m.length > 0 ? m.length : Math.hypot(m.endX - m.startX, m.endY - m.startY);
                 const distinctDists = new Set(items.map(it => it.anode.dist).filter((d: any) => d !== undefined && d > 0));
-                const useExplicitDist = distinctDists.size === count && totalLen > 0;
+                const maxDist = distinctDists.size > 0 ? Math.max(...Array.from(distinctDists) as number[]) : 0;
+                const distScale = maxDist > totalLen * 1.15 && maxDist > 100 && maxDist / 1000 <= totalLen * 1.15 ? 0.001 : 1;
+                const useExplicitDist =
+                    distinctDists.size === count &&
+                    totalLen > 0 &&
+                    maxDist * distScale <= totalLen * 1.15;
 
                 items.forEach((item, idx) => {
-                    let t = count === 1 ? 0.5 : 0.12 + (idx / (count - 1)) * 0.76;
+                    let t = (idx + 1) / (count + 1);
                     if (useExplicitDist && item.anode.dist !== undefined) {
-                        t = Math.max(0.06, Math.min(0.94, item.anode.dist / totalLen));
+                        t = Math.max(0.06, Math.min(0.94, (item.anode.dist * distScale) / totalLen));
                     }
                     if (item.reversed) t = 1 - t;
                     item.anode.x = m.startX + (m.endX - m.startX) * t;
@@ -2049,6 +2301,74 @@ export function Live2DStructureViewer({
                 });
             });
         }
+
+        // Pin Plan View anomalies on Anodes, Risers/Caissons, Conductors, and Legs at selectedElevation
+        const isPlanAnomActive = (a: any) => {
+            if (includeRectifiedAnomalies) return true;
+            if (a?.rectified === true || a?.is_rectified === true) return false;
+            const st = String(a?.status || a?.anomaly_status || "").toUpperCase().trim();
+            return st !== "RECTIFIED" && st !== "CLOSED" && st !== "RESOLVED";
+        };
+        const seenPlanAnomIds = new Set(planAnomalies.map(a => a.id));
+        const pushPlanAnom = (aItem: any, compLabel: string, px: number, py: number) => {
+            const aid = String(aItem.anomaly_id || aItem.id || aItem.display_ref_no || `${compLabel}-${px.toFixed(1)}-${py.toFixed(1)}`);
+            if (seenPlanAnomIds.has(aid)) return;
+            seenPlanAnomIds.add(aid);
+            const prio: "P1" | "P2" | "P3" | "OBSERVATION" =
+                aItem.priority === "P1" ? "P1" :
+                aItem.priority === "P2" ? "P2" :
+                aItem.priority === "P3" ? "P3" : "OBSERVATION";
+            planAnomalies.push({
+                id: aid,
+                refNo: aItem.display_ref_no || `ANM-${compLabel}`,
+                componentId: String(aItem.component_id || compLabel),
+                componentName: aItem.component_qid || compLabel,
+                face: aItem.face || "PLAN",
+                priority: prio,
+                defectType: aItem.defect_type || aItem.category || "ANOMALY",
+                description: aItem.description || "Structural anomaly",
+                x: px,
+                y: py,
+                elevation: selectedElevation,
+                mitigationPlan: aItem.recommended_action || aItem.mitigation_plan || "Integrity review scheduled.",
+                status: aItem.status || "OPEN",
+                inspectionDate: aItem.inspection_date ? new Date(aItem.inspection_date).toLocaleDateString("en-GB") : "RECENT",
+            });
+        };
+
+        planAnodes.forEach(an => {
+            const rawC = rawComponents.find((c: any) => String(c.id) === an.id || String(c.q_id || "").toUpperCase().trim() === an.label);
+            (rawC?.anomalies || []).filter(isPlanAnomActive).forEach((aItem: any) => {
+                pushPlanAnom(aItem, an.label, an.x, an.y);
+            });
+        });
+
+        planRisers.forEach(rc => {
+            (rc.member.anomalies || []).filter(isPlanAnomActive).forEach((aItem: any) => {
+                const aElv = aItem.elevation !== undefined && aItem.elevation !== null ? sanitizeElevation(aItem.elevation) : null;
+                if (aElv === null || Math.abs(aElv - selectedElevation) <= tol) {
+                    pushPlanAnom(aItem, rc.label, rc.x, rc.z);
+                }
+            });
+        });
+
+        planConductors.forEach(cd => {
+            (cd.member.anomalies || []).filter(isPlanAnomActive).forEach((aItem: any) => {
+                const aElv = aItem.elevation !== undefined && aItem.elevation !== null ? sanitizeElevation(aItem.elevation) : null;
+                if (aElv === null || Math.abs(aElv - selectedElevation) <= tol) {
+                    pushPlanAnom(aItem, cd.label, cd.x, cd.z);
+                }
+            });
+        });
+
+        planLegs.forEach(leg => {
+            (leg.member?.anomalies || []).filter(isPlanAnomActive).forEach((aItem: any) => {
+                const aElv = aItem.elevation !== undefined && aItem.elevation !== null ? sanitizeElevation(aItem.elevation) : null;
+                if (aElv !== null && Math.abs(aElv - selectedElevation) <= tol) {
+                    pushPlanAnom(aItem, leg.label, leg.x, leg.z);
+                }
+            });
+        });
 
         // Align planLegs to the actual HM outer perimeter row/column intersections at selectedElevation
         // Group E-W HM segments by Z and N-S HM segments by X (summing split segments so subdivided edges still count 100%)
@@ -2278,7 +2598,7 @@ export function Live2DStructureViewer({
                 maxZ: cz + span * 0.65,
             },
         };
-    }, [viewMode, selectedElevation, rawComponents, webapp3dData]);
+    }, [viewMode, selectedElevation, rawComponents, webapp3dData, includeRectifiedAnomalies]);
 
     // ─── 2D COORDINATE PROJECTION SYSTEM ───
     const svgWidth = 840;
@@ -2511,15 +2831,30 @@ export function Live2DStructureViewer({
                         </label>
                         <label className="flex items-center gap-1.5 cursor-pointer hover:text-rose-500">
                             <input type="checkbox" checked={showAnomalies} onChange={(e) => setShowAnomalies(e.target.checked)} className="rounded" />
-                            <span className="text-rose-500 font-black">Anomaly Flags ({filteredModel.anomalies.length})</span>
+                            <span className="text-rose-500 font-black">
+                                Anomaly Flags ({viewMode === "elevation" && planViewData ? planViewData.anomalies.length : filteredModel.anomalies.length})
+                            </span>
+                        </label>
+                        <label className="flex items-center gap-1.5 pl-4 cursor-pointer text-[9.5px] text-slate-500 dark:text-slate-400 hover:text-rose-500">
+                            <input
+                                type="checkbox"
+                                checked={includeRectifiedAnomalies}
+                                onChange={(e) => setIncludeRectifiedAnomalies(e.target.checked)}
+                                className="rounded"
+                            />
+                            <span>Include Rectified</span>
                         </label>
                         <label className="flex items-center gap-1.5 cursor-pointer hover:text-amber-500">
                             <input type="checkbox" checked={showAnodes} onChange={(e) => setShowAnodes(e.target.checked)} className="rounded" />
-                            <span className="text-amber-500 font-black">Anodes CP ({filteredModel.anodes.length})</span>
+                            <span className="text-amber-500 font-black">
+                                Anodes CP ({viewMode === "elevation" && planViewData ? planViewData.anodes.length : filteredModel.anodes.length})
+                            </span>
                         </label>
                         <label className="flex items-center gap-1.5 cursor-pointer hover:text-indigo-500">
                             <input type="checkbox" checked={showClamps} onChange={(e) => setShowClamps(e.target.checked)} className="rounded" />
-                            <span className="text-indigo-500 font-black">Clamps &amp; Guides ({filteredModel.clamps.length})</span>
+                            <span className="text-indigo-500 font-black">
+                                Clamps &amp; Guides ({viewMode === "elevation" && planViewData ? 0 : filteredModel.clamps.length})
+                            </span>
                         </label>
                         <label className="flex items-center gap-1.5 cursor-pointer hover:text-emerald-500">
                             <input type="checkbox" checked={showAppurtenances} onChange={(e) => setShowAppurtenances(e.target.checked)} className="rounded" />
@@ -3524,6 +3859,20 @@ export function Live2DStructureViewer({
                         </div>
                     </div>
 
+                    {(() => {
+                        const isElevationPrint = viewMode === "elevation" && Boolean(planViewData);
+                        const elvLabel = selectedElevation >= 0 ? `EL (+) ${selectedElevation.toFixed(1)}M` : `EL (-) ${Math.abs(selectedElevation).toFixed(1)}M`;
+                        const printViewLabel = isElevationPrint ? `PLAN VIEW (${elvLabel})` : selectedFace;
+                        const rawPrintAnomalies = isElevationPrint && planViewData ? planViewData.anomalies : filteredModel.anomalies;
+                        const activePrintAnomalies = showAnomalies ? rawPrintAnomalies : [];
+                        const printElevations = filteredModel.elevations.filter(elv => {
+                            if (selectedPhase === "PHASE_1") return elv.elv >= -5.0;
+                            if (selectedPhase === "PHASE_2") return elv.elv <= 0 && elv.elv >= -40.0;
+                            if (selectedPhase === "PHASE_3") return elv.elv <= -35.0;
+                            return true;
+                        });
+
+                        return (
                     <div id="print-area" className="p-8 space-y-6 bg-white text-black font-sans">
                         {/* ─── 1. FORMAL OFFSHORE HEADER ─── */}
                         <div className="border-2 border-black p-4 rounded-xl space-y-3">
@@ -3537,12 +3886,14 @@ export function Live2DStructureViewer({
                                             OFFSHORE ASSET INTEGRITY MANAGEMENT SYSTEM
                                         </h1>
                                         <span className="text-[10px] font-bold text-slate-600 uppercase tracking-widest block mt-0.5">
-                                            STRUCTURAL 2D ELEVATION SCHEMATIC &amp; INSPECTION REPORT
+                                            {isElevationPrint
+                                                ? "STRUCTURAL 2D PLAN VIEW SCHEMATIC & INSPECTION REPORT"
+                                                : "STRUCTURAL 2D ELEVATION SCHEMATIC & INSPECTION REPORT"}
                                         </span>
                                     </div>
                                 </div>
                                 <div className="text-right text-[10px] font-mono leading-tight">
-                                    <div><strong>DOC REF:</strong> STR-2D-{structureName.toUpperCase()}-{selectedFace.replace(/\s+/g, "")}</div>
+                                    <div><strong>DOC REF:</strong> STR-2D-{structureName.toUpperCase()}-{(isElevationPrint ? `PLAN-${elvLabel}` : selectedFace).replace(/\s+/g, "")}</div>
                                     <div><strong>REV:</strong> 01 &middot; AS-INSPECTED</div>
                                     <div><strong>DATE:</strong> {new Date().toLocaleDateString("en-GB")}</div>
                                 </div>
@@ -3552,19 +3903,119 @@ export function Live2DStructureViewer({
                                 <div><span className="text-slate-500 uppercase block font-bold">Platform:</span> <strong className="text-xs uppercase">{structureName}</strong></div>
                                 <div><span className="text-slate-500 uppercase block font-bold">Field:</span> <strong className="text-xs uppercase">{fieldName}</strong></div>
                                 <div><span className="text-slate-500 uppercase block font-bold">Water Depth:</span> <strong className="text-xs">{waterDepth.toFixed(1)}m LAT</strong></div>
-                                <div><span className="text-slate-500 uppercase block font-bold">Framing Face:</span> <strong className="text-xs">{selectedFace} ({selectedPhase.replace("_", " ")})</strong></div>
+                                <div><span className="text-slate-500 uppercase block font-bold">{isElevationPrint ? "Elevation Plan:" : "Framing Face:"}</span> <strong className="text-xs">{isElevationPrint ? elvLabel : `${selectedFace} (${selectedPhase.replace("_", " ")})`}</strong></div>
                             </div>
                         </div>
 
-                        {/* ─── 2. HIGH-RES CAD 2D ELEVATION SCHEMATIC ─── */}
+                        {/* ─── 2. HIGH-RES CAD 2D SCHEMATIC ─── */}
                         <div className="border-2 border-black rounded-xl p-4 flex flex-col items-center bg-white">
                             <div className="text-center pb-2 mb-2 border-b border-black w-full flex items-center justify-between">
-                                <span className="text-[10px] font-black uppercase tracking-wider">ELEVATION {selectedFace} &middot; ACTUAL PLATFORM GEOMETRY</span>
+                                <span className="text-[10px] font-black uppercase tracking-wider">
+                                    {isElevationPrint
+                                        ? `PLAN VIEW · ${elvLabel} · ACTUAL PLATFORM GEOMETRY`
+                                        : `ELEVATION ${selectedFace} · ACTUAL PLATFORM GEOMETRY`}
+                                </span>
                                 <span className="text-[9px] font-mono text-slate-500">SCALE: 1:150 CAD PROJECTION</span>
                             </div>
 
+                            {isElevationPrint && planViewData ? (() => {
+                                const pMapX = (x: number) => {
+                                    const norm = (x - planViewData.bounds.minX) / (planViewData.bounds.maxX - planViewData.bounds.minX || 1);
+                                    return 110 + norm * (svgWidth - 220);
+                                };
+                                const pMapY = (z: number) => {
+                                    const norm = (z - planViewData.bounds.minZ) / (planViewData.bounds.maxZ - planViewData.bounds.minZ || 1);
+                                    return (svgHeight - 90) - norm * (svgHeight - 170);
+                                };
+                                return (
+                                    <svg className="w-full h-auto max-w-[620px]" viewBox={`0 0 ${svgWidth} ${svgHeight}`}>
+                                        {planViewData.members.map(member => {
+                                            const sx = pMapX(member.startX);
+                                            const sy = pMapY(member.startY);
+                                            const ex = pMapX(member.endX);
+                                            const ey = pMapY(member.endY);
+                                            return (
+                                                <g key={`print-plan-m-${member.id}`}>
+                                                    <line x1={sx} y1={sy} x2={ex} y2={ey} stroke="#000000" strokeWidth="2" strokeLinecap="round" />
+                                                    {showMemberLabels && (
+                                                        <text x={(sx + ex) / 2} y={(sy + ey) / 2 - 4} textAnchor="middle" fontSize="7" fontWeight="bold" fill="#000000">
+                                                            &oslash;{member.od}x{member.wt}WT
+                                                        </text>
+                                                    )}
+                                                </g>
+                                            );
+                                        })}
+
+                                        {showAppurtenances && planViewData.risers.map(rc => {
+                                            const rx = pMapX(rc.x);
+                                            const rz = pMapY(rc.z);
+                                            const shortLbl = rc.label.replace(/-BODP-[A-Z0-9]+$/i, "").replace(/-JTUBE/i, "");
+                                            return (
+                                                <g key={`print-plan-rc-${rc.id}`}>
+                                                    <circle cx={rx} cy={rz} r="6" fill="#ffffff" stroke="#000000" strokeWidth="1.8" />
+                                                    <text x={rx} y={rz + 13} transform={`rotate(55, ${rx}, ${rz + 13})`} fontSize="7" fontWeight="bold" fill="#000000">
+                                                        {shortLbl}
+                                                    </text>
+                                                </g>
+                                            );
+                                        })}
+
+                                        {showAppurtenances && planViewData.conductors.map(cd => (
+                                            <g key={`print-plan-cd-${cd.id}`} transform={`translate(${pMapX(cd.x)}, ${pMapY(cd.z)})`}>
+                                                <circle cx="0" cy="0" r="5" fill="#ffffff" stroke="#000000" strokeWidth="1.5" />
+                                                <circle cx="0" cy="0" r="1.8" fill="#000000" />
+                                            </g>
+                                        ))}
+
+                                        {showNodes && planViewData.nodes.map(n => (
+                                            <g key={`print-plan-n-${n.id}`} transform={`translate(${pMapX(n.x)}, ${pMapY(n.y)})`}>
+                                                <circle cx="0" cy="0" r="2.5" fill="#000000" />
+                                                <text x="5" y="-4" fontSize="6.5" fontWeight="bold" fill="#000000">{n.label}</text>
+                                            </g>
+                                        ))}
+
+                                        {showAnodes && planViewData.anodes.map(a => (
+                                            <rect
+                                                key={`print-plan-an-${a.id}`}
+                                                x={pMapX(a.x) - 3.5}
+                                                y={pMapY(a.y) - 3.5}
+                                                width="7"
+                                                height="7"
+                                                rx="1"
+                                                fill="#f59e0b"
+                                                stroke="#000000"
+                                                strokeWidth="1"
+                                            />
+                                        ))}
+
+                                        {planViewData.legs.map((leg, idx) => (
+                                            <g key={`print-plan-leg-${leg.label}-${idx}`} transform={`translate(${pMapX(leg.x)}, ${pMapY(leg.z)})`}>
+                                                <circle cx="0" cy="0" r="13" fill="#ffffff" stroke="#000000" strokeWidth="2" />
+                                                <text x="0" y="4" textAnchor="middle" fontSize="9.5" fontWeight="bold" fill="#000000">
+                                                    {leg.label}
+                                                </text>
+                                            </g>
+                                        ))}
+
+                                        {showAnomalies && planViewData.anomalies.map(anomaly => {
+                                            const ax = pMapX(anomaly.x);
+                                            const ay = pMapY(anomaly.y);
+                                            return (
+                                                <g key={`print-plan-a-${anomaly.id}`}>
+                                                    <circle cx={ax} cy={ay} r="4.5" fill="#000000" />
+                                                    <polyline points={`${ax},${ay} ${ax + 20},${ay - 16} ${ax + 90},${ay - 16}`} fill="none" stroke="#000000" strokeWidth="1.5" />
+                                                    <rect x={ax + 20} y={ay - 28} width="75" height="18" fill="#ffffff" stroke="#000000" strokeWidth="1.5" />
+                                                    <text x={ax + 24} y={ay - 16} fontSize="7" fontWeight="bold" fill="#000000">
+                                                        [{anomaly.priority}] {anomaly.defectType.slice(0, 11)}..
+                                                    </text>
+                                                </g>
+                                            );
+                                        })}
+                                    </svg>
+                                );
+                            })() : (
                             <svg className="w-full h-auto max-w-[620px]" viewBox={`0 0 ${svgWidth} ${svgHeight}`}>
-                                {filteredModel.elevations.map(elv => {
+                                {showElevations && printElevations.map(elv => {
                                     const py = mapY(elv.elv);
                                     const isMSL = Math.abs(elv.elv) < 0.01;
                                     return (
@@ -3580,25 +4031,33 @@ export function Live2DStructureViewer({
                                     );
                                 })}
 
-                                <rect
-                                    x={mapX(filteredModel.deckMinX)}
-                                    y={mapY(18.0)}
-                                    width={mapX(filteredModel.deckMaxX) - mapX(filteredModel.deckMinX)}
-                                    height={mapY(15.0) - mapY(18.0)}
-                                    fill="#ffffff"
-                                    stroke="#000000"
-                                    strokeWidth="2"
-                                />
-                                <text x={(mapX(filteredModel.deckMinX) + mapX(filteredModel.deckMaxX)) / 2} y={(mapY(18.0) + mapY(15.0)) / 2 + 4} textAnchor="middle" fontSize="10" fontWeight="bold" fill="#000000">
-                                    TOPSIDE DECK &middot; {structureName.toUpperCase()}
-                                </text>
+                                {(selectedPhase === "ALL" || selectedPhase === "PHASE_1") && (
+                                    <>
+                                        <rect
+                                            x={mapX(filteredModel.deckMinX)}
+                                            y={mapY(18.0)}
+                                            width={mapX(filteredModel.deckMaxX) - mapX(filteredModel.deckMinX)}
+                                            height={mapY(15.0) - mapY(18.0)}
+                                            fill="#ffffff"
+                                            stroke="#000000"
+                                            strokeWidth="2"
+                                        />
+                                        <text x={(mapX(filteredModel.deckMinX) + mapX(filteredModel.deckMaxX)) / 2} y={(mapY(18.0) + mapY(15.0)) / 2 + 4} textAnchor="middle" fontSize="10" fontWeight="bold" fill="#000000">
+                                            TOPSIDE DECK &middot; {structureName.toUpperCase()}
+                                        </text>
+                                    </>
+                                )}
 
-                                <line x1={mapX(-projectedStructure.bottomHalfWidth * 1.1)} y1={mapY(-waterDepth)} x2={mapX(projectedStructure.bottomHalfWidth * 1.1)} y2={mapY(-waterDepth)} stroke="#000000" strokeWidth="2" strokeDasharray="4,4" />
-                                <text x={mapX(0)} y={mapY(-waterDepth) + 20} textAnchor="middle" fontSize="8" fontWeight="bold" fill="#000000">
-                                    MUDLINE LEVEL (-{waterDepth.toFixed(1)}M)
-                                </text>
+                                {(selectedPhase === "ALL" || selectedPhase === "PHASE_3") && (
+                                    <>
+                                        <line x1={mapX(-projectedStructure.bottomHalfWidth * 1.1)} y1={mapY(-waterDepth)} x2={mapX(projectedStructure.bottomHalfWidth * 1.1)} y2={mapY(-waterDepth)} stroke="#000000" strokeWidth="2" strokeDasharray="4,4" />
+                                        <text x={mapX(0)} y={mapY(-waterDepth) + 20} textAnchor="middle" fontSize="8" fontWeight="bold" fill="#000000">
+                                            MUDLINE LEVEL (-{waterDepth.toFixed(1)}M)
+                                        </text>
+                                    </>
+                                )}
 
-                                {filteredModel.risersAndCaissons.map(rc => (
+                                {showAppurtenances && filteredModel.risersAndCaissons.map(rc => (
                                     <g key={`print-rc-${rc.id}`}>
                                         <line x1={mapX(rc.x)} y1={mapY(rc.topY)} x2={mapX(rc.x)} y2={mapY(rc.bottomY)} stroke="#000000" strokeWidth="2.5" />
                                         <text x={mapX(rc.x) + 5} y={mapY(-8.0)} fontSize="8" fontWeight="bold" fill="#000000">{rc.label}</text>
@@ -3620,11 +4079,37 @@ export function Live2DStructureViewer({
                                                     <line x1={sx + 3} y1={sy} x2={ex + 3} y2={ey} stroke="#000000" strokeWidth="1" />
                                                 </>
                                             )}
+                                            {showMemberLabels && (
+                                                <text x={(sx + ex) / 2} y={(sy + ey) / 2 - 4} textAnchor="middle" fontSize="7" fontWeight="bold" fill="#000000">
+                                                    &oslash;{member.od}x{member.wt}WT
+                                                </text>
+                                            )}
                                         </g>
                                     );
                                 })}
 
-                                {filteredModel.nodes.map(node => (
+                                {showClamps && filteredModel.clamps.map(clamp => (
+                                    <g key={`print-cl-${clamp.id}`} transform={`translate(${mapX(clamp.x)}, ${mapY(clamp.y)})`}>
+                                        <rect x="-7" y="-3.5" width="14" height="7" rx="1.5" fill="#ffffff" stroke="#000000" strokeWidth="1.5" />
+                                        <text x="10" y="3" fontSize="7" fontWeight="bold" fill="#000000">CLP</text>
+                                    </g>
+                                ))}
+
+                                {showAnodes && filteredModel.anodes.map(anode => (
+                                    <rect
+                                        key={`print-an-${anode.id}`}
+                                        x={mapX(anode.x) - 3.5}
+                                        y={mapY(anode.y) - 3.5}
+                                        width="7"
+                                        height="7"
+                                        rx="1"
+                                        fill="#f59e0b"
+                                        stroke="#000000"
+                                        strokeWidth="1"
+                                    />
+                                ))}
+
+                                {showNodes && filteredModel.nodes.map(node => (
                                     <g key={`print-n-${node.id}`}>
                                         <circle cx={mapX(node.x)} cy={mapY(node.y)} r="3.5" fill="#000000" stroke="#ffffff" strokeWidth="1" />
                                         <text
@@ -3640,7 +4125,7 @@ export function Live2DStructureViewer({
                                     </g>
                                 ))}
 
-                                {filteredModel.anomalies.map(anomaly => {
+                                {showAnomalies && filteredModel.anomalies.map(anomaly => {
                                     const ax = mapX(anomaly.x);
                                     const ay = mapY(anomaly.y);
                                     return (
@@ -3663,19 +4148,18 @@ export function Live2DStructureViewer({
                                     </g>
                                 ))}
                             </svg>
+                            )}
                         </div>
 
-                        {/* ─── 3. ANOMALY REGISTER TABLE (ACTUAL PLATFORM ANOMALIES) ─── */}
+                        {/* ─── 3. ANOMALY REGISTER TABLE (SCOPED TO ACTIVE VIEW) ─── */}
                         <div className="border border-black rounded-xl overflow-hidden">
                             <div className="bg-black text-white p-2 text-xs font-black uppercase tracking-wider flex items-center justify-between">
-                                <span>Active Structural Anomaly Register &middot; {selectedFace}</span>
+                                <span>Active Structural Anomaly Register &middot; {printViewLabel}</span>
                                 <span className="text-[10px] font-normal">
-                                    {filteredModel.anomalies.length > 0
-                                        ? `${filteredModel.anomalies.length} Face Anomalies`
-                                        : `${filteredModel.allPlatformAnomalies.length} Platform Anomalies Logged`}
+                                    {activePrintAnomalies.length} {isElevationPrint ? "Plan" : "Face"} {activePrintAnomalies.length === 1 ? "Anomaly" : "Anomalies"}
                                 </span>
                             </div>
-                            {(filteredModel.anomalies.length > 0 ? filteredModel.anomalies : filteredModel.allPlatformAnomalies).length > 0 ? (
+                            {activePrintAnomalies.length > 0 ? (
                                 <table className="w-full text-left text-[10px] border-collapse">
                                     <thead>
                                         <tr className="border-b border-black bg-slate-100 font-bold">
@@ -3688,7 +4172,7 @@ export function Live2DStructureViewer({
                                         </tr>
                                     </thead>
                                     <tbody>
-                                        {(filteredModel.anomalies.length > 0 ? filteredModel.anomalies : filteredModel.allPlatformAnomalies).map((anom, idx) => {
+                                        {activePrintAnomalies.map((anom, idx) => {
                                             const refNo = anom.refNo || anom.display_ref_no || anom.anomaly_ref_no || `ANO-${structureName}-${idx + 1}`;
                                             const compName = anom.componentName || anom.component_qid || anom.component_name || "Platform Member";
                                             const priority = (anom.priority || "P2").toUpperCase();
@@ -3719,7 +4203,7 @@ export function Live2DStructureViewer({
                                 </table>
                             ) : (
                                 <div className="p-4 text-center text-xs text-slate-500 italic">
-                                    No active anomalies reported on {selectedFace} for {structureName}. All components integrity verified.
+                                    No active anomalies reported on {printViewLabel} for {structureName}. All components integrity verified.
                                 </div>
                             )}
                         </div>
@@ -3756,6 +4240,8 @@ export function Live2DStructureViewer({
                             </div>
                         </div>
                     </div>
+                        );
+                    })()}
                 </DialogContent>
             </Dialog>
         </div>
