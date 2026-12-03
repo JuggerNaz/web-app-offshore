@@ -134,12 +134,24 @@ export async function GET(request: NextRequest) {
             (data || []).forEach((j: any) => diveMap.set(Number(j.dive_job_id), j));
         }
 
-        // 6. Attachments (inspection level + direct photo captures)
+        // 6. Attachments (inspection level + direct photo captures) & linked anomaly refs
         const inspIds = rows.map(r => r.insp_id).filter(Boolean);
         const attachments: any[] = [];
+        const anomalyByInspId = new Map<number, {
+            anomaly_id?: number;
+            anomaly_ref_no?: string;
+            display_ref_no?: string;
+            priority?: string;
+            priority_color?: string;
+            defect_type?: string;
+            category?: string;
+            status?: string;
+        }>();
         if (inspIds.length > 0) {
+            const foundAnomalyIds: number[] = [];
             for (let i = 0; i < inspIds.length; i += 200) {
-                const part = inspIds.slice(i, i + 200).map(String);
+                const chunkNums = inspIds.slice(i, i + 200);
+                const part = chunkNums.map(String);
                 const { data: attData } = await supabase
                     .from("attachment")
                     .select("*")
@@ -150,7 +162,7 @@ export async function GET(request: NextRequest) {
                 const { data: mediaData } = await supabase
                     .from("insp_media")
                     .select("*")
-                    .in("inspection_id", inspIds.slice(i, i + 200));
+                    .in("inspection_id", chunkNums);
                 (mediaData || []).forEach((m: any) => {
                     if (!attachments.some((a: any) => a.path === m.file_path || String(a.id) === `media-${m.media_id}`)) {
                         attachments.push({
@@ -164,6 +176,71 @@ export async function GET(request: NextRequest) {
                         });
                     }
                 });
+
+                const { data: anomRows } = await supabase
+                    .from("insp_anomalies")
+                    .select("anomaly_id, inspection_id, anomaly_ref_no, priority_code, defect_type_code, defect_category_code, status")
+                    .in("inspection_id", chunkNums);
+                (anomRows || []).forEach((a: any) => {
+                    const iid = Number(a.inspection_id);
+                    const aid = Number(a.anomaly_id);
+                    if (Number.isFinite(aid) && aid > 0) foundAnomalyIds.push(aid);
+                    if (Number.isFinite(iid) && !anomalyByInspId.has(iid)) {
+                        anomalyByInspId.set(iid, {
+                            anomaly_id: Number.isFinite(aid) ? aid : undefined,
+                            anomaly_ref_no: a.anomaly_ref_no || "",
+                            display_ref_no: a.anomaly_ref_no || "",
+                            priority: a.priority_code || "",
+                            priority_color: "",
+                            defect_type: a.defect_type_code || "",
+                            category: a.defect_category_code || "",
+                            status: a.status || ""
+                        });
+                    }
+                });
+            }
+
+            // Enrich with formatted display_ref_no, priority, and defect_type from v_anomaly_details when available
+            const uniqueAnomIds = Array.from(new Set(foundAnomalyIds));
+            if (uniqueAnomIds.length > 0) {
+                const displayRefByAnomId = new Map<number, {
+                    display_ref_no?: string;
+                    priority?: string;
+                    priority_color?: string;
+                    defect_type?: string;
+                    category?: string;
+                    status?: string;
+                }>();
+                for (let i = 0; i < uniqueAnomIds.length; i += 200) {
+                    const { data: detailRows } = await supabase
+                        .from("v_anomaly_details")
+                        .select("anomaly_id, display_ref_no, priority, priority_color, defect_type, category, status")
+                        .in("anomaly_id", uniqueAnomIds.slice(i, i + 200));
+                    (detailRows || []).forEach((dRow: any) => {
+                        const aid = Number(dRow.anomaly_id);
+                        if (Number.isFinite(aid) && !displayRefByAnomId.has(aid)) {
+                            displayRefByAnomId.set(aid, {
+                                display_ref_no: dRow.display_ref_no || "",
+                                priority: dRow.priority || "",
+                                priority_color: dRow.priority_color || "",
+                                defect_type: dRow.defect_type || "",
+                                category: dRow.category || "",
+                                status: dRow.status || ""
+                            });
+                        }
+                    });
+                }
+                anomalyByInspId.forEach((val) => {
+                    if (val.anomaly_id && displayRefByAnomId.has(val.anomaly_id)) {
+                        const det = displayRefByAnomId.get(val.anomaly_id)!;
+                        if (det.display_ref_no) val.display_ref_no = det.display_ref_no;
+                        if (det.priority) val.priority = det.priority;
+                        if (det.priority_color) val.priority_color = det.priority_color;
+                        if (det.defect_type) val.defect_type = det.defect_type;
+                        if (det.category) val.category = det.category;
+                        if (det.status) val.status = det.status;
+                    }
+                });
             }
         }
 
@@ -173,6 +250,8 @@ export async function GET(request: NextRequest) {
             const c = compMap.get(Number(r.component_id)) || {};
             const rj = rovMap.get(Number(r.rov_job_id));
             const dj = diveMap.get(Number(r.dive_job_id));
+            const anom = anomalyByInspId.get(Number(r.insp_id));
+            const isAnomaly = Boolean(r.has_anomaly || anom);
 
             const myAtt = attachments
                 .filter(a => String(a.source_id) === String(r.insp_id))
@@ -196,7 +275,14 @@ export async function GET(request: NextRequest) {
                 sow_report_no: r.sow_report_no,
                 jobpack_id: r.jobpack_id,
                 structure_id: r.structure_id,
-                has_anomaly: r.has_anomaly,
+                has_anomaly: isAnomaly,
+                anomaly_ref_no: anom?.anomaly_ref_no || "",
+                display_ref_no: anom?.display_ref_no || anom?.anomaly_ref_no || "",
+                anomaly_priority: anom?.priority || "",
+                anomaly_priority_color: anom?.priority_color || "",
+                anomaly_defect_type: anom?.defect_type || "",
+                anomaly_category: anom?.category || "",
+                anomaly_status: anom?.status || "",
                 elevation: elevRaw === undefined || elevRaw === null || String(elevRaw).trim() === "" ? null : Number(elevRaw),
                 tape_no: r.insp_video_tapes?.tape_no || pick(d, "tape_no") || "",
                 video_ref: r.tape_count_no || pick(d, "counter_no") || pick(d, "counter") || "",

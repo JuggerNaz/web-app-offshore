@@ -57,6 +57,11 @@ export interface DebrisFlag {
     approx: boolean;
     /** Optional callout tag text for 3D Face / Framing Plan views */
     label?: string;
+    /**
+     * Whether this finding is a raised anomaly (red) or non-anomaly observation (blue).
+     * Defaults to true when omitted so anomaly-only callers keep red highlighting.
+     */
+    isAnomaly?: boolean;
 }
 
 export interface Box {
@@ -94,6 +99,10 @@ const GRID: RGB = [200, 200, 200];
 const NODE_BORDER_BLUE: RGB = [59, 115, 185];
 const LEG_BADGE_GREY: RGB = [112, 116, 124];
 const CALLOUT_RED: RGB = [225, 24, 24];
+const CALLOUT_BLUE: RGB = [29, 78, 216];
+export const ANOMALY_FLAG_COLOR: RGB = [220, 38, 38];
+export const NON_ANOMALY_FLAG_COLOR: RGB = [37, 99, 235];
+export const NON_METALLIC_BORDER_COLOR: RGB = [245, 158, 11];
 
 // ---------------------------------------------------------------- geometry --
 
@@ -195,6 +204,58 @@ const isAppurtenanceMember = (m: SketchMember): boolean => {
     if (["RS", "CS", "CA", "CD", "CON", "JT", "IT", "AN", "CL", "WP", "WN", "ND", "CF", "CG", "PG", "FV", "YP", "FA"].includes(code)) return true;
     if (/^(RS|RISER|CS|CAIS|CD|COND|JT|IT|AN|BAN|ANODE|WN|WP|ND|CGF|PG|FV|YOKE|FACE)\b/.test(qid)) return true;
     return false;
+};
+
+/**
+ * Decides whether a debris target component should be shown in the 3D Face View ("face")
+ * or the 3D Framing Plan / Elevation View ("plan"):
+ *  - Anodes (AN) and Node Welds (WN) follow their host structural member.
+ *  - Horizontal framing & interior components (HOM/HM, HDM/HD, CGF/CF) -> "plan".
+ *  - Vertical / inclined face components (VEM/VM, VDM/VD, Legs, Pile Legs, Risers,
+ *    Caissons, J-Tubes, Clamps, Guards, Boat Landings, or any non-horizontal member) -> "face".
+ */
+export const chooseDebrisSketchView = (
+    target: SketchMember,
+    allMembers?: SketchMember[]
+): "face" | "plan" => {
+    let effective = target;
+    if ((isAnodeMember(target) || isWeldMember(target)) && allMembers && allMembers.length > 0) {
+        const structuralPool = allMembers.filter(m => !isAnodeMember(m) && !isWeldMember(m) && !isPointMember(m));
+        const host = findHostStructuralMember(target, structuralPool);
+        if (host) effective = host;
+    }
+
+    const code = (effective.code || "").trim().toUpperCase();
+    const qid = (effective.qid || "").trim().toUpperCase();
+
+    // Explicit horizontal / elevation framing components -> 3D Framing Plan (Elevation View)
+    if (
+        isHomMember(effective) ||
+        ["HD", "HDM", "CF", "CG"].includes(code) ||
+        /^(HD|HDM|CGF)\b/.test(qid)
+    ) {
+        return "plan";
+    }
+
+    // Explicit vertical / inclined face components -> 3D Face View
+    if (
+        ["VM", "VEM", "VD", "VDM", "PG", "BL", "RG", "SG", "CU", "CS", "CA", "JT", "IT", "RC", "CL"].includes(code) ||
+        /^(VM|VEM|VD|VDM|PG|BL|RG|SG|CU|CS|CAIS|JT|IT)\b/.test(qid) ||
+        /\b(?:PILE\s*GUIDE|SKIRT\s*PG)\b/.test(qid) ||
+        isLegMember(effective) ||
+        isPileMember(effective) ||
+        isRiserMember(effective) ||
+        isClampMember(effective) ||
+        isColumnOrPipeMember(effective)
+    ) {
+        return "face";
+    }
+
+    // Geometry fallback: vertical or inclined members -> "face", horizontal / point -> "plan"
+    if (!isPointMember(effective) && !isHorizontalMember(effective)) {
+        return "face";
+    }
+    return "plan";
 };
 
 export const cleanNodeLabel = (raw?: string): string => {
@@ -1432,7 +1493,7 @@ const drawShadedTube = (
     x2: number,
     y2: number,
     radiusMm: number,
-    variant: "silver" | "red" | "amber" | "gold" | "charcoal"
+    variant: "silver" | "red" | "blue" | "amber" | "gold" | "charcoal"
 ) => {
     const dx = x2 - x1;
     const dy = y2 - y1;
@@ -1550,6 +1611,34 @@ const drawShadedTube = (
         doc.setDrawColor(255, 237, 213);
         doc.setLineWidth(w * 0.13);
         doc.line(x1 + nx * off3, y1 + ny * off3, x2 + nx * off3, y2 + ny * off3);
+    } else if (variant === "blue") {
+        // 1. Deep royal-blue outer edge
+        doc.setDrawColor(23, 62, 165);
+        doc.setLineWidth(w);
+        doc.line(x1, y1, x2, y2);
+
+        // 2. Rich cobalt-blue body
+        doc.setDrawColor(37, 99, 235);
+        doc.setLineWidth(w * 0.82);
+        doc.line(x1, y1, x2, y2);
+
+        // 3. Bright royal-blue mid-core
+        const off1 = radiusMm * 0.12;
+        doc.setDrawColor(59, 130, 246);
+        doc.setLineWidth(w * 0.56);
+        doc.line(x1 + nx * off1, y1 + ny * off1, x2 + nx * off1, y2 + ny * off1);
+
+        // 4. Soft sky-blue highlight
+        const off2 = radiusMm * 0.22;
+        doc.setDrawColor(147, 197, 253);
+        doc.setLineWidth(w * 0.32);
+        doc.line(x1 + nx * off2, y1 + ny * off2, x2 + nx * off2, y2 + ny * off2);
+
+        // 5. Specular ice-white streak
+        const off3 = radiusMm * 0.26;
+        doc.setDrawColor(219, 234, 254);
+        doc.setLineWidth(w * 0.13);
+        doc.line(x1 + nx * off3, y1 + ny * off3, x2 + nx * off3, y2 + ny * off3);
     } else {
         // 1. Dark crimson outer edge
         doc.setDrawColor(148, 14, 14);
@@ -1595,7 +1684,7 @@ const drawJointCollar = (
     uy: number,
     radiusMm: number,
     halfLenMm = 0.20,
-    variant: "silver" | "red" | "amber" = "silver"
+    variant: "silver" | "red" | "blue" | "amber" = "silver"
 ) => {
     const collarR = Math.max(radiusMm * 1.16, radiusMm + 0.07);
     const x1 = cx - ux * halfLenMm;
@@ -1612,6 +1701,10 @@ const drawJointCollar = (
         doc.setDrawColor(234, 88, 12);
         doc.setLineWidth(collarR * 2);
         doc.line(x1, y1, x2, y2);
+    } else if (variant === "blue") {
+        doc.setDrawColor(37, 99, 235);
+        doc.setLineWidth(collarR * 2);
+        doc.line(x1, y1, x2, y2);
     } else {
         doc.setDrawColor(212, 22, 22);
         doc.setLineWidth(collarR * 2);
@@ -1622,7 +1715,7 @@ const drawJointCollar = (
 /**
  * Draws a sacrificial Standoff Anode (`AN` / `BAN...`) attached to a member at (cx, cy) along (ux, uy).
  * Renders two perpendicular standoff brackets offsetting a compact sacrificial anode bar from the pipe wall
- * in bright cyan-zinc (or amber/red when anomalous or targeted) so it is clearly distinguishable from HOM members and node welds.
+ * in bright cyan-zinc (or amber/red/blue when anomalous or targeted) so it is clearly distinguishable from HOM members and node welds.
  */
 const drawAnodeSymbol = (
     doc: jsPDF,
@@ -1631,7 +1724,7 @@ const drawAnodeSymbol = (
     ux: number,
     uy: number,
     hostRadiusMm = 0.36,
-    variant: "cyan" | "amber" | "red" = "cyan",
+    variant: "cyan" | "amber" | "red" | "blue" = "cyan",
     label?: string
 ) => {
     // Normal pointing toward upper-left / outward from the host member
@@ -1650,9 +1743,11 @@ const drawAnodeSymbol = (
     const legOffsets = [-barHalfLen * 0.58, barHalfLen * 0.58];
     const strapColor: RGB = variant === "red"
         ? [153, 27, 27]
-        : variant === "amber"
-            ? [164, 58, 8]
-            : [14, 116, 144];
+        : variant === "blue"
+            ? [23, 62, 165]
+            : variant === "amber"
+                ? [164, 58, 8]
+                : [14, 116, 144];
     doc.setDrawColor(...strapColor);
     doc.setLineWidth(0.22);
     (doc as any).setLineCap("butt");
@@ -1677,19 +1772,25 @@ const drawAnodeSymbol = (
 
     const outerColor: RGB = variant === "red"
         ? [153, 27, 27]
-        : variant === "amber"
-            ? [164, 58, 8]
-            : [3, 105, 161];
+        : variant === "blue"
+            ? [23, 62, 165]
+            : variant === "amber"
+                ? [164, 58, 8]
+                : [3, 105, 161];
     const bodyColor: RGB = variant === "red"
         ? [225, 24, 24]
-        : variant === "amber"
-            ? [249, 115, 22]
-            : [14, 165, 233];
+        : variant === "blue"
+            ? [37, 99, 235]
+            : variant === "amber"
+                ? [249, 115, 22]
+                : [14, 165, 233];
     const coreColor: RGB = variant === "red"
         ? [254, 202, 202]
-        : variant === "amber"
-            ? [254, 215, 170]
-            : [186, 230, 253];
+        : variant === "blue"
+            ? [191, 219, 254]
+            : variant === "amber"
+                ? [254, 215, 170]
+                : [186, 230, 253];
 
     // Outer border of anode bar
     doc.setDrawColor(...outerColor);
@@ -1718,7 +1819,7 @@ const drawPlanLegCan = (
     cx: number,
     cy: number,
     rMm: number,
-    variant: "silver" | "red" | "amber" = "silver"
+    variant: "silver" | "red" | "blue" | "amber" = "silver"
 ) => {
     // 1. Outer circular pipe wall edge (top view)
     if (variant === "silver") {
@@ -1727,6 +1828,9 @@ const drawPlanLegCan = (
     } else if (variant === "amber") {
         doc.setFillColor(194, 65, 12);
         doc.setDrawColor(146, 48, 6);
+    } else if (variant === "blue") {
+        doc.setFillColor(29, 78, 216);
+        doc.setDrawColor(23, 62, 165);
     } else {
         doc.setFillColor(175, 20, 20);
         doc.setDrawColor(135, 12, 12);
@@ -1739,6 +1843,8 @@ const drawPlanLegCan = (
         doc.setFillColor(166, 176, 190);
     } else if (variant === "amber") {
         doc.setFillColor(234, 88, 12);
+    } else if (variant === "blue") {
+        doc.setFillColor(59, 130, 246);
     } else {
         doc.setFillColor(218, 38, 38);
     }
@@ -1749,6 +1855,8 @@ const drawPlanLegCan = (
         doc.setFillColor(212, 220, 230);
     } else if (variant === "amber") {
         doc.setFillColor(251, 146, 60);
+    } else if (variant === "blue") {
+        doc.setFillColor(147, 197, 253);
     } else {
         doc.setFillColor(248, 95, 95);
     }
@@ -1761,6 +1869,9 @@ const drawPlanLegCan = (
     } else if (variant === "amber") {
         doc.setFillColor(254, 215, 170);
         doc.setDrawColor(180, 83, 9);
+    } else if (variant === "blue") {
+        doc.setFillColor(219, 234, 254);
+        doc.setDrawColor(29, 78, 216);
     } else {
         doc.setFillColor(254, 202, 202);
         doc.setDrawColor(153, 27, 27);
@@ -1874,7 +1985,7 @@ const drawWeldNodeCallout = (
 };
 
 /**
- * Draws a red anomaly/debris callout tag pointing to a white-ringed circle on the highlighted red member.
+ * Draws a red (anomaly) or blue (non-anomaly) callout tag pointing to a white-ringed circle on the target member.
  */
 const drawRedMemberCallout = (
     doc: jsPDF,
@@ -1883,10 +1994,13 @@ const drawRedMemberCallout = (
     tagCenterX: number,
     tagCenterY: number,
     labelText: string,
-    inner: Box
+    inner: Box,
+    variant: "red" | "blue" = "red"
 ) => {
     const txt = cleanMemberLabel(labelText);
     if (!txt) return;
+    const fillRgb: RGB = variant === "blue" ? CALLOUT_BLUE : CALLOUT_RED;
+    const borderRgb: RGB = variant === "blue" ? [23, 62, 165] : [165, 14, 14];
     doc.setFont("helvetica", "bold");
     doc.setFontSize(4.6);
     const boxW = Math.max(9.2, doc.getTextWidth(txt) + 3.2);
@@ -1897,20 +2011,20 @@ const drawRedMemberCallout = (
     const x0 = cx - boxW / 2;
     const y0 = cy - boxH / 2;
 
-    // Red leader line from point on member to red tag
-    doc.setDrawColor(...CALLOUT_RED);
+    // Leader line from point on member to tag
+    doc.setDrawColor(...fillRgb);
     doc.setLineWidth(0.28);
     doc.line(px, py, cx, cy);
 
-    // White-outlined circle marker on the red member
-    doc.setFillColor(...CALLOUT_RED);
+    // White-outlined circle marker on the target member
+    doc.setFillColor(...fillRgb);
     doc.setDrawColor(255, 255, 255);
     doc.setLineWidth(0.32);
     doc.circle(px, py, 0.85, "FD");
 
-    // Red rectangular callout badge with bold white text
-    doc.setFillColor(...CALLOUT_RED);
-    doc.setDrawColor(165, 14, 14);
+    // Rectangular callout badge with bold white text
+    doc.setFillColor(...fillRgb);
+    doc.setDrawColor(...borderRgb);
     doc.setLineWidth(0.15);
     doc.roundedRect(x0, y0, boxW, boxH, 0.4, 0.4, "FD");
     doc.setTextColor(255, 255, 255);
@@ -2172,14 +2286,25 @@ const drawCompassRose = (doc: jsPDF, cx: number, cy: number, r = 2.6, northAngle
     doc.setTextColor(0, 0, 0);
 };
 
-/** Draw a single numbered marker (used in Member Detail & Flag Legend). */
+/**
+ * Draw a single numbered marker (used in Member Detail & Flag Legend).
+ * Color scheme:
+ *  - Red = Anomaly, Blue = Non-Anomaly
+ *  - Non-Metallic = contrasting amber/gold border around the circle
+ *  - Filled = touching / in contact, Hollow = not touching, Dashed = assumed position
+ */
 export const drawFlagMarker = (doc: jsPDF, x: number, y: number, flag: DebrisFlag, r = 2.1) => {
-    const color = FLAG_COLORS[flag.material];
-    doc.setDrawColor(...color);
-    doc.setLineWidth(flag.hazardous ? 0.55 : 0.3);
+    const isAnom = flag.isAnomaly !== false;
+    const baseColor: RGB = isAnom ? ANOMALY_FLAG_COLOR : NON_ANOMALY_FLAG_COLOR;
+    const isNonMetallic = flag.material === "non-metallic";
+    const borderColor: RGB = isNonMetallic ? NON_METALLIC_BORDER_COLOR : baseColor;
+    const borderWidth = isNonMetallic ? 0.62 : (flag.hazardous ? 0.55 : 0.32);
+
+    doc.setDrawColor(...borderColor);
+    doc.setLineWidth(borderWidth);
     if (flag.approx) (doc as any).setLineDashPattern([0.6, 0.45], 0);
     if (flag.touching) {
-        doc.setFillColor(...color);
+        doc.setFillColor(...baseColor);
         doc.circle(x, y, r, "FD");
     } else {
         doc.setFillColor(255, 255, 255);
@@ -2189,7 +2314,7 @@ export const drawFlagMarker = (doc: jsPDF, x: number, y: number, flag: DebrisFla
     doc.setFont("helvetica", "bold");
     doc.setFontSize(r > 2 ? 5.5 : 5);
     if (flag.touching) doc.setTextColor(255, 255, 255);
-    else doc.setTextColor(...color);
+    else doc.setTextColor(...baseColor);
     doc.text(String(flag.n), x, y + 0.75, { align: "center" });
     doc.setTextColor(0, 0, 0);
 };
@@ -3162,8 +3287,9 @@ export const drawPlanView = (
     }
 
     // 3. Draw reduced top-view circular corner leg nodes (0.95mm radius) on top of framing ends
+    const targetVariant = resolveTargetVariant(flags);
     legCans.forEach(can => {
-        const variant = can.isTarget ? "red" : "silver";
+        const variant = can.isTarget ? targetVariant : "silver";
         drawPlanLegCan(doc, can.px, can.py, can.isTarget ? 1.05 : 0.95, variant);
     });
 
@@ -3204,6 +3330,10 @@ export const drawPlanView = (
     drawCompassRose(doc, box.x + 5.2, box.y + box.h - 4.8, 2.3, northAngleRad);
 };
 
+/** Red is reserved for anomalies; blue is used when all flags on the target component are non-anomaly. */
+export const resolveTargetVariant = (flags: DebrisFlag[]): "red" | "blue" =>
+    flags.length > 0 && flags.every(f => f.isAnomaly === false) ? "blue" : "red";
+
 function drawTarget3D(
     doc: jsPDF,
     view: View,
@@ -3225,19 +3355,20 @@ function drawTarget3D(
     const cy = (a[1] + b[1]) / 2;
     const ux = len > 1e-4 ? dx / len : 1;
     const uy = len > 1e-4 ? dy / len : 0;
+    const targetVariant = resolveTargetVariant(flags);
 
     if (!calloutsOnly) {
         if (isAnodeMember(target)) {
-            drawAnodeSymbol(doc, cx, cy, ux, uy, 0.36, "red");
+            drawAnodeSymbol(doc, cx, cy, ux, uy, 0.36, targetVariant);
         } else if (isWeldMember(target)) {
-            drawJointCollar(doc, cx, cy, ux, uy, 0.42, 0.26, "red");
+            drawJointCollar(doc, cx, cy, ux, uy, 0.42, 0.26, targetVariant);
         } else if (pointLike && (isLegMember(target) || isColumnOrPipeMember(target))) {
-            drawPlanLegCan(doc, cx, cy, 1.05, "red");
+            drawPlanLegCan(doc, cx, cy, 1.05, targetVariant);
         } else if (pointLike) {
-            drawJointCollar(doc, cx, cy, ux, uy, 0.42, 0.26, "red");
+            drawJointCollar(doc, cx, cy, ux, uy, 0.42, 0.26, targetVariant);
         } else {
             const targetR = isLegMember(target) ? 0.86 : mode === "plan" ? 0.56 : 0.54;
-            drawShadedTube(doc, a[0], a[1], b[0], b[1], targetR, "red");
+            drawShadedTube(doc, a[0], a[1], b[0], b[1], targetR, targetVariant);
         }
     }
 
@@ -3246,7 +3377,7 @@ function drawTarget3D(
     const { perp } = dirAndPerp(a, b);
     const calloutItems = flags.length > 0
         ? flags
-        : [{ n: 1, t: 0.5, clockDeg: 0, material: "metallic" as MaterialClass, touching: true, hazardous: false, approx: false, label: target.qid }];
+        : [{ n: 1, t: 0.5, clockDeg: 0, material: "metallic" as MaterialClass, touching: true, hazardous: false, approx: false, label: target.qid, isAnomaly: true }];
 
     calloutItems.forEach((f, idx) => {
         const p3 = lerp3(drawnTarget.start, drawnTarget.end, f.t);
@@ -3268,7 +3399,8 @@ function drawTarget3D(
             const { w, h } = redTagSize(doc, tagText);
             [tcx, tcy] = placer.place(px, py, w, h, Math.atan2(oy, ox));
         }
-        drawRedMemberCallout(doc, px, py, tcx, tcy, tagText, view.inner);
+        const calloutVariant: "red" | "blue" = f.isAnomaly === false ? "blue" : "red";
+        drawRedMemberCallout(doc, px, py, tcx, tcy, tagText, view.inner, calloutVariant);
     });
 }
 
@@ -3430,53 +3562,62 @@ export const drawMemberDetail = (
     });
 };
 
-/** Legend explaining marker styles and 3D component symbols (HOM, Node Weld, Anode, Anomaly Highlight) */
-export const drawFlagLegend = (doc: jsPDF, x: number, y: number) => {
+/** Legend explaining debris marker styles and/or 3D component symbols */
+export const drawFlagLegend = (doc: jsPDF, x: number, y: number, showFlagMarkers = true) => {
     doc.setFont("helvetica", "normal");
     doc.setFontSize(5.4);
     doc.setTextColor(60, 60, 60);
-    let cx = x;
-    const sample = (material: MaterialClass, touching: boolean, approx: boolean): DebrisFlag => ({
-        n: 0, t: 0, clockDeg: 0, material, touching, hazardous: false, approx
-    });
-    const item = (flag: DebrisFlag, text: string) => {
-        drawFlagMarker(doc, cx + 1.4, y - 0.8, { ...flag, n: 0 }, 1.35);
-        // remove the "0" glyph: overdraw with the marker interior
-        const color = FLAG_COLORS[flag.material];
-        doc.setFillColor(...(flag.touching ? color : ([255, 255, 255] as RGB)));
-        doc.circle(cx + 1.4, y - 0.8, 0.9, "F");
-        doc.text(text, cx + 3.4, y);
-        cx += 3.4 + doc.getTextWidth(text) + 2.4;
-    };
-    item(sample("metallic", true, false), "Metallic");
-    item(sample("non-metallic", true, false), "Non-metallic");
-    item(sample("unknown", true, false), "Unclassified");
-    item(sample("metallic", true, false), "Filled = touching");
-    item(sample("metallic", false, false), "Hollow = not touching");
-    item(sample("metallic", false, true), "Dashed = assumed");
 
-    // Component & Anomaly symbol key
-    cx += 1.5;
+    let ySym = y;
+    if (showFlagMarkers) {
+        const sample = (isAnomaly: boolean, material: MaterialClass, touching: boolean, approx: boolean): DebrisFlag => ({
+            n: 0, t: 0, clockDeg: 0, material, touching, hazardous: false, approx, isAnomaly
+        });
+        const drawMarkerSample = (cx: number, cy: number, flag: DebrisFlag, text: string): number => {
+            drawFlagMarker(doc, cx + 1.4, cy - 0.8, { ...flag, n: 0 }, 1.35);
+            // Remove the "0" glyph by overdrawing just the inner core
+            const baseColor: RGB = flag.isAnomaly !== false ? ANOMALY_FLAG_COLOR : NON_ANOMALY_FLAG_COLOR;
+            doc.setFillColor(...(flag.touching ? baseColor : ([255, 255, 255] as RGB)));
+            doc.circle(cx + 1.4, cy - 0.8, 0.82, "F");
+            doc.setFont("helvetica", "normal");
+            doc.setFontSize(5.4);
+            doc.setTextColor(60, 60, 60);
+            doc.text(text, cx + 3.4, cy);
+            return cx + 3.4 + doc.getTextWidth(text) + 2.4;
+        };
+
+        // Row 1: Debris flag markers (Metallic vs Non-Metallic + contact/position styles)
+        let cx = x;
+        cx = drawMarkerSample(cx, y, sample(true, "metallic", true, false), "Metallic");
+        cx = drawMarkerSample(cx, y, sample(true, "non-metallic", true, false), "Non-Metallic (contrast border)");
+        cx = drawMarkerSample(cx, y, sample(true, "metallic", true, false), "Filled = touching");
+        cx = drawMarkerSample(cx, y, sample(true, "metallic", false, false), "Hollow = not touching");
+        drawMarkerSample(cx, y, sample(true, "metallic", false, true), "Dashed = assumed");
+        ySym = y + 3.8;
+    }
+
+    // 3D Sketch component symbols & target highlight color
+    let cx = x;
     // HOM Member sample
-    drawShadedTube(doc, cx, y - 0.8, cx + 3.6, y - 0.8, 0.42, "silver");
-    doc.text("HOM / Brace", cx + 4.4, y);
-    cx += 4.4 + doc.getTextWidth("HOM / Brace") + 2.4;
+    drawShadedTube(doc, cx, ySym - 0.8, cx + 3.6, ySym - 0.8, 0.42, "silver");
+    doc.text("HOM / Brace", cx + 4.4, ySym);
+    cx += 4.4 + doc.getTextWidth("HOM / Brace") + 3.2;
 
     // Node Weld (WN) sample
-    drawShadedTube(doc, cx, y - 0.8, cx + 3.4, y - 0.8, 0.30, "silver");
-    drawJointCollar(doc, cx + 1.7, y - 0.8, 1, 0, 0.30, 0.22, "silver");
-    doc.text("Node Weld (WN)", cx + 4.2, y);
-    cx += 4.2 + doc.getTextWidth("Node Weld (WN)") + 2.4;
+    drawShadedTube(doc, cx, ySym - 0.8, cx + 3.4, ySym - 0.8, 0.30, "silver");
+    drawJointCollar(doc, cx + 1.7, ySym - 0.8, 1, 0, 0.30, 0.22, "silver");
+    doc.text("Node Weld (WN)", cx + 4.2, ySym);
+    cx += 4.2 + doc.getTextWidth("Node Weld (WN)") + 3.2;
 
     // Anode (AN) sample
-    drawShadedTube(doc, cx, y - 0.4, cx + 3.4, y - 0.4, 0.32, "silver");
-    drawAnodeSymbol(doc, cx + 1.7, y - 0.4, 1, 0, 0.32, "cyan");
-    doc.text("Anode (AN)", cx + 4.2, y);
-    cx += 4.2 + doc.getTextWidth("Anode (AN)") + 2.4;
+    drawShadedTube(doc, cx, ySym - 0.4, cx + 3.4, ySym - 0.4, 0.32, "silver");
+    drawAnodeSymbol(doc, cx + 1.7, ySym - 0.4, 1, 0, 0.32, "cyan");
+    doc.text("Anode (AN)", cx + 4.2, ySym);
+    cx += 4.2 + doc.getTextWidth("Anode (AN)") + 3.2;
 
-    // Target highlight sample
-    drawShadedTube(doc, cx, y - 0.8, cx + 3.4, y - 0.8, 0.48, "red");
-    doc.text("Target Component", cx + 4.2, y);
+    // Target highlight (Red)
+    drawShadedTube(doc, cx, ySym - 0.8, cx + 3.6, ySym - 0.8, 0.48, "red");
+    doc.text("Target Component", cx + 4.4, ySym);
 
     doc.setTextColor(0, 0, 0);
 };
