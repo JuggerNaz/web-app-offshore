@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { createAdminClient, createClient } from "@/utils/supabase/server";
 import { getCurrentUser } from "@/utils/with-auth";
+import { rejectViewerWrite } from "@/utils/tenant-auth";
 
 export async function GET(
   request: Request,
@@ -575,6 +576,8 @@ export async function POST(
   request: Request,
   { params }: { params: Promise<{ id: string; type: string }> }
 ) {
+  const denied = await rejectViewerWrite(request);
+  if (denied) return denied;
   const { id } = await params;
   const body = await request.json();
   const supabase = createClient();
@@ -608,6 +611,8 @@ export async function PUT(
   request: Request,
   { params }: { params: Promise<{ id: string; type: string }> }
 ) {
+  const denied = await rejectViewerWrite(request);
+  if (denied) return denied;
   const { id } = await params;
   const body = await request.json();
   const supabase = createClient();

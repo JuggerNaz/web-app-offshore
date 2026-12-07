@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@/utils/supabase/server";
+import { rejectViewerWrite } from "@/utils/tenant-auth";
 
 // PUT: Update combo item
 export async function PUT(
@@ -7,6 +8,8 @@ export async function PUT(
     { params }: { params: Promise<{ lib_code: string; id: string }> }
 ) {
     try {
+        const denied = await rejectViewerWrite(request);
+        if (denied) return denied;
         const supabase = await createClient();
         const { lib_code, id } = await params;
         const body = await request.json();
@@ -50,6 +53,8 @@ export async function DELETE(
     { params }: { params: Promise<{ lib_code: string; id: string }> }
 ) {
     try {
+        const denied = await rejectViewerWrite(request);
+        if (denied) return denied;
         const supabase = await createClient();
         const { lib_code, id } = await params;
 

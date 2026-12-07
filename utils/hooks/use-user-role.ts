@@ -1,7 +1,7 @@
 "use client";
 
 import { useUserProfile, Profile, Company, CompanyMembership } from "@/components/user-profile-provider";
-import { UserRole } from "@/utils/role-auth-base";
+import { UserRole, resolveEffectiveRole } from "@/utils/role-auth-base";
 
 export function useUserRole() {
   const {
@@ -20,10 +20,11 @@ export function useUserRole() {
     refresh,
   } = useUserProfile();
 
-  const sysRoleLower = (systemRole || "").toLowerCase().trim();
-  const isSysSuper = sysRoleLower === "super admin" || sysRoleLower === "super_admin" || sysRoleLower === "superadmin";
-  const isSysCompanyAdmin = isSysSuper || sysRoleLower === "company admin" || sysRoleLower === "company_admin" || sysRoleLower === "companyadmin" || sysRoleLower === "admin" || sysRoleLower === "administrator";
-  const effectiveRole: UserRole = isSysSuper ? "super_admin" : (isSysCompanyAdmin ? "company_admin" : (membership?.role || "viewer"));
+  const effectiveRole: UserRole = resolveEffectiveRole(
+    membership?.role,
+    systemRole,
+    memberships
+  );
 
   return {
     role: effectiveRole,

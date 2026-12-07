@@ -7,6 +7,7 @@ import { ROVConnectionProvider } from "@/components/rov-connection-provider";
 import { UserProfileProvider } from "@/components/user-profile-provider";
 import { getUserMembership } from "@/utils/role-auth";
 import { NavigationHistoryTracker } from "@/components/navigation-history-tracker";
+import { ViewerModeBanner } from "@/components/viewer-mode-banner";
 
 import { cookies } from "next/headers";
 
@@ -85,6 +86,7 @@ export default async function Layout({ children }: { children: React.ReactNode }
             <div className="flex grow overflow-hidden h-full">
               <CollapsibleSidebar />
               <main className="grow flex flex-col min-w-0 bg-slate-50/50 dark:bg-transparent overflow-hidden">
+                <ViewerModeBanner />
                 {children}
               </main>
             </div>

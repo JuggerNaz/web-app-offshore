@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getOracleConnection, OracleConnectionConfig, isOracleDisconnectError } from "@/utils/oracle-db";
 import { createClient, createAdminClient } from "@/utils/supabase/server";
+import { rejectViewerWrite } from "@/utils/tenant-auth";
 import { getDefaultUnit } from "@/utils/unit-helpers";
 import specUiConfig from "@/utils/spec-ui-config.json";
 import { getStorageHandler } from "@/utils/storage-factory";
@@ -710,6 +711,8 @@ interface MigrationPayload {
 }
 
 export async function POST(request: NextRequest) {
+  const denied = await rejectViewerWrite(request);
+  if (denied) return denied;
   const encoder = new TextEncoder();
   const transformStream = new TransformStream();
   const writer = transformStream.writable.getWriter();

@@ -1,7 +1,8 @@
 "use client";
 
 import React, { createContext, useContext, useState, useEffect } from "react";
-import { UserRole, ROLE_HIERARCHY, hasMinimumRole } from "@/utils/role-auth-base";
+import { UserRole, ROLE_HIERARCHY, hasMinimumRole, resolveEffectiveRole } from "@/utils/role-auth-base";
+import { setClientViewerMode } from "@/utils/supabase/client";
 
 export interface Profile {
   id: string;
@@ -216,11 +217,11 @@ export function UserProfileProvider({
     }
   };
 
-  const role = data?.membership?.role;
-  const sysRoleLower = ((data as any)?.userRole?.role || "").toLowerCase().trim();
-  const isSysSuper = sysRoleLower === "super admin" || sysRoleLower === "super_admin" || sysRoleLower === "superadmin";
-  const isSysCompanyAdmin = isSysSuper || sysRoleLower === "company admin" || sysRoleLower === "company_admin" || sysRoleLower === "companyadmin" || sysRoleLower === "admin" || sysRoleLower === "administrator";
-  const effectiveRole: UserRole = isSysSuper ? "super_admin" : (isSysCompanyAdmin ? "company_admin" : (role || "viewer"));
+  const effectiveRole: UserRole = resolveEffectiveRole(
+    data?.membership?.role,
+    (data as any)?.userRole?.role,
+    data?.memberships
+  );
 
   const hasMinRole = (requiredRole: UserRole): boolean => {
     return hasMinimumRole(effectiveRole, requiredRole);
@@ -228,6 +229,18 @@ export function UserProfileProvider({
 
   const isAdmin = hasMinimumRole(effectiveRole, "company_admin");
   const canEdit = hasMinimumRole(effectiveRole, "inspector");
+
+  // Keep the browser Supabase client write-guard synchronized with the user's effective role.
+  // Only enable read-only mode once profile/role data is available (or confirmed viewer).
+  if (data) {
+    setClientViewerMode(!canEdit);
+  }
+
+  useEffect(() => {
+    if (data) {
+      setClientViewerMode(!canEdit);
+    }
+  }, [data, canEdit]);
 
   const value: UserProfileContextType = {
     profile: data?.profile || null,

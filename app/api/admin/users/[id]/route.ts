@@ -57,7 +57,16 @@ export const PATCH = withRole(
       }
 
       const updateData: any = {};
-      if (role !== undefined) updateData.role = role;
+      if (role !== undefined) {
+        updateData.role = role;
+      } else if (systemRole !== undefined) {
+        const sysLower = String(systemRole).toLowerCase().trim();
+        if (sysLower === "viewer") updateData.role = "viewer";
+        else if (sysLower === "operator" || sysLower === "inspector") updateData.role = "inspector";
+        else if (sysLower === "manager") updateData.role = "manager";
+        else if (sysLower === "company admin" || sysLower === "company_admin" || sysLower === "admin" || sysLower === "administrator") updateData.role = "company_admin";
+        else if (sysLower === "super admin" || sysLower === "super_admin" || sysLower === "superadmin") updateData.role = "super_admin";
+      }
       if (is_active !== undefined) updateData.is_active = is_active;
 
       // Handle profile updates (scheduling fields & active status)

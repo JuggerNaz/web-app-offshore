@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { createClient, createAdminClient } from "@/utils/supabase/server";
 import { syncWebapp3D } from "@/utils/platform-3d-math";
+import { rejectViewerWrite } from "@/utils/tenant-auth";
 
 export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
@@ -20,6 +21,8 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
 }
 
 export async function PUT(request: Request, { params }: { params: Promise<{ id: string }> }) {
+  const denied = await rejectViewerWrite(request);
+  if (denied) return denied;
   const { id } = await params;
   const rawBody = await request.json();
   const supabase = createClient();

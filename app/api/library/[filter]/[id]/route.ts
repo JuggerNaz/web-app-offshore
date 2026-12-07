@@ -2,8 +2,11 @@ import { NextRequest } from "next/server";
 import { createClient } from "@/utils/supabase/server";
 import { apiSuccess } from "@/utils/api-response";
 import { handleSupabaseError } from "@/utils/api-error-handler";
+import { rejectViewerWrite } from "@/utils/tenant-auth";
 
 export async function PUT(request: NextRequest, { params }: { params: Promise<{ filter: string; id: string }> }) {
+    const denied = await rejectViewerWrite(request);
+    if (denied) return denied;
     const supabase = createClient();
     const { filter, id } = await params;
     const decodedFilter = decodeURIComponent(filter);
@@ -34,6 +37,8 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
 }
 
 export async function DELETE(request: NextRequest, { params }: { params: Promise<{ filter: string; id: string }> }) {
+    const denied = await rejectViewerWrite(request);
+    if (denied) return denied;
     const supabase = createClient();
     const { filter, id } = await params;
     const decodedFilter = decodeURIComponent(filter);

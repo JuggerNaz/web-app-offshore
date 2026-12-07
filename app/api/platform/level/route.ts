@@ -1,7 +1,10 @@
 import { NextResponse } from "next/server";
 import { createClient, createAdminClient } from "@/utils/supabase/server";
+import { rejectViewerWrite } from "@/utils/tenant-auth";
 
 export async function POST(request: Request, context: any) {
+  const denied = await rejectViewerWrite(request);
+  if (denied) return denied;
   const supabase = createClient();
   const body = await request.json();
 
@@ -22,6 +25,8 @@ export async function POST(request: Request, context: any) {
 }
 
 export async function PUT(request: Request, context: any) {
+  const denied = await rejectViewerWrite(request);
+  if (denied) return denied;
   const body = await request.json();
   const useAdmin = !!process.env.SUPABASE_SERVICE_ROLE_KEY;
   const supabase = useAdmin ? createAdminClient() : createClient();
@@ -45,6 +50,8 @@ export async function PUT(request: Request, context: any) {
 }
 
 export async function DELETE(request: Request, context: any) {
+  const denied = await rejectViewerWrite(request);
+  if (denied) return denied;
   const body = await request.json();
 
   const useAdmin = !!process.env.SUPABASE_SERVICE_ROLE_KEY;
