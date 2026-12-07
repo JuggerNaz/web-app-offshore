@@ -1708,6 +1708,19 @@
                     "type": "number",
                     "unitCategory": "PERCENTAGE",
                     "required": false
+                },
+                {
+                    "name": "platform_face",
+                    "label": "Platform Face",
+                    "type": "combo",
+                    "optionsSource": "platform_faces",
+                    "required": false
+                },
+                {
+                    "$ref": "cp_rdg"
+                },
+                {
+                    "$ref": "cp_rdg_additional"
                 }
             ]
         },
@@ -2784,6 +2797,12 @@
                     "type": "combo",
                     "optionsSource": "platform_faces",
                     "required": false
+                },
+                {
+                    "$ref": "cp_rdg"
+                },
+                {
+                    "$ref": "cp_rdg_additional"
                 }
             ]
         },

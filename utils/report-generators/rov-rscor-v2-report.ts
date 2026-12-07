@@ -67,10 +67,13 @@ export const generateROVRSCORV2Report = async (
             try { contractorLogo = await loadLogoWithTransparency(headerData.contractorLogoUrl); } catch (_) {}
         }
 
+        const isDivingMode = headerData?.inspMethod === 'DIVING' || (records.length > 0 && records.every(r => ['SCOUR', 'DSCOR', 'DSCOUR', 'DSCOU'].includes((r.inspection_type_code || r.inspection_type?.code || '').toUpperCase())));
+        const methodLabel = isDivingMode ? 'Diving' : 'ROV';
+
         const headerH = 25;
         const drawHeader = (d: jsPDF) => {
             draw3SectionHeader(d, {
-                reportTitle: "Scour Survey Sketch Report (ROV) - v2",
+                reportTitle: `Scour Survey Sketch Report (${methodLabel}) - v2`,
                 reportNo: sowReportNo,
                 structureName: headerData?.platformName,
                 jobpackName: headerData?.jobpackName,
@@ -644,7 +647,7 @@ export const generateROVRSCORV2Report = async (
                     startY: currentY,
                     margin: { left: tableX, right: margin },
                     tableWidth: tableW,
-                    head: [['Component', 'Location', 'Scour', 'Burial', 'Exposed', 'Remarks']],
+                    head: [['Component', 'Location', 'Scour', 'Burial', 'Exposed', 'CP Reading', 'Remarks']],
                     body: sortedCompRecords.map(r => {
                         const rd = r.inspection_data || {};
                         const qid = r.structure_components?.q_id || r.component?.q_id || r.qid || 'N/A';
@@ -675,12 +678,29 @@ export const generateROVRSCORV2Report = async (
                             ? (String(rawBurial).includes('%') ? String(rawBurial).trim() : `${rawBurial}%`)
                             : '-';
 
+                        const primaryCp = rd.cp_rdg ?? rd.cp_reading_mv ?? rd.cp ?? '';
+                        const rawAddCp: any[] = Array.isArray(rd.cp_rdg_additional)
+                            ? rd.cp_rdg_additional
+                            : (Array.isArray(rd.cp_additional) ? rd.cp_additional : (Array.isArray(rd.cp_readings) ? rd.cp_readings : []));
+                        const additionalCps = rawAddCp
+                            .map((a: any) => (typeof a === 'object' && a !== null ? (a.reading ?? a.cp_rdg ?? a.value ?? '') : a))
+                            .filter((val: any) => val !== '' && val !== null && val !== undefined && String(val).trim() !== '-' && String(val).trim() !== '—');
+                        const cpList = [primaryCp, ...additionalCps]
+                            .filter((val: any) => val !== '' && val !== null && val !== undefined && String(val).trim() !== '-' && String(val).trim() !== '—');
+                        const cpDisplay = cpList.length > 0
+                            ? cpList.map((val: any) => {
+                                const s = String(val).trim();
+                                return s.toLowerCase().includes('mv') ? s : `${s} mV`;
+                            }).join('\n')
+                            : '-';
+
                         return [
                             qid,
                             rd.scour_location || 'N/A',
                             depthDisplay,
                             burialDisplay,
                             rd.Exposed_pile === 'Yes' || rd.Exposed_pile === true ? 'Yes' : 'No',
+                            cpDisplay,
                             findings
                         ];
                     }),
@@ -693,7 +713,8 @@ export const generateROVRSCORV2Report = async (
                         2: { cellWidth: 12, halign: 'center' },
                         3: { cellWidth: 12, halign: 'center' },
                         4: { cellWidth: 14, halign: 'center' },
-                        5: { cellWidth: 'auto' }
+                        5: { cellWidth: 16, halign: 'center' },
+                        6: { cellWidth: 'auto' }
                     },
                     didParseCell: (data) => {
                         if (data.section === 'body') {

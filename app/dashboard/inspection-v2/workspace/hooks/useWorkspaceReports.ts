@@ -42,6 +42,8 @@ import { generateDivingCPSURVReport as generateDivingCPSURVReportTemplate, isDiv
 import { generateDivingCPCLBReport } from "@/utils/report-generators/diving-cpclb-report";
 import { generateDivingUTCLBReport } from "@/utils/report-generators/diving-utclb-report";
 import { generateDivingAnodeReport } from "@/utils/report-generators/diving-anode-report";
+import { generateDivingScourReport as generateDivingScourReportTemplate } from "@/utils/report-generators/diving-scour-report";
+import { generateDivingScourSketchReport as generateDivingScourSketchReportTemplate, generateDivingScourSketchV2Report as generateDivingScourSketchV2ReportTemplate } from "@/utils/report-generators/diving-scour-sketch-report";
 import { generateDivingMGIReport } from "@/utils/report-generators/diving-mgi-report";
 import { generateDivingFMDReport } from "@/utils/report-generators/diving-fmd-report";
 import { generateDivingMEASUReport } from "@/utils/report-generators/diving-measu-report";
@@ -167,6 +169,9 @@ export function useWorkspaceReports(
     const [divingDcondUwPreviewOpen, setDivingDcondUwPreviewOpen] = useState(false);
     const [divingDcondTsPreviewOpen, setDivingDcondTsPreviewOpen] = useState(false);
     const [divingFmdPreviewOpen, setDivingFmdPreviewOpen] = useState(false);
+    const [divingScourPreviewOpen, setDivingScourPreviewOpen] = useState(false);
+    const [divingScourSketchPreviewOpen, setDivingScourSketchPreviewOpen] = useState(false);
+    const [divingScourSketchV2PreviewOpen, setDivingScourSketchV2PreviewOpen] = useState(false);
     const [divingMeasuPreviewOpen, setDivingMeasuPreviewOpen] = useState(false);
     const [divingRrisiPreviewOpen, setDivingRrisiPreviewOpen] = useState(false);
     const [divingRrisiDetailPreviewOpen, setDivingRrisiDetailPreviewOpen] = useState(false);
@@ -2643,6 +2648,66 @@ export function useWorkspaceReports(
             ) as Blob;
         },
         divingFmdPreviewOpen, setDivingFmdPreviewOpen,
+        divingScourPreviewOpen, setDivingScourPreviewOpen,
+        divingScourSketchPreviewOpen, setDivingScourSketchPreviewOpen,
+        divingScourSketchV2PreviewOpen, setDivingScourSketchV2PreviewOpen,
+        generateDivingScourSketchReport: async () => {
+            setDivingScourSketchPreviewOpen(true);
+        },
+        generateDivingScourSketchReportBlob: async (printFriendly?: boolean, showSignatures?: boolean) => {
+            const scourRecords = currentRecords.filter(r => ['SCOUR', 'DSCOR', 'DSCOUR', 'DSCOU', 'RSCOR'].includes((r.inspection_type_code || r.inspection_type?.code || '').toUpperCase()));
+            const settings = await getReportHeaderData();
+            const { data: jobPack } = await supabase.from('jobpack').select('metadata').eq('id', Number(jobPackId)).maybeSingle();
+            let contractorLogoUrl = '';
+            if (jobPack?.metadata?.contrac) {
+                const { data: contrData } = await supabase.from('u_lib_list').select('logo_url').eq('lib_code', 'CONTR_NAM').eq('lib_id', jobPack?.metadata?.contrac).maybeSingle();
+                contractorLogoUrl = contrData?.logo_url || '';
+            }
+            return await generateDivingScourSketchReportTemplate(
+                scourRecords,
+                { ...headerData, contractorLogoUrl },
+                { company_name: settings.companyName, logo_url: settings.companyLogo, department_name: settings.departmentName },
+                { ...reportConfig, printFriendly, showSignatures: showSignatures ?? reportConfig.showSignatures, returnBlob: true, structureId: Number(structureId), sowReportNo: headerData.sowReportNo } as any
+            ) as Blob;
+        },
+        generateDivingScourSketchV2Report: async () => {
+            setDivingScourSketchV2PreviewOpen(true);
+        },
+        generateDivingScourSketchV2ReportBlob: async (printFriendly?: boolean, showSignatures?: boolean) => {
+            const scourRecords = currentRecords.filter(r => ['SCOUR', 'DSCOR', 'DSCOUR', 'DSCOU', 'RSCOR'].includes((r.inspection_type_code || r.inspection_type?.code || '').toUpperCase()));
+            const settings = await getReportHeaderData();
+            const { data: jobPack } = await supabase.from('jobpack').select('metadata').eq('id', Number(jobPackId)).maybeSingle();
+            let contractorLogoUrl = '';
+            if (jobPack?.metadata?.contrac) {
+                const { data: contrData } = await supabase.from('u_lib_list').select('logo_url').eq('lib_code', 'CONTR_NAM').eq('lib_id', jobPack?.metadata?.contrac).maybeSingle();
+                contractorLogoUrl = contrData?.logo_url || '';
+            }
+            return await generateDivingScourSketchV2ReportTemplate(
+                scourRecords,
+                { ...headerData, contractorLogoUrl },
+                { company_name: settings.companyName, logo_url: settings.companyLogo, department_name: settings.departmentName },
+                { ...reportConfig, printFriendly, showSignatures: showSignatures ?? reportConfig.showSignatures, returnBlob: true, structureId: Number(structureId), sowReportNo: headerData.sowReportNo } as any
+            ) as Blob;
+        },
+        generateDivingScourReport: async () => {
+            setDivingScourPreviewOpen(true);
+        },
+        generateDivingScourReportBlob: async (printFriendly?: boolean, showSignatures?: boolean) => {
+            const scourRecords = currentRecords.filter(r => ['SCOUR', 'DSCOR', 'DSCOUR', 'DSCOU', 'RSCOR'].includes((r.inspection_type_code || r.inspection_type?.code || '').toUpperCase()));
+            const settings = await getReportHeaderData();
+            const { data: jobPack } = await supabase.from('jobpack').select('metadata').eq('id', Number(jobPackId)).maybeSingle();
+            let contractorLogoUrl = '';
+            if (jobPack?.metadata?.contrac) {
+                const { data: contrData } = await supabase.from('u_lib_list').select('logo_url').eq('lib_code', 'CONTR_NAM').eq('lib_id', jobPack?.metadata?.contrac).maybeSingle();
+                contractorLogoUrl = contrData?.logo_url || '';
+            }
+            return await generateDivingScourReportTemplate(
+                scourRecords,
+                { ...headerData, contractorLogoUrl },
+                { company_name: settings.companyName, logo_url: settings.companyLogo, department_name: settings.departmentName },
+                { ...reportConfig, printFriendly, showSignatures: showSignatures ?? reportConfig.showSignatures, returnBlob: true, structureId: Number(structureId), sowReportNo: headerData.sowReportNo } as any
+            ) as Blob;
+        },
         generateDivingFMDReport: async () => {
             setDivingFmdPreviewOpen(true);
         },

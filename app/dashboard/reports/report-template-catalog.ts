@@ -116,6 +116,9 @@ export const REPORT_TEMPLATES = {
         { id: "diving-itisi-detail-report", name: "I-Tube Inspection Summary Report without Sketch (Diving)", icon: FileText, description: "Portrait I-Tube Survey summary report (Diving) without Sketch — QID, Elevation, Dive No., CP, UT, and findings.", requires: ["jobpack", "structure", "sow_report"] },
         { id: "diving-item-report", name: "Item Inspection Report (Diving)", icon: FileBarChart, description: "Portrait Item Inspection report (Diving) — QID, Elevation, Dive No., CP, Item Type, Description, and findings.", requires: ["jobpack", "structure", "sow_report"] },
         { id: "diving-itmain-report", name: "Item Maintenance Inspection Report (Diving)", icon: FileBarChart, description: "Portrait Item Maintenance report (Diving) — QID, Elevation, Dive No., Angle, Dim 1, Dim 2, Dim 3, and findings.", requires: ["jobpack", "structure", "sow_report"] },
+        { id: "diving-scour-report", name: "Scour Inspection Report (Diving)", icon: FileText, description: "Portrait Diving Scour Inspection report (SCOUR) — QID, Elevation, Dive No., Location, Scour Depth, Burial %, Exposed Pile, CP Reading, and findings.", requires: ["jobpack", "structure", "sow_report"] },
+        { id: "diving-scour-sketch-report", name: "Scour Survey Sketch Report (Diving)", icon: FileBarChart, description: "Detailed landscape graphical Diving scour survey (SCOUR) of horizontal members with graphical mudline profiles, CP readings, and findings.", requires: ["jobpack", "structure", "sow_report"] },
+        { id: "diving-scour-sketch-v2-report", name: "Scour Survey Sketch Report v2 (Diving)", icon: FileBarChart, description: "Detailed landscape Diving scour survey sketch report v2 (SCOUR) with side-by-side graphical layout, CP readings, and findings.", requires: ["jobpack", "structure", "sow_report"] },
     ],
 
     final_report: [
@@ -206,6 +209,9 @@ export const TOC_SECTIONS: TocSectionItem[] = [
   { id: 12, name: "Base Level Survey", templates: [
       { id: "rov-rscor-survey-report", name: "Scour Survey Report (ROV)", mode: "ROV" },
       { id: "rov-scour-report", name: "Scour Survey Sketch Report (ROV)", mode: "ROV" },
+      { id: "diving-scour-report", name: "Scour Inspection Report (Diving)", mode: "Diving" },
+      { id: "diving-scour-sketch-report", name: "Scour Survey Sketch Report (Diving)", mode: "Diving" },
+      { id: "diving-scour-sketch-v2-report", name: "Scour Survey Sketch Report v2 (Diving)", mode: "Diving" },
       { id: "rov-rwdi-report", name: "Water Depth Measurement Survey Report (ROV)", mode: "ROV" },
       { id: "rov-ricmi-report", name: "Inclinometer Reading Inspection Report (ROV)", mode: "ROV" }
   ]},
@@ -294,6 +300,9 @@ export const PIPELINE_TOC_SECTIONS: TocSectionItem[] = [
   { id: 108, name: "Base Level & Scour Survey", templates: [
       { id: "rov-rscor-survey-report", name: "Scour Survey Report (ROV)", mode: "ROV" },
       { id: "rov-scour-report", name: "Scour Survey Sketch Report (ROV)", mode: "ROV" },
+      { id: "diving-scour-report", name: "Scour Inspection Report (Diving)", mode: "Diving" },
+      { id: "diving-scour-sketch-report", name: "Scour Survey Sketch Report (Diving)", mode: "Diving" },
+      { id: "diving-scour-sketch-v2-report", name: "Scour Survey Sketch Report v2 (Diving)", mode: "Diving" },
       { id: "rov-rwdi-report", name: "Water Depth Measurement Survey Report (ROV)", mode: "ROV" }
   ]},
   { id: 109, name: "Seabed Survey", templates: [

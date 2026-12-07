@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createClient, createAdminClient } from "@/utils/supabase/server";
+import { createClient, createAdminClient, isServiceRoleConfigured } from "@/utils/supabase/server";
 import { getPaginationParams, createPaginationMeta, applyPagination, getSearchParam, buildSearchFilter } from "@/utils/pagination";
 import { apiPaginated } from "@/utils/api-response";
 import { handleSupabaseError } from "@/utils/api-error-handler";
@@ -30,7 +30,7 @@ function toMediaBucketPath(p: string): string {
  * belongs to the caller's company (via its parent inspection record).
  */
 async function loadAuthorizedMedia(mediaId: number, companyId: any) {
-  const admin = createAdminClient() as any;
+  const admin = (isServiceRoleConfigured() ? createAdminClient() : createClient()) as any;
   const { data: media } = await admin.from("insp_media").select("*").eq("media_id", mediaId).maybeSingle();
   if (!media) return { admin, media: null };
 
@@ -379,8 +379,8 @@ export const POST = withTenant(async (request, { companyId }) => {
 
       const fileName = `${Date.now()}-${Math.random().toString(36).substring(2, 8)}.${finalFileExt}`;
       
-      const adminClient = createAdminClient();
-      const { data: settings, error: settingsError } = await adminClient
+      const settingsClient = isServiceRoleConfigured() ? createAdminClient() : supabase;
+      const { data: settings, error: settingsError } = await settingsClient
         .from("company_settings" as any)
         .select("storage_provider, storage_config")
         .eq("company_id", companyId)
@@ -451,8 +451,7 @@ export const POST = withTenant(async (request, { companyId }) => {
 });
 
 export const DELETE = withTenant(async (request, { companyId }) => {
-  const useAdmin = !!process.env.SUPABASE_SERVICE_ROLE_KEY;
-  const supabase = useAdmin ? createAdminClient() : createClient();
+  const supabase = isServiceRoleConfigured() ? createAdminClient() : createClient();
   const { searchParams } = new URL(request.url);
   const id = searchParams.get("id");
 
@@ -564,8 +563,7 @@ export const DELETE = withTenant(async (request, { companyId }) => {
 });
 
 export const PATCH = withTenant(async (request, { companyId }) => {
-  const useAdmin = !!process.env.SUPABASE_SERVICE_ROLE_KEY;
-  const supabase = useAdmin ? createAdminClient() : createClient();
+  const supabase = isServiceRoleConfigured() ? createAdminClient() : createClient();
   const body = await request.json();
   const { id, title, description, name, sort_order } = body;
 

@@ -359,6 +359,9 @@ interface ReportWizardDialogProps {
         generateVideoLogReport?: () => void;
         generateFMDReport: () => void;
         generateDivingFMDReport?: () => void;
+        generateDivingScourReport?: () => void;
+        generateDivingScourSketchReport?: () => void;
+        generateDivingScourSketchV2Report?: () => void;
         generateDivingMEASUReport?: () => void;
         generateDivingRRISIReport?: () => void;
         generateDivingRRISIDetailReport?: () => void;
@@ -631,6 +634,9 @@ export function ReportWizardDialog({
                 return ['DITISI', 'ITISI'].includes(code) || qid.startsWith('I');
             }) },
             { id: 'mgi_div', code: 'DMGI', name: 'Marine Growth Inspection (Diving)', description: 'Diving Marine Growth Inspection report.', mode: 'DIVING', category: 'Inspection', handler: handlers.generateDivingMGIReport, available: hasRecords(['DMGI', 'MGROW']) },
+            { id: 'scour_survey_div', code: 'SCOUR', name: 'Scour Inspection Report (Diving)', description: 'Standard portrait tabular Diving Scour Inspection report (SCOUR) with No., QID, Elevation, Dive No., Location, Scour Depth, Burial %, Exposed Pile, CP Reading, and findings.', mode: 'DIVING', category: 'Inspection', handler: handlers.generateDivingScourReport || handlers.generateRSCORSurveyReport || handlers.generateRSCORReport, available: hasScourRecords },
+            { id: 'scour_sketch_div', code: 'SCOUR-SKETCH', name: 'Scour Survey Sketch Report (Diving)', description: 'Detailed landscape graphical Diving scour survey of horizontal members with graphical mudline profiles, CP readings, and findings.', mode: 'DIVING', category: 'Inspection', handler: handlers.generateDivingScourSketchReport || handlers.generateRSCORReport, available: hasScourRecords },
+            { id: 'scour_v2_div', code: 'SCOUR-V2', name: 'Scour Survey Sketch Report v2 (Diving)', description: 'Detailed landscape Diving scour survey sketch report v2 with side-by-side graphical layout, CP readings, and findings.', mode: 'DIVING', category: 'Inspection', handler: handlers.generateDivingScourSketchV2Report || handlers.generateRSCORV2Report, available: hasScourRecords },
             { id: 'diving_anmain_report', code: 'ANMAIN', name: 'Anode Maintenance Inspection Report (Diving)', description: 'Landscape Anode Maintenance Inspection Report.', mode: 'DIVING', category: 'Inspection', handler: handlers.generateDivingANMAINReport, available: hasRecords(['ANMAIN']) },
             { id: 'diving-dcasn-uw-report', code: 'DCASN-UW', name: 'Caisson Inspection Underwater (Diving)', description: 'Portrait Caisson underwater inspection report (< 0 elevation) combining GVINS, CVINS, CPSURV, UTWTK.', mode: 'DIVING', category: 'Inspection', handler: handlers.generateDivingDCASNUWReport, available: currentRecords.some(r => {
                 const typeCode = (r.inspection_type_code || r.inspection_type?.code || "").toUpperCase();

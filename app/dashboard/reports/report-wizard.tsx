@@ -4954,6 +4954,86 @@ export function ReportWizard({ onClose }: ReportWizardProps) {
             }
         }
 
+        // Diving Scour Inspection Report (Portrait Standard)
+        if (currentTemplateId === "diving-scour-report") {
+            const supabase = (await import("@/utils/supabase/client")).createClient();
+            const { generateDivingScourReport } = await import("@/utils/report-generators/diving-scour-report");
+            const structure = selections.printBlankReport ? { str_name: ". . . . . . . . . . . . . . . . . . . ." } : await fetchStructureData();
+            const jobPack   = selections.printBlankReport ? { name: ". . . . . . . . . . . . . . . . . . . .", metadata: {} } : await fetchJobPackData();
+            if (!selections.printBlankReport && (!structure || !jobPack)) return null;
+
+            let scourRecords: any[] = [];
+            if (!selections.printBlankReport) {
+                if (isNaN(structId)) {
+                    alert("Invalid Structure selection. Please ensure a structure is selected.");
+                    return null;
+                }
+
+                const { data: records, error: fetchError } = await supabase
+                    .from('insp_records')
+                    .select(`
+                        *,
+                        inspection_type:inspection_type_id!left(id, code, name),
+                        structure_components:component_id!left(id, q_id, code, metadata),
+                        insp_rov_jobs:rov_job_id!left(job_no:deployment_no, name:rov_operator),
+                        insp_dive_jobs:dive_job_id!left(job_no:dive_no, name:diver_name),
+                        insp_video_tapes:tape_id!left(tape_no),
+                        insp_anomalies(*)
+                    `)
+                    .eq('structure_id', structId);
+
+                if (fetchError) {
+                    console.error("Fetch Error:", fetchError);
+                    alert(`Database error: ${fetchError.message || 'Unknown fetching error'}`);
+                    return null;
+                }
+
+                scourRecords = records?.filter(r => {
+                    const sowMatches = !selections.sowReportNo ||
+                        String(r.sow_report_no || '').toLowerCase().includes(selections.sowReportNo.toLowerCase());
+                    const jobPackMatches = !selections.jobPackId || String(r.jobpack_id) === String(selections.jobPackId);
+                    const code = String(r.inspection_type?.code || r.inspection_type_code || '').toUpperCase();
+                    const isScour = ['SCOUR', 'DSCOR', 'DSCOUR', 'DSCOU', 'RSCOR'].includes(code);
+                    return sowMatches && jobPackMatches && isScour;
+                }) || [];
+
+                if (scourRecords.length === 0) {
+                    alert(`No Diving Scour records (SCOUR) found for structure "${structure.str_name}" in this SOW.`);
+                    return null;
+                }
+            }
+
+            let contractorLogoUrl = "";
+            if (jobPack.metadata?.contrac) {
+                try {
+                    const cRes = await fetch(`/api/library/CONTR_NAM`);
+                    const cJson = await cRes.json();
+                    const found = cJson.data?.find((c: any) => String(c.lib_id) === String(jobPack.metadata.contrac));
+                    if (found?.logo_url) contractorLogoUrl = found.logo_url;
+                } catch (e) { console.error("Error fetching contractor logo", e); }
+            }
+
+            const headerData = {
+                jobpackName: jobPack.name || jobPack.title || "N/A",
+                sowReportNo: selections.sowReportNo || "N/A",
+                platformName: structure.str_name || structure.title || "N/A",
+                contractorLogoUrl,
+                vessel: resolveVessel(jobPack)
+            };
+
+            try {
+                return await generateDivingScourReport(
+                    scourRecords.map(r => ({ ...r, inspection_data: r.inspection_data || r.inspection_dat })),
+                    headerData,
+                    companySettings,
+                    { ...reportConfig, isBlankReport: selections.printBlankReport, returnBlob } as any
+                );
+            } catch (error) {
+                console.error("Diving SCOUR Generator Error:", error);
+                throw error;
+            }
+        }
+
         // ROV Scour Survey Report (Portrait Standard)
         if (currentTemplateId === "rov-rscor-survey-report" || currentTemplateId === "rscor-survey") {
             const supabase = (await import("@/utils/supabase/client")).createClient();
@@ -5030,6 +5110,99 @@ export function ReportWizard({ onClose }: ReportWizardProps) {
                 );
             } catch (error) {
                 console.error("RSCOR Survey Generator Error:", error);
+                throw error;
+            }
+        }
+
+        // Diving Scour Survey Sketch Report (v1 & v2)
+        if (
+            currentTemplateId === "diving-scour-sketch-report" ||
+            currentTemplateId === "diving-scour-sketch-v2-report"
+        ) {
+            const supabase = (await import("@/utils/supabase/client")).createClient();
+            const { generateDivingScourSketchReport, generateDivingScourSketchV2Report } = await import("@/utils/report-generators/diving-scour-sketch-report");
+            const structure = selections.printBlankReport ? { str_name: ". . . . . . . . . . . . . . . . . . . ." } : await fetchStructureData();
+            const jobPack = selections.printBlankReport ? { name: ". . . . . . . . . . . . . . . . . . . .", metadata: {} } : await fetchJobPackData();
+            if (!selections.printBlankReport && (!structure || !jobPack)) return null;
+
+            let scourRecords: any[] = [];
+            if (!selections.printBlankReport) {
+                if (isNaN(structId)) {
+                    alert("Invalid Structure selection. Please ensure a structure is selected.");
+                    return null;
+                }
+
+                const { data: records, error: fetchError } = await supabase
+                    .from('insp_records')
+                    .select(`
+                        *,
+                        inspection_type:inspection_type_id!left(id, code, name),
+                        structure_components:component_id!left(id, q_id, code, metadata),
+                        insp_rov_jobs:rov_job_id!left(job_no:deployment_no, name:rov_operator),
+                        insp_dive_jobs:dive_job_id!left(job_no:dive_no, name:diver_name),
+                        insp_video_tapes:tape_id!left(tape_no),
+                        insp_anomalies(*)
+                    `)
+                    .eq('structure_id', structId);
+
+                if (fetchError) {
+                    console.error("Fetch Error:", fetchError);
+                    alert(`Database error: ${fetchError.message || 'Unknown fetching error'}`);
+                    return null;
+                }
+
+                const scourCodes = ['SCOUR', 'DSCOR', 'DSCOUR', 'DSCOU', 'RSCOR', 'RSCOUR'];
+                scourRecords = records?.filter(r => {
+                    const sowMatches = !selections.sowReportNo ||
+                        String(r.sow_report_no || '').toLowerCase().includes(selections.sowReportNo.toLowerCase());
+                    const jobPackMatches = !selections.jobPackId || String(r.jobpack_id) === String(selections.jobPackId);
+                    const code = String(r.inspection_type?.code || r.inspection_type_code || '').toUpperCase();
+                    return sowMatches && jobPackMatches && scourCodes.includes(code);
+                }) || [];
+
+                if (scourRecords.length === 0) {
+                    alert(`No Diving Scour records (SCOUR) found for structure "${structure.str_name}" in this SOW.`);
+                    return null;
+                }
+            }
+
+            let contractorLogoUrl = "";
+            if (jobPack.metadata?.contrac) {
+                try {
+                    const cRes = await fetch(`/api/library/CONTR_NAM`);
+                    const cJson = await cRes.json();
+                    const found = cJson.data?.find((c: any) => String(c.lib_id) === String(jobPack.metadata.contrac));
+                    if (found?.logo_url) contractorLogoUrl = found.logo_url;
+                } catch (e) { console.error("Error fetching contractor logo", e); }
+            }
+
+            const headerData = {
+                jobpackName: jobPack.name || jobPack.title || "N/A",
+                sowReportNo: selections.sowReportNo || "N/A",
+                platformName: structure.str_name || structure.title || "N/A",
+                contractorLogoUrl,
+                vessel: resolveVessel(jobPack),
+                inspMethod: "DIVING",
+            };
+
+            try {
+                const mappedRecords = scourRecords.map(r => ({ ...r, inspection_data: r.inspection_data || r.inspection_dat }));
+                if (currentTemplateId === "diving-scour-sketch-v2-report") {
+                    return await generateDivingScourSketchV2Report(
+                        mappedRecords,
+                        headerData,
+                        companySettings,
+                        { ...reportConfig, isBlankReport: selections.printBlankReport, returnBlob } as any
+                    );
+                }
+                return await generateDivingScourSketchReport(
+                    mappedRecords,
+                    headerData,
+                    companySettings,
+                    { ...reportConfig, isBlankReport: selections.printBlankReport, returnBlob } as any
+                );
+            } catch (error) {
+                console.error("Diving SCOUR Sketch Generator Error:", error);
                 throw error;
             }
         }

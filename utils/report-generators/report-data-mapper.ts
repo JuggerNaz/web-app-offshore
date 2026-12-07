@@ -24,6 +24,8 @@ import { generateROVRWDIReport } from "./rov-rwdi-report";
 import { generateROVRICMIReport } from "./rov-ricmi-report";
 import { generateROVFMDReport } from "./rov-fmd-report";
 import { generateDivingFMDReport } from "./diving-fmd-report";
+import { generateDivingScourReport } from "./diving-scour-report";
+import { generateDivingScourSketchReport, generateDivingScourSketchV2Report } from "./diving-scour-sketch-report";
 import { generateDivingMEASUReport } from "./diving-measu-report";
 import { generateROVCondReport } from "./rov-rcond-report";
 import { generateROVCasnReport } from "./rov-rcasn-report";
@@ -1228,6 +1230,15 @@ export const mapInspectionDataForDocx = async (
             } else if (templateId === 'rov-rscor-survey-report' || templateId === 'rscor-survey') {
                 
                 pdfBlob = await generateROVRSCORSurveyReport(records.filter(r => (r.inspection_type?.code || "").toUpperCase() === "RSCOR" || (r.inspection_type?.code || "").toUpperCase() === "SCOUR"), sharedHeaderData, companySettings || {}, sharedConfig as any);
+            } else if (templateId === 'diving-scour-report') {
+                const scourCodes = ["SCOUR", "DSCOR", "DSCOUR", "DSCOU", "RSCOR"];
+                pdfBlob = await generateDivingScourReport(records.filter(r => scourCodes.includes((r.inspection_type?.code || r.inspection_type_code || "").toUpperCase())), sharedHeaderData, companySettings || {}, sharedConfig as any);
+            } else if (templateId === 'diving-scour-sketch-report') {
+                const scourCodes = ["SCOUR", "DSCOR", "DSCOUR", "DSCOU", "RSCOR"];
+                pdfBlob = await generateDivingScourSketchReport(records.filter(r => scourCodes.includes((r.inspection_type?.code || r.inspection_type_code || "").toUpperCase())), sharedHeaderData, companySettings || {}, sharedConfig as any);
+            } else if (templateId === 'diving-scour-sketch-v2-report') {
+                const scourCodes = ["SCOUR", "DSCOR", "DSCOUR", "DSCOU", "RSCOR"];
+                pdfBlob = await generateDivingScourSketchV2Report(records.filter(r => scourCodes.includes((r.inspection_type?.code || r.inspection_type_code || "").toUpperCase())), sharedHeaderData, companySettings || {}, sharedConfig as any);
             } else if (templateId === 'rov-selected-node-report' || templateId === 'rov-node-report' || templateId === 'selected-node-report' || templateId === 'rswni-report') {
                 
                 pdfBlob = await generateROVSelectedNodeReport(records.filter(r => {
