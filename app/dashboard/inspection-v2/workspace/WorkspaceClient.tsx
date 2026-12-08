@@ -2010,6 +2010,7 @@ function V10PreviewLayout() {
     }
   };
 
+  const [isIncomplete, setIsIncomplete] = useState(false);
   const [incompleteReason, setIncompleteReason] = useState("");
   const [openPopovers, setOpenPopovers] = useState<Record<string, boolean>>({});
   const [libOptionsMap, setLibOptionsMap] = useState<Record<string, any[]>>({});
@@ -4309,6 +4310,7 @@ function V10PreviewLayout() {
     setDynamicProps({});
     setDebouncedProps({});
     setFindingType("Complete");
+    setIsIncomplete(false);
     setIncompleteReason("");
     setEditingRecordId(null);
     setOriginalRecordContext(null);
@@ -8558,7 +8560,7 @@ function V10PreviewLayout() {
           return format(new Date(), "HH:mm:ss");
         })(),
         description: recordNotes,
-        status: findingType === "Incomplete" ? "INCOMPLETE" : "COMPLETED",
+        status: (isIncomplete || findingType === "Incomplete") ? "INCOMPLETE" : "COMPLETED",
         has_anomaly: findingType === "Anomaly" || findingType === "Finding",
         tape_id: (activeProps.tape_id !== undefined && activeProps.tape_id !== null && activeProps.tape_id !== "")
           ? Number(activeProps.tape_id)
@@ -8617,9 +8619,11 @@ function V10PreviewLayout() {
                 : vidTimer
             )
           ),
-          _meta_status: findingType,
+          _meta_status: (findingType === "Anomaly" || findingType === "Finding")
+            ? findingType
+            : ((isIncomplete || findingType === "Incomplete") ? "Incomplete" : "Complete"),
           _mgi_profile_id: activeMGIProfile?.id || null,
-          incomplete_reason: findingType === "Incomplete" ? incompleteReason : null,
+          incomplete_reason: (isIncomplete || findingType === "Incomplete") ? incompleteReason : null,
           chapter_no: (() => {
             if (activeProps.chapter_no !== undefined && activeProps.chapter_no !== null && activeProps.chapter_no !== "") {
               return Number(activeProps.chapter_no);
@@ -8914,7 +8918,7 @@ function V10PreviewLayout() {
         console.error("Anode history synchronization error:", anodeSyncErr);
       }
 
-      const newStatus = findingType === "Incomplete" ? "incomplete" : "completed";
+      const newStatus = (isIncomplete || findingType === "Incomplete") ? "incomplete" : "completed";
 
       // Robust SOW Status Synchronization
       if (sowId || (jobPackId && structureId)) {
@@ -9113,7 +9117,7 @@ function V10PreviewLayout() {
 
       // Optimistic UI update: refresh task status on component list & scope cards
       const taskCode = String(it?.code || activeSpec || "").trim().toUpperCase();
-      const uiStatus = findingType === "Anomaly" ? "anomaly" : (findingType === "Incomplete" ? "incomplete" : "completed");
+      const uiStatus = findingType === "Anomaly" ? "anomaly" : ((isIncomplete || findingType === "Incomplete") ? "incomplete" : "completed");
 
       const updateCompTaskStatuses = (comp: any) => {
         const existingStatuses: any[] = comp.taskStatuses || [];
@@ -9267,8 +9271,8 @@ function V10PreviewLayout() {
             component_id: selectedComp.id,
             component_qid: selectedComp.q_id || selectedComp.name,
             inspection_type_code: taskCode,
-            status: payload.status || (findingType === "Incomplete" ? "INCOMPLETE" : "COMPLETED"),
-            has_anomaly: findingType === "Anomaly",
+            status: payload.status || ((isIncomplete || findingType === "Incomplete") ? "INCOMPLETE" : "COMPLETED"),
+            has_anomaly: findingType === "Anomaly" || findingType === "Finding",
             tape_no: rTapeNo,
             chapter_no: rChapterNo,
             dive_no: rDiveNo,
@@ -9618,14 +9622,17 @@ function V10PreviewLayout() {
       initialAnomalyObj?.record_category === "FINDING" ||
       fullRecord.inspection_data?._meta_status === "Finding";
 
+    const recordIsIncomplete =
+      fullRecord.status === "INCOMPLETE" ||
+      fullRecord.inspection_data?._meta_status === "Incomplete";
+
+    setIsIncomplete(recordIsIncomplete);
     setFindingType(
       fullRecord.has_anomaly
         ? initialIsFinding
           ? "Finding"
           : "Anomaly"
-        : fullRecord.status === "INCOMPLETE"
-          ? "Incomplete"
-          : "Complete"
+        : "Complete"
     );
 
     setIncompleteReason(fullRecord.inspection_data?.incomplete_reason || "");
@@ -9785,6 +9792,12 @@ function V10PreviewLayout() {
             chapter_no: resolvedCtxChapter || prev?.chapter_no,
             raw: freshRecord,
           }));
+
+          const freshIsIncomplete =
+            freshRecord.status === "INCOMPLETE" ||
+            freshRecord.inspection_data?._meta_status === "Incomplete";
+          setIsIncomplete(freshIsIncomplete);
+          setIncompleteReason(freshRecord.inspection_data?.incomplete_reason || "");
 
           const freshAnomalyObj = freshRecord.insp_anomalies?.[0] || freshRecord.anomaly_details;
           if (freshRecord.has_anomaly && freshAnomalyObj) {
@@ -10719,6 +10732,8 @@ function V10PreviewLayout() {
             activeFormProps={activeFormProps}
             findingType={findingType}
             setFindingType={setFindingType}
+            isIncomplete={isIncomplete}
+            setIsIncomplete={setIsIncomplete}
             renderInspectionField={renderInspectionField}
             dynamicProps={dynamicProps}
             handleDynamicPropChange={handleDynamicPropChange}
@@ -10990,7 +11005,7 @@ function V10PreviewLayout() {
     handleToggleStreamRecording, handlePopOutStream, pipWindow, showDrawingTools, setShowDrawingTools,
     currentTool, setCurrentTool, currentColor, setCurrentColor, lineWidth, setLineWidth, overlayManager,
     selectedComp, editingRecordId, activeSpec, resetForm, FORM_AREA_ID, setIsAddInspOpen,
-    activeMGIProfile, allInspectionTypes, activeFormProps, findingType, setFindingType,
+    activeMGIProfile, allInspectionTypes, activeFormProps, findingType, setFindingType, isIncomplete, setIsIncomplete,
     renderInspectionField, dynamicProps, handleDynamicPropChange, anomalyData, setAnomalyData,
     defectCodes, allDefectTypes, availableDefectTypes, priorities, manualOverride, setManualOverride,
     setLastAutoMatchedRuleId, handleCommitRecord, isCommitting, setCompSpecDialogOpen,
@@ -11192,9 +11207,16 @@ function V10PreviewLayout() {
           }
 
           if (parsed.finding_type) {
-            setFindingType(parsed.finding_type);
-            if (parsed.finding_type === 'Anomaly' || parsed.finding_type === 'Finding') {
-              setManualOverride(true);
+            if (parsed.finding_type === 'Incomplete') {
+              setIsIncomplete(true);
+            } else {
+              if (parsed.finding_type === 'Complete') {
+                setIsIncomplete(false);
+              }
+              setFindingType(parsed.finding_type);
+              if (parsed.finding_type === 'Anomaly' || parsed.finding_type === 'Finding') {
+                setManualOverride(true);
+              }
             }
           }
 

@@ -22,6 +22,8 @@ interface InspectionFormPanelProps {
   activeFormProps: any;
   findingType: "Incomplete" | "Finding" | "Anomaly" | "Complete";
   setFindingType: (val: "Incomplete" | "Finding" | "Anomaly" | "Complete") => void;
+  isIncomplete?: boolean;
+  setIsIncomplete?: (val: boolean | ((prev: boolean) => boolean)) => void;
   renderInspectionField: (p: any, type: "primary" | "secondary") => React.ReactNode;
   dynamicProps: any;
   handleDynamicPropChange: (name: string, value: any) => void;
@@ -89,6 +91,8 @@ export function InspectionFormPanel({
   activeFormProps,
   findingType,
   setFindingType,
+  isIncomplete,
+  setIsIncomplete,
   renderInspectionField,
   dynamicProps,
   handleDynamicPropChange,
@@ -319,6 +323,8 @@ export function InspectionFormPanel({
                 activeFormProps={activeFormProps}
                 findingType={findingType}
                 setFindingType={setFindingType}
+                isIncomplete={isIncomplete}
+                setIsIncomplete={setIsIncomplete}
                 renderInspectionField={renderInspectionField}
                 dynamicProps={dynamicProps}
                 handleDynamicPropChange={handleDynamicPropChange}
