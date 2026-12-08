@@ -2,6 +2,7 @@ import { jsPDF } from "jspdf";
 import autoTablePlugin from "jspdf-autotable";
 
 import { loadLogoWithTransparency, drawLogo, draw3SectionHeader, applyWatermarkAndSignaturesGlobal , formatPdfDate, normalizeReportRecords , applyRecordCellStyling, formatReportFindingText , REPORT_FOOTER_APP_TEXT } from "./shared-logo";
+import inspectionRegistry from "../types/inspection-types.json";
 
 interface ReportConfig {
     sowReportNo?: string;
@@ -34,6 +35,157 @@ const getLibraryLabel = (library: any[], id: string) => {
     if (!library || !id) return id;
     const item = library.find(item => item.lib_id === id); // assuming string id comparison
     return item ? item.lib_desc : id;
+};
+
+/**
+ * Lookup map of inspection field names (lowercase) to their human-readable labels
+ * built from `inspection-types.json` (sharedFields + all inspectionTypes[].fields).
+ */
+const FIELD_LABEL_MAP: Record<string, string> = (() => {
+    const map: Record<string, string> = {};
+    const registry: any = inspectionRegistry || {};
+
+    const registerField = (key: string, label?: string) => {
+        if (!key || !label) return;
+        const kLow = key.trim().toLowerCase();
+        if (!map[kLow]) {
+            map[kLow] = label.trim();
+        }
+    };
+
+    for (const [key, field] of Object.entries<any>(registry.sharedFields || {})) {
+        if (field) {
+            registerField(field.name || key, field.label);
+            registerField(key, field.label);
+        }
+    }
+
+    for (const inspType of registry.inspectionTypes || []) {
+        for (const field of inspType?.fields || []) {
+            if (field && field.name && field.label) {
+                registerField(field.name, field.label);
+            }
+        }
+    }
+
+    return map;
+})();
+
+const UPPERCASE_ACRONYMS = new Set(["CP", "UT", "MGI", "FMD", "ROV", "ACFM", "MV", "FG"]);
+
+/**
+ * Resolves a single field token (e.g. "CP_RDG", "CP RDG (MV)", "anode_depletion_percent")
+ * to its human-readable Field Label from `inspection-types.json`, with graceful
+ * fallback formatting for unmapped field names.
+ */
+const resolveSingleFieldToken = (token: string): string => {
+    const part = token.trim();
+    if (!part) return "";
+    if (part === "*") return "All Fields";
+
+    const partLower = part.toLowerCase();
+    // 1. Direct match in inspection-types.json
+    if (FIELD_LABEL_MAP[partLower]) {
+        return FIELD_LABEL_MAP[partLower];
+    }
+
+    // 2. Strip trailing unit in parentheses e.g. "CP RDG (MV)" -> "cp_rdg"
+    const stripped = partLower.replace(/\s*\([^)]*\)\s*$/, "").trim();
+    const normalized = stripped.replace(/[\s-]+/g, "_");
+    if (FIELD_LABEL_MAP[stripped]) {
+        return FIELD_LABEL_MAP[stripped];
+    }
+    if (FIELD_LABEL_MAP[normalized]) {
+        return FIELD_LABEL_MAP[normalized];
+    }
+
+    // 3. Fallback: format snake_case into readable label
+    if (part.includes("_")) {
+        return part
+            .split("_")
+            .filter(Boolean)
+            .map((word) => {
+                const upper = word.toUpperCase();
+                if (UPPERCASE_ACRONYMS.has(upper)) return upper;
+                return word.charAt(0).toUpperCase() + word.slice(1).toLowerCase();
+            })
+            .join(" ");
+    }
+
+    return part;
+};
+
+/**
+ * Converts a raw field name (or comma-separated list of field names) into a single
+ * human-readable Field Label from `inspection-types.json`.
+ * When multiple field names are present, prefers `preferredGroupLabel` if it is
+ * among the rule's fields, otherwise returns the first resolved field label.
+ */
+export const resolveFieldNameLabel = (
+    rawFieldName?: string | null,
+    preferredGroupLabel?: string | null
+): string => {
+    if (!rawFieldName || !String(rawFieldName).trim()) {
+        return preferredGroupLabel || "-";
+    }
+
+    const parts = String(rawFieldName)
+        .split(",")
+        .map((p) => resolveSingleFieldToken(p))
+        .filter(Boolean);
+
+    if (parts.length === 0) {
+        return preferredGroupLabel || "-";
+    }
+
+    if (parts.length === 1) {
+        return parts[0];
+    }
+
+    // Multiple field names configured for this rule: pick one common label
+    if (preferredGroupLabel) {
+        const match = parts.find((p) => p.toLowerCase() === preferredGroupLabel.toLowerCase());
+        if (match) return match;
+    }
+
+    return parts[0];
+};
+
+/**
+ * Determines the single most common Field Label across all rules in a Defect Code group.
+ */
+const resolveGroupCommonFieldLabel = (groupRules: any[]): string | null => {
+    const counts = new Map<string, { label: string; count: number }>();
+
+    for (const rule of groupRules) {
+        const raw = rule?.fieldName || rule?.field_name;
+        if (!raw || !String(raw).trim()) continue;
+
+        const seenInRule = new Set<string>();
+        for (const token of String(raw).split(",")) {
+            const label = resolveSingleFieldToken(token);
+            if (!label || label === "All Fields") continue;
+            const key = label.toLowerCase();
+            if (seenInRule.has(key)) continue;
+            seenInRule.add(key);
+
+            const existing = counts.get(key);
+            if (existing) {
+                existing.count += 1;
+            } else {
+                counts.set(key, { label, count: 1 });
+            }
+        }
+    }
+
+    let best: { label: string; count: number } | null = null;
+    for (const entry of counts.values()) {
+        if (!best || entry.count > best.count) {
+            best = entry;
+        }
+    }
+
+    return best ? best.label : null;
 };
 
 /**
@@ -174,8 +326,37 @@ export const resolveRuleUnit = (
 };
 
 /**
+ * Formats optional elevation range/bounds condition for a rule:
+ * - Both min & max -> "Elev: <min> to <max> m"
+ * - Only min       -> "Elev: > <min> m"
+ * - Only max       -> "Elev: < <max> m"
+ */
+export const formatElevationCondition = (rule: any): string => {
+    if (!rule) return '';
+
+    const rawMin = rule.elevationMin ?? rule.elevation_min;
+    const rawMax = rule.elevationMax ?? rule.elevation_max;
+
+    const hasMin = rawMin !== undefined && rawMin !== null && String(rawMin).trim() !== '';
+    const hasMax = rawMax !== undefined && rawMax !== null && String(rawMax).trim() !== '';
+
+    if (!hasMin && !hasMax) return '';
+
+    const minStr = hasMin ? String(rawMin).trim() : '';
+    const maxStr = hasMax ? String(rawMax).trim() : '';
+
+    if (hasMin && hasMax) {
+        return `Elev: ${minStr} to ${maxStr} m`;
+    }
+    if (hasMin) {
+        return `Elev: > ${minStr} m`;
+    }
+    return `Elev: < ${maxStr} m`;
+};
+
+/**
  * Formats a rule threshold condition string including its physical engineering unit
- * when a numeric threshold value is specified.
+ * when a numeric threshold value is specified, plus any elevation condition.
  */
 export const formatRuleCondition = (
     rule: any,
@@ -184,12 +365,14 @@ export const formatRuleCondition = (
 ): string => {
     if (!rule) return "N/A";
 
+    const elevCondition = formatElevationCondition(rule);
+
     const hasValue = rule.thresholdValue !== undefined && rule.thresholdValue !== null && String(rule.thresholdValue).trim() !== '';
     const hasText = rule.thresholdText !== undefined && rule.thresholdText !== null && String(rule.thresholdText).trim() !== '';
     const hasOperator = Boolean(rule.thresholdOperator && String(rule.thresholdOperator).trim() !== '');
 
     if (!hasValue && !hasText && !hasOperator) {
-        return "N/A";
+        return elevCondition || "N/A";
     }
 
     const op = rule.thresholdOperator || (hasText ? 'LIKE' : '');
@@ -215,10 +398,11 @@ export const formatRuleCondition = (
         }
     }
 
-    if (op) {
-        return `${op} ${displayVal}`.trim();
+    const baseCondition = op ? `${op} ${displayVal}`.trim() : (displayVal || "N/A");
+    if (elevCondition) {
+        return baseCondition === "N/A" ? elevCondition : `${baseCondition}\n${elevCondition}`;
     }
-    return displayVal || "N/A";
+    return baseCondition;
 };
 
 export const generateDefectCriteriaReport = async (
@@ -681,11 +865,16 @@ export const generateDefectCriteriaReport = async (
                 // Add Group Header
                 tableBody.push([{ content: groupKey, colSpan: 5, styles: {fillColor: [245, 245, 245], fontStyle: 'bold', halign: 'left', lineWidth: 0.1, lineColor: [203, 213, 225]} }]);
 
+                // Resolve one common field label for this Defect Code group
+                const groupCommonFieldLabel = resolveGroupCommonFieldLabel(groupRules);
+
                 // Add Rules
                 groupRules.forEach(rule => {
-                    // Labels - Defect Type in Proper Case
+                    // Defect Type raw description (used for unit resolution)
                     const defectTypeRaw = getLibraryLabel(libraryData.defectTypes, rule.defectTypeId);
-                    const defectType = toProperCase(defectTypeRaw);
+
+                    // Single common Field Name Label (resolved from inspection-types.json)
+                    const fieldNameLabel = resolveFieldNameLabel(rule.fieldName || rule.field_name, groupCommonFieldLabel);
 
                     // Defect Code Description
                     const defectCodeDesc = getLibraryLabel(libraryData.defectCodes, rule.defectCodeId);
@@ -702,7 +891,7 @@ export const generateDefectCriteriaReport = async (
 
                     tableBody.push([
                         structureGroupDisplay,
-                        defectType,
+                        fieldNameLabel,
                         condition,
                         { content: prioLabel, styles: {halign: 'center', lineWidth: 0.1, lineColor: [203, 213, 225]}, rawPriorityId: rule.priorityId },
                         rule.alertMessage
@@ -712,7 +901,7 @@ export const generateDefectCriteriaReport = async (
 
             autoTable(doc, {
                 startY: currentY,
-                head: [['Structure Group', 'Defect Type', 'Condition', 'Priority', 'Alert Message']],
+                head: [['Structure Group', 'Field Name', 'Condition', 'Priority', 'Findings']],
                 body: tableBody,
                 theme: 'grid',
                 headStyles: {
@@ -734,9 +923,9 @@ export const generateDefectCriteriaReport = async (
                     valign: 'middle'
                 },
                 columnStyles: {
-                    0: { cellWidth: 38, halign: 'center' }, // Structure Group
-                    1: { cellWidth: 46, halign: 'left' },   // Defect Type
-                    2: { cellWidth: 28, halign: 'center' }, // Condition (with units)
+                    0: { cellWidth: 36, halign: 'center' }, // Structure Group
+                    1: { cellWidth: 42, halign: 'left' },   // Field Name
+                    2: { cellWidth: 34, halign: 'center' }, // Condition (with units & elevation)
                     3: { cellWidth: 26, halign: 'center' }, // Priority
                     4: { cellWidth: 'auto', halign: 'left' } // Alert Message (Remaining space)
                 },

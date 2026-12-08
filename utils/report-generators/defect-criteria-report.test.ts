@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { jsPDF } from "jspdf";
-import { generateDefectCriteriaReport, resolveRuleUnit, formatRuleCondition } from "./defect-criteria-report";
+import { generateDefectCriteriaReport, resolveRuleUnit, formatRuleCondition, resolveFieldNameLabel, formatElevationCondition } from "./defect-criteria-report";
 
 describe("generateDefectCriteriaReport", () => {
     beforeEach(() => {
@@ -73,6 +73,7 @@ describe("generateDefectCriteriaReport", () => {
                             procedureId: "proc-1",
                             order: 1,
                             structureGroup: "All Structure Groups",
+                            fieldName: "anode_depletion_percent",
                             defectCodeId: "AW",
                             defectTypeId: "T1",
                             thresholdOperator: ">",
@@ -126,20 +127,21 @@ describe("generateDefectCriteriaReport", () => {
 
             expect(result).toBeInstanceOf(Blob);
 
-            // Check that "Order" is NOT rendered in table headers
+            // Check that "Order" and "Defect Type" are NOT rendered in table headers
             expect(recordedTexts).not.toContain("Order");
             expect(recordedTexts).not.toContain("Orde");
+            expect(recordedTexts).not.toContain("Defect Type");
 
             // Other column headers must be present
             expect(recordedTexts).toContain("Structure Group");
-            expect(recordedTexts).toContain("Defect Type");
+            expect(recordedTexts).toContain("Field Name");
             expect(recordedTexts).toContain("Condition");
             expect(recordedTexts).toContain("Priority");
-            expect(recordedTexts).toContain("Alert Message");
+            expect(recordedTexts).toContain("Findings");
 
             // Rule data
             expect(recordedTexts).toContain("All Structure Groups");
-            expect(recordedTexts).toContain("Anode Net Wastage");
+            expect(recordedTexts).toContain("Anode Depletion");
             expect(recordedTexts).toContain("> 75%");
 
             // MGI Section must be printed
@@ -501,6 +503,56 @@ describe("generateDefectCriteriaReport", () => {
             // No duplicate unit if value already has unit
             expect(formatRuleCondition({ thresholdOperator: ">", thresholdValue: "75%", defectCodeId: "AW" }, "ANODE WASTAGE")).toBe("> 75%");
             expect(formatRuleCondition({ thresholdOperator: "<", thresholdValue: "-1150 mV", defectCodeId: "CP" }, "CATHODIC POTENTIAL")).toBe("< -1150 mV");
+        });
+    });
+
+    describe("resolveFieldNameLabel helper", () => {
+        it("resolves known field names from inspection-types.json to their labels", () => {
+            expect(resolveFieldNameLabel("CP_RDG")).toBe("CP Rdg");
+            expect(resolveFieldNameLabel("cp_rdg")).toBe("CP Rdg");
+            expect(resolveFieldNameLabel("CP RDG (MV)")).toBe("CP Rdg");
+            expect(resolveFieldNameLabel("anode_depletion_percent")).toBe("Anode Depletion");
+            expect(resolveFieldNameLabel("scour_depth")).toBe("Scour Depth");
+            expect(resolveFieldNameLabel("flooded")).toBe("Flooded");
+        });
+
+        it("returns one common field label when multiple comma-separated fields are configured", () => {
+            expect(resolveFieldNameLabel("CP_RDG, anode_cp, cp_potential_mv")).toBe("CP Rdg");
+            expect(resolveFieldNameLabel("anode_cp, cp_rdg", "CP Rdg")).toBe("CP Rdg");
+            expect(resolveFieldNameLabel("cp_rdg, CP_RDG")).toBe("CP Rdg");
+            expect(resolveFieldNameLabel("", "CP Rdg")).toBe("CP Rdg");
+        });
+
+        it("formats unmapped snake_case fields and handles empty or wildcard values", () => {
+            expect(resolveFieldNameLabel("cp_potential_mv")).toBe("CP Potential MV");
+            expect(resolveFieldNameLabel("*")).toBe("All Fields");
+            expect(resolveFieldNameLabel("")).toBe("-");
+            expect(resolveFieldNameLabel(null)).toBe("-");
+            expect(resolveFieldNameLabel(undefined)).toBe("-");
+        });
+    });
+
+    describe("formatElevationCondition and elevation in formatRuleCondition", () => {
+        it("formats elevation range when both min and max are provided", () => {
+            expect(formatElevationCondition({ elevationMin: -10.01, elevationMax: 0 })).toBe("Elev: -10.01 to 0 m");
+            expect(
+                formatRuleCondition({ thresholdOperator: "<", thresholdValue: -1150, defectCodeId: "CP", elevationMin: -20, elevationMax: 5 }, "CATHODIC POTENTIAL")
+            ).toBe("< -1150 mV\nElev: -20 to 5 m");
+        });
+
+        it("formats > min when only elevationMin is provided", () => {
+            expect(formatElevationCondition({ elevationMin: -10.01 })).toBe("Elev: > -10.01 m");
+            expect(formatElevationCondition({ elevationMin: 0, elevationMax: "" })).toBe("Elev: > 0 m");
+        });
+
+        it("formats < max when only elevationMax is provided", () => {
+            expect(formatElevationCondition({ elevationMax: -5 })).toBe("Elev: < -5 m");
+            expect(formatElevationCondition({ elevationMin: null, elevationMax: 0 })).toBe("Elev: < 0 m");
+        });
+
+        it("returns empty string when neither min nor max is provided", () => {
+            expect(formatElevationCondition({})).toBe("");
+            expect(formatElevationCondition({ elevationMin: null, elevationMax: "" })).toBe("");
         });
     });
 });
