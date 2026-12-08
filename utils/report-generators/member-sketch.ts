@@ -2713,7 +2713,8 @@ export const drawElevationView = (
     flags: DebrisFlag[],
     axis: "x" | "z",
     relevantElevations?: number[],
-    allMembers?: SketchMember[]
+    allMembers?: SketchMember[],
+    opts?: { headerH?: number }
 ) => {
     const elevs = deriveElevs(target, flags, relevantElevations);
     const { members: elevContext, activeElevs, clipMinY, clipMaxY } = filterElevationContextForElevations(
@@ -2775,7 +2776,7 @@ export const drawElevationView = (
     const flipU = axis === "x" ? avgDepth < -0.5 : avgDepth > 0.5;
 
     // Reserve left space for "EL (-)25.000 m" + "WN N1" badges, right space for "WN N2" badges, top for "Leg A1"
-    const headerH = 8.2;
+    const headerH = opts?.headerH ?? 8.2;
     const contentBox: Box = { x: box.x, y: box.y + headerH, w: box.w, h: box.h - headerH };
     const view = makeView(contentBox, bounds, true, 24.5, 13.5, 4.5, 1.5, flipU);
 
@@ -3032,7 +3033,8 @@ export const drawPlanView = (
     flags: DebrisFlag[],
     relevantElevations?: number[],
     allMembers?: SketchMember[],
-    platformSpec?: PlatformNorthSpec | null
+    platformSpec?: PlatformNorthSpec | null,
+    opts?: { headerH?: number; hideCompass?: boolean }
 ) => {
     const elevs = deriveElevs(target, flags, relevantElevations);
     const planContext = filterPlanContextForElevations(context, elevs, 1.5, allMembers);
@@ -3072,7 +3074,7 @@ export const drawPlanView = (
     [...structuralInPlan, drawnTarget].forEach(m => pts.push(projectPlan(m.start), projectPlan(m.end)));
     const bounds = boundsOf(pts);
 
-    const headerH = 8.2;
+    const headerH = opts?.headerH ?? 8.2;
     const contentBox: Box = { x: box.x, y: box.y + headerH, w: box.w, h: box.h - headerH };
     // Reserve horizontal & vertical margin around the framing rectangle for the corner leg badges
     const view = makeView(contentBox, bounds, false, 13.5, 13.5, 5.5, 6.0);
@@ -3321,13 +3323,15 @@ export const drawPlanView = (
     });
 
     // 7. Draw 4-point Compass Rose in the bottom-left corner oriented by Platform North Side from Platform Specs
-    const effectivePlatformSpec: PlatformNorthSpec | null =
-        platformSpec ||
-        (allMembers as any)?.platformSpec ||
-        (context as any)?.platformSpec ||
-        null;
-    const northAngleRad = resolvePlatformNorthAngleRad(effectivePlatformSpec, legCans);
-    drawCompassRose(doc, box.x + 5.2, box.y + box.h - 4.8, 2.3, northAngleRad);
+    if (!opts?.hideCompass) {
+        const effectivePlatformSpec: PlatformNorthSpec | null =
+            platformSpec ||
+            (allMembers as any)?.platformSpec ||
+            (context as any)?.platformSpec ||
+            null;
+        const northAngleRad = resolvePlatformNorthAngleRad(effectivePlatformSpec, legCans);
+        drawCompassRose(doc, box.x + 5.2, box.y + box.h - 4.8, 2.3, northAngleRad);
+    }
 };
 
 /** Red is reserved for anomalies; blue is used when all flags on the target component are non-anomaly. */

@@ -7,6 +7,7 @@ import { useSearchParams, useRouter, usePathname } from "next/navigation";
 import Link from "next/link";
 import useSWR from "swr";
 import { fetcher } from "@/utils/utils";
+import { prefetchLineDrawingGeometry } from "@/utils/report-generators/debris-line-drawing";
 import { createClient } from "@/utils/supabase/client";
 import { getClientTimePayload } from "@/utils/client-time";
 import { doesRecordMatchMode } from "@/utils/inspection-mode";
@@ -323,6 +324,8 @@ function V10PreviewLayout() {
     if (structureId) {
       setGlobalUrlId(Number(structureId));
       setGlobalUrlType("platform"); // Default; corrected in fetchHeaderInfo once structureType resolves
+      const t = setTimeout(() => prefetchLineDrawingGeometry(structureId), 600);
+      return () => clearTimeout(t);
     }
   }, [structureId, setGlobalUrlId, setGlobalUrlType]);
 
