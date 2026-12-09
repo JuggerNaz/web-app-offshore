@@ -1034,6 +1034,48 @@ export const InspectionForm: React.FC<InspectionFormProps> = ({
         }
     }, [dynamicProps?.ut_3_o_clock, dynamicProps?.ut_6_o_clock, dynamicProps?.ut_9_o_clock, dynamicProps?.ut_12_o_clock, dynamicProps?.nominal_thickness, dynamicProps?.min_reading, dynamicProps?.ut_readings_additional, activeSpec]);
 
+    // Auto-calculate Bolts Missing Percentage for Member and Brace in BSINS
+    React.useEffect(() => {
+        if (!handleDynamicPropChange) return;
+        const specStr = String(activeSpec || '').toUpperCase();
+        const isBSINS = specStr === 'BSINS' || specStr.includes('BOLTED SUPPORT');
+        if (!isBSINS) return;
+
+        const pairs = [
+            { presKey: 'no_bolts_pres_memb', missKey: 'no_bolts_miss_memb', pctKey: 'percentage_bolts_miss_memb' },
+            { presKey: 'no_bolts_pres_brace', missKey: 'no_bolts_miss_brace', pctKey: 'percentage_bolts_miss_brace' },
+        ];
+
+        for (const { presKey, missKey, pctKey } of pairs) {
+            const presRaw = dynamicProps?.[presKey];
+            const missRaw = dynamicProps?.[missKey];
+
+            const hasPres = presRaw !== undefined && presRaw !== null && String(presRaw).trim() !== '';
+            const hasMiss = missRaw !== undefined && missRaw !== null && String(missRaw).trim() !== '';
+
+            if (!hasPres && !hasMiss) {
+                if (dynamicProps?.[pctKey] !== undefined && dynamicProps?.[pctKey] !== '') {
+                    handleDynamicPropChange(pctKey, '');
+                }
+                continue;
+            }
+
+            const pres = hasPres ? parseFloat(String(presRaw)) : 0;
+            const miss = hasMiss ? parseFloat(String(missRaw)) : 0;
+            const safePres = isNaN(pres) || pres < 0 ? 0 : pres;
+            const safeMiss = isNaN(miss) || miss < 0 ? 0 : miss;
+            const total = safePres + safeMiss;
+
+            const fmtPct = total > 0 ? parseFloat(((safeMiss / total) * 100).toFixed(2)) : 0;
+            const currRaw = dynamicProps?.[pctKey];
+            const currNum = currRaw === undefined || currRaw === null || currRaw === '' ? NaN : parseFloat(String(currRaw));
+
+            if (currNum !== fmtPct) {
+                handleDynamicPropChange(pctKey, fmtPct);
+            }
+        }
+    }, [dynamicProps?.no_bolts_pres_memb, dynamicProps?.no_bolts_miss_memb, dynamicProps?.no_bolts_pres_brace, dynamicProps?.no_bolts_miss_brace, activeSpec]);
+
     React.useEffect(() => {
         const specStr = String(activeSpec || '').toUpperCase();
         const specName = (allInspectionTypes?.find(t => t.code === activeSpec)?.name || '').toUpperCase();
@@ -2814,15 +2856,16 @@ export const InspectionForm: React.FC<InspectionFormProps> = ({
                                                                         Bolt Counts (Qty)
                                                                     </div>
                                                                     
-                                                                    <div className="grid grid-cols-[80px_1fr_1fr_1fr] sm:grid-cols-[100px_1fr_1fr_1fr] gap-2 items-end pb-1 border-b border-slate-200/60 dark:border-slate-800">
+                                                                    <div className="grid grid-cols-[80px_1fr_1fr_1fr_1fr] sm:grid-cols-[100px_1fr_1fr_1fr_1fr] gap-2 items-end pb-1 border-b border-slate-200/60 dark:border-slate-800">
                                                                         <div className="text-[9px] font-black uppercase text-slate-400 dark:text-slate-500 pl-1">Target</div>
                                                                         <div className="text-center text-[9.5px] font-black uppercase text-slate-700 dark:text-slate-300">Bolts Present</div>
                                                                         <div className="text-center text-[9.5px] font-black uppercase text-amber-600 dark:text-amber-400">Bolts Loose</div>
                                                                         <div className="text-center text-[9.5px] font-black uppercase text-rose-600 dark:text-rose-400">Bolts Missing</div>
+                                                                        <div className="text-center text-[9.5px] font-black uppercase text-rose-600 dark:text-rose-400">Missing %</div>
                                                                     </div>
 
                                                                     {/* Member Row */}
-                                                                    <div className="grid grid-cols-[80px_1fr_1fr_1fr] sm:grid-cols-[100px_1fr_1fr_1fr] gap-2 items-center">
+                                                                    <div className="grid grid-cols-[80px_1fr_1fr_1fr_1fr] sm:grid-cols-[100px_1fr_1fr_1fr_1fr] gap-2 items-center">
                                                                         <div className="flex items-center gap-1.5 pl-1">
                                                                             <span className="w-2 h-2 rounded-full bg-blue-500 shrink-0"></span>
                                                                             <span className="text-[10px] font-black text-blue-700 dark:text-blue-400 uppercase tracking-wider">Member</span>
@@ -2830,10 +2873,11 @@ export const InspectionForm: React.FC<InspectionFormProps> = ({
                                                                         <div>{renderCell('no_bolts_pres_memb')}</div>
                                                                         <div>{renderCell('no_bolts_loose_memb')}</div>
                                                                         <div>{renderCell('no_bolts_miss_memb')}</div>
+                                                                        <div>{renderCell('percentage_bolts_miss_memb')}</div>
                                                                     </div>
 
                                                                     {/* Brace Row */}
-                                                                    <div className="grid grid-cols-[80px_1fr_1fr_1fr] sm:grid-cols-[100px_1fr_1fr_1fr] gap-2 items-center pt-1 border-t border-slate-200/40 dark:border-slate-800/60">
+                                                                    <div className="grid grid-cols-[80px_1fr_1fr_1fr_1fr] sm:grid-cols-[100px_1fr_1fr_1fr_1fr] gap-2 items-center pt-1 border-t border-slate-200/40 dark:border-slate-800/60">
                                                                         <div className="flex items-center gap-1.5 pl-1">
                                                                             <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0"></span>
                                                                             <span className="text-[10px] font-black text-emerald-700 dark:text-emerald-400 uppercase tracking-wider">Brace</span>
@@ -2841,6 +2885,7 @@ export const InspectionForm: React.FC<InspectionFormProps> = ({
                                                                         <div>{renderCell('no_bolts_pres_brace')}</div>
                                                                         <div>{renderCell('no_bolts_loose_brace')}</div>
                                                                         <div>{renderCell('no_bolts_miss_brace')}</div>
+                                                                        <div>{renderCell('percentage_bolts_miss_brace')}</div>
                                                                     </div>
                                                                 </div>
 

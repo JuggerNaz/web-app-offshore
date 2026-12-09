@@ -2394,8 +2394,11 @@ function V10PreviewLayout() {
     const currentValue = currentProps[fieldKey] || "";
 
     // Auto-calculated fields that should be read-only
-    let readOnly = false;
+    let readOnly = Boolean(p.readOnly);
     if (activeSpec?.toUpperCase() === "MGROW" && p.name === "effective_thickness") {
+      readOnly = true;
+    }
+    if (p.name === "percentage_bolts_miss_memb" || p.name === "percentage_bolts_miss_brace") {
       readOnly = true;
     }
 
@@ -2465,8 +2468,17 @@ function V10PreviewLayout() {
     if (!selectedComp) return;
     async function fetchRules() {
       let group =
-        selectedComp.structureGroup || selectedComp.raw?.metadata?.structure_group || "Primary";
+        selectedComp.structureGroup ||
+        selectedComp.structure_group ||
+        selectedComp.comp_group ||
+        selectedComp.raw?.structure_group ||
+        selectedComp.raw?.metadata?.structure_group ||
+        selectedComp.raw?.metadata?.comp_group ||
+        selectedComp.raw?.metadata?.s_group ||
+        dynamicProps?.structure_group ||
+        "Primary";
       if (group === "Primary Member") group = "Primary";
+      if (group === "Secondary Member") group = "Secondary";
 
       const { data } = await supabase
         .from("defect_criteria_rules")
@@ -2519,7 +2531,7 @@ function V10PreviewLayout() {
     return () => {
       supabase.removeChannel(channel);
     };
-  }, [selectedComp, supabase]);
+  }, [selectedComp, dynamicProps?.structure_group, supabase]);
 
   // Reset user interaction when specification/task scope changes
   useEffect(() => {
@@ -7576,6 +7588,7 @@ function V10PreviewLayout() {
           .from("u_lib_list")
           .select("lib_id, lib_desc")
           .ilike("lib_code", code.trim())
+          .or("lib_delete.is.null,lib_delete.neq.1")
           .order("lib_desc");
 
         if (data && data.length > 0) {
@@ -8020,7 +8033,16 @@ function V10PreviewLayout() {
               })
             : Object.keys(debouncedProps).filter((k) => {
                 const kClean = k.toLowerCase().replace(/[^a-z0-9]/g, "");
-                return targetFields.some((tf: string) => tf === kClean);
+                const fieldMeta = activeFormProps.find((p: any) => p?.name === k);
+                const labelClean = fieldMeta?.label
+                  ? String(fieldMeta.label).toLowerCase().replace(/[^a-z0-9]/g, "")
+                  : "";
+                return targetFields.some(
+                  (tf: string) =>
+                    tf === kClean ||
+                    (labelClean && tf === labelClean) ||
+                    (tf.length >= 4 && (kClean.includes(tf) || (labelClean && labelClean.includes(tf))))
+                );
               });
 
         for (const field of relevantFields) {
@@ -8043,14 +8065,17 @@ function V10PreviewLayout() {
             return isNaN(parsedRef) ? null : parsedRef;
           })();
 
-          if (isNumeric && rule.thresholdOperator && (resolvedFieldTarget !== null || (rule.thresholdValue !== undefined && rule.thresholdValue !== null))) {
-            const target = resolvedFieldTarget !== null ? resolvedFieldTarget : rule.thresholdValue;
-            if (rule.thresholdOperator === ">") isMatch = val > target;
-            else if (rule.thresholdOperator === "<") isMatch = val < target;
-            else if (rule.thresholdOperator === ">=") isMatch = val >= target;
-            else if (rule.thresholdOperator === "<=") isMatch = val <= target;
-            else if (rule.thresholdOperator === "==") isMatch = val === target;
-            else if (rule.thresholdOperator === "!=") isMatch = val !== target;
+          if (isNumeric && rule.thresholdOperator && (resolvedFieldTarget !== null || (rule.thresholdValue !== undefined && rule.thresholdValue !== null && String(rule.thresholdValue).trim() !== ""))) {
+            const parsedRuleTarget = parseFloat(String(rule.thresholdValue).replace(/[^\d.-]/g, ""));
+            const target = resolvedFieldTarget !== null ? resolvedFieldTarget : parsedRuleTarget;
+            if (!isNaN(target)) {
+              if (rule.thresholdOperator === ">") isMatch = val > target;
+              else if (rule.thresholdOperator === "<") isMatch = val < target;
+              else if (rule.thresholdOperator === ">=") isMatch = val >= target;
+              else if (rule.thresholdOperator === "<=") isMatch = val <= target;
+              else if (rule.thresholdOperator === "==") isMatch = val === target;
+              else if (rule.thresholdOperator === "!=") isMatch = val !== target;
+            }
           } else if (rule.thresholdText) {
             const actualText = String(rawVal).trim().toLowerCase();
             const targetText = String(rule.thresholdText).trim().toLowerCase();
@@ -9884,13 +9909,31 @@ function V10PreviewLayout() {
     })();
   };
 
-  const handleCompSpecSuccess = (updatedRaw: any) => {
+  const handleCompSpecSuccess = async (updatedRaw: any) => {
     if (!selectedComp) return;
 
+    // Fetch latest component record from DB to ensure all modified fields are fresh
+    let latestRaw = updatedRaw;
+    const compIdToFetch = updatedRaw?.id || selectedComp.id || selectedComp.raw?.id;
+    if (compIdToFetch) {
+      try {
+        const { data: freshComp } = await supabase
+          .from("structure_components")
+          .select("*")
+          .eq("id", compIdToFetch)
+          .single();
+        if (freshComp) {
+          latestRaw = freshComp;
+        }
+      } catch (err) {
+        console.warn("[handleCompSpecSuccess] Fallback to dialog payload:", err);
+      }
+    }
+
     const md =
-      (typeof updatedRaw.metadata === "string"
-        ? JSON.parse(updatedRaw.metadata)
-        : updatedRaw.metadata) || {};
+      (typeof latestRaw?.metadata === "string"
+        ? JSON.parse(latestRaw.metadata)
+        : latestRaw?.metadata) || {};
 
     // Re-derive derived fields to maintain consistency with list view
     const startElev = md.elv_1 || md.start_elevation || "-";
@@ -9911,8 +9954,23 @@ function V10PreviewLayout() {
       displayDepth = `${elv2Num}m`;
     }
 
+    const resolvedStructureGroup =
+      md.structure_group ||
+      md.comp_group ||
+      md.s_group ||
+      latestRaw?.structure_group ||
+      selectedComp.structureGroup ||
+      "Primary";
+
     const updatedComp = {
       ...selectedComp,
+      name: latestRaw?.q_id || md.q_id || selectedComp.name,
+      q_id: latestRaw?.q_id || md.q_id || selectedComp.q_id,
+      description: md.description || latestRaw?.description || selectedComp.description,
+      structureGroup: resolvedStructureGroup,
+      level: md.level || md.elv_1 || selectedComp.level,
+      nominalDia:
+        md.additionalInfo?.dia || md.dia || md.nominal_diameter || selectedComp.nominalDia,
       nominalThk:
         md.additionalInfo?.wall_thk || md.wall_thk || md.nominal_thickness || md.nominal_thk || "-",
       wallThickness: md.additionalInfo?.wall_thk || md.wall_thk || md.nominal_thk || "-",
@@ -9924,15 +9982,24 @@ function V10PreviewLayout() {
       endElev,
       lowestElev,
       depth: displayDepth,
-      raw: updatedRaw,
+      raw: latestRaw,
     };
 
     setSelectedComp(updatedComp);
 
+    // Keep dynamicProps.structure_group in sync with updated component spec
+    if (resolvedStructureGroup) {
+      setDynamicProps((prev) => ({
+        ...prev,
+        structure_group: resolvedStructureGroup,
+      }));
+    }
+
     // Update all local lists to reflect the change globally in the workspace
-    setAllComps((prev) => prev.map((c: any) => (c.id === updatedRaw.id ? updatedComp : c)));
-    setComponentsSow((prev) => prev.map((c: any) => (c.id === updatedRaw.id ? updatedComp : c)));
-    setComponentsNonSow((prev) => prev.map((c: any) => (c.id === updatedRaw.id ? updatedComp : c)));
+    const matchId = latestRaw?.id || updatedComp.id;
+    setAllComps((prev) => prev.map((c: any) => (c.id === matchId ? updatedComp : c)));
+    setComponentsSow((prev) => prev.map((c: any) => (c.id === matchId ? updatedComp : c)));
+    setComponentsNonSow((prev) => prev.map((c: any) => (c.id === matchId ? updatedComp : c)));
 
     // Real-time synchronization for Nominal/Wall Thickness
     if (activeSpec && activeFormProps.length > 0) {

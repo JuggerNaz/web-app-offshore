@@ -171,7 +171,7 @@ const InspectionField = ({
             options = Array.from(new Set([...options, ...MARINE_GROWTH_LIST]));
         } else if (isCoating) {
             options = Array.from(new Set([...options, ...COATING_CONDITION_LIST]));
-        } else if (isCompCondition) {
+        } else if (isCompCondition && options.length === 0) {
             options = Array.from(new Set([...options, ...COMPONENT_CONDITION_LIST]));
         } else if (isDebris) {
             options = Array.from(new Set([...options, ...DEBRIS_LIST]));

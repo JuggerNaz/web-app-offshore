@@ -956,6 +956,15 @@
                     "required": true
                 },
                 {
+                    "name": "percentage_bolts_miss_memb",
+                    "label": "Bolts Missing Percentage",
+                    "type": "number",
+                    "unitCategory": "PERCENTAGE",
+                    "readOnly": true,
+                    "group": "Member",
+                    "required": false
+                },
+                {
                     "name": "max_gap_top_member",
                     "label": "Max Gap Top",
                     "type": "number",
@@ -1025,6 +1034,15 @@
                     "type": "number",
                     "group": "Brace",
                     "required": true
+                },
+                {
+                    "name": "percentage_bolts_miss_brace",
+                    "label": "Bolts Missing Percentage",
+                    "type": "number",
+                    "unitCategory": "PERCENTAGE",
+                    "readOnly": true,
+                    "group": "Brace",
+                    "required": false
                 },
                 {
                     "name": "max_gap_top_brace",

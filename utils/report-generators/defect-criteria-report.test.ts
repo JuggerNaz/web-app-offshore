@@ -134,7 +134,7 @@ describe("generateDefectCriteriaReport", () => {
 
             // Other column headers must be present
             expect(recordedTexts).toContain("Structure Group");
-            expect(recordedTexts).toContain("Field Name");
+            expect(recordedTexts).toContain("Parameter");
             expect(recordedTexts).toContain("Condition");
             expect(recordedTexts).toContain("Priority");
             expect(recordedTexts).toContain("Findings");
@@ -487,6 +487,12 @@ describe("generateDefectCriteriaReport", () => {
 
             // Explicit unit property takes highest priority
             expect(resolveRuleUnit({ defectCodeId: "AW", unit: "custom-unit" })).toBe("custom-unit");
+
+            // Lack of Integrity / Bolts Missing Percentage -> %
+            expect(resolveRuleUnit({ defectCodeId: "LI", fieldName: "percentage_bolts_miss_memb" }, "LACK OF INTEGRITY (LI)")).toBe("%");
+            expect(resolveRuleUnit({ defectCodeId: "LI", fieldName: "Bolts Missing Percentage" }, "LACK OF INTEGRITY (LI)")).toBe("%");
+            expect(formatRuleCondition({ defectCodeId: "LI", fieldName: "percentage_bolts_miss_memb", thresholdOperator: ">=", thresholdValue: 75 }, "LACK OF INTEGRITY (LI)")).toBe(">= 75%");
+            expect(formatRuleCondition({ defectCodeId: "LI", fieldName: "percentage_bolts_miss_brace", thresholdOperator: ">", thresholdValue: 50 }, "LACK OF INTEGRITY (LI)")).toBe("> 50%");
         });
 
         it("formats conditions properly with engineering units", () => {

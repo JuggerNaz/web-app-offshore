@@ -223,6 +223,15 @@ export const resolveRuleUnit = (
     const typeDesc = String(defectTypeDesc || "").toUpperCase();
     const fieldUpper = fieldName.toUpperCase();
 
+    // Percentage-based fields (e.g. Bolts Missing Percentage, percentage_bolts_miss_memb, etc.) -> %
+    if (
+        fieldUpper.includes('PERCENT') ||
+        fieldUpper.includes('%') ||
+        typeDesc.includes('PERCENT')
+    ) {
+        return '%';
+    }
+
     // Anode Wastage -> %
     if (
         codeId === 'AW' || 
@@ -901,7 +910,7 @@ export const generateDefectCriteriaReport = async (
 
             autoTable(doc, {
                 startY: currentY,
-                head: [['Structure Group', 'Field Name', 'Condition', 'Priority', 'Findings']],
+                head: [['Structure Group', 'Parameter', 'Condition', 'Priority', 'Findings']],
                 body: tableBody,
                 theme: 'grid',
                 headStyles: {
