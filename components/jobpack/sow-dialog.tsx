@@ -1389,24 +1389,12 @@ export function SOWDialog({
     }, [activeComponents, componentSplitByElevation, componentBreakpoints]);
 
     // ── RENDER ──
+    if (!open) return null;
+
     return (
         <>
-        <Dialog 
-            open={open} 
-            onOpenChange={(isOpen) => {
-                if (!isOpen) {
-                    onOpenChange(false);
-                    if (returnTo) {
-                        router.replace(returnTo);
-                    }
-                }
-            }}
-        >
-            <DialogContent className={cn(
-                "flex flex-col p-0 bg-[#fbfcff] dark:bg-slate-950 overflow-hidden border-none",
-                isFullScreen ? "max-w-[100vw] max-h-[100vh] h-screen w-screen rounded-none" : "max-w-[98vw] max-h-[96vh] h-[96vh] w-[98vw] rounded-[32px]"
-            )}>
-                <DialogHeader className="px-6 py-2.5 bg-white dark:bg-slate-900 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-4 shrink-0 z-50 shadow-sm flex-row space-y-0 text-slate-900 dark:text-slate-100">
+        <div className="absolute inset-0 z-30 flex flex-col p-0 bg-[#fbfcff] dark:bg-slate-950 overflow-hidden">
+                <div className="px-6 py-2.5 bg-white dark:bg-slate-900 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-4 shrink-0 z-40 shadow-sm flex-row text-slate-900 dark:text-slate-100">
                     <div className="flex items-center gap-3 shrink-0">
                         {returnTo && (
                             <Button 
@@ -1445,7 +1433,7 @@ export function SOWDialog({
                         </TooltipProvider>
                         <div className="h-9 w-9 rounded-xl bg-blue-600 flex items-center justify-center shadow-lg"><ShieldCheck className="h-5 w-5 text-white" /></div>
                         <div className="flex flex-col">
-                            <DialogTitle className="text-sm font-black leading-tight text-slate-900 dark:text-slate-100">
+                            <h2 className="text-sm font-black leading-tight text-slate-900 dark:text-slate-100">
                                 {availableStructures && availableStructures.length > 1 ? (
                                     <Select value={`${structure.type}-${structure.id}`} onValueChange={(v) => {
                                         const [type, id] = v.split("-");
@@ -1456,8 +1444,8 @@ export function SOWDialog({
                                         <SelectContent align="start" className="font-bold">{availableStructures.map(s => <SelectItem key={`${s.type}-${s.id}`} value={`${s.type}-${s.id}`}>{s.title}</SelectItem>)}</SelectContent>
                                     </Select>
                                 ) : structure.title}
-                            </DialogTitle>
-                            <DialogDescription className="text-[9px] font-black text-slate-400 uppercase tracking-widest">{jobpackTitle || "OFFSHORE SCOPE"}</DialogDescription>
+                            </h2>
+                            <p className="text-[9px] font-black text-slate-400 uppercase tracking-widest">{jobpackTitle || "OFFSHORE SCOPE"}</p>
                         </div>
                     </div>
 
@@ -1559,7 +1547,7 @@ export function SOWDialog({
                             <X className="h-5 w-5" />
                         </Button>
                     </div>
-                </DialogHeader>
+                </div>
 
                 <div className="flex-1 flex overflow-hidden relative">
                     {/* LEFT FILTERS */}
@@ -2723,8 +2711,7 @@ export function SOWDialog({
                         </Button>
                     </div>
                 </div>
-            </DialogContent>
-        </Dialog>
+        </div>
 
         {/* Copy Scope Dialog */}
         <Dialog open={copyDialogOpen} onOpenChange={setCopyDialogOpen}>

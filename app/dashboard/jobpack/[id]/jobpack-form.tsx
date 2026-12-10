@@ -660,7 +660,8 @@ export default function JobpackForm({ id: propId }: { id?: string }) {
   }
 
   return (
-    <div className="flex-1 w-full flex flex-col overflow-y-auto overflow-x-hidden custom-scrollbar bg-slate-50/30 dark:bg-transparent animate-in fade-in duration-700">
+    <div className="relative flex-1 w-full flex flex-col overflow-hidden">
+      <div className="flex-1 w-full flex flex-col overflow-y-auto overflow-x-hidden custom-scrollbar bg-slate-50/30 dark:bg-transparent animate-in fade-in duration-700">
       <div className="max-w-[1600px] mx-auto w-full p-8 space-y-8">
         {/* Header */}
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-6 pb-2">
@@ -1501,6 +1502,7 @@ export default function JobpackForm({ id: propId }: { id?: string }) {
         />
       )}
 
+      </div>
     </div>
   );
 }
