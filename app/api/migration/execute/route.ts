@@ -6834,6 +6834,33 @@ export async function POST(request: NextRequest) {
               inspectionDataObj.cleaning_pressure_unit = isImperial ? 'psi' : 'bar';
             }
 
+            // 2k. Perform Diving Flooded Member Inspection (FLOOD) Mapping
+            if (typCode.toUpperCase() === 'FLOOD') {
+              const isTrueOrYes = (val: any): boolean => {
+                if (val === true || val === 1) return true;
+                if (val === false || val === 0 || val === null || val === undefined) return false;
+                const s = String(val).trim().toLowerCase();
+                return s === 'true' || s === 'yes' || s === 'y' || s === '1';
+              };
+              const isFalseOrNo = (val: any): boolean => {
+                if (val === false || val === 0) return true;
+                if (val === true || val === 1 || val === null || val === undefined) return false;
+                const s = String(val).trim().toLowerCase();
+                return s === 'false' || s === 'no' || s === 'n' || s === '0';
+              };
+
+              const floodedRaw = combinedData.FLOODED ?? combinedData.flooded;
+              const groutedRaw = combinedData.GROUTED ?? combinedData.grouted ?? combinedData.GROUT ?? combinedData.grout;
+
+              if (isTrueOrYes(floodedRaw)) {
+                inspectionDataObj.member_status = 'Flooded';
+              } else if (isTrueOrYes(groutedRaw)) {
+                inspectionDataObj.member_status = 'Grouted';
+              } else if (isFalseOrNo(floodedRaw) && isFalseOrNo(groutedRaw)) {
+                inspectionDataObj.member_status = 'Dry';
+              }
+            }
+
             // 2i. Perform Selected Anode Inspection (PL_AN) Mapping
             if (typCode.toUpperCase() === 'PL_AN') {
               const toNegativeStr = (val: any) => {

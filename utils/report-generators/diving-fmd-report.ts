@@ -111,7 +111,7 @@ export const generateDivingFMDReport = async (
             startY: startY,
             margin: { left: margin, right: margin, top: margin + headerH + 6, bottom: 20 },
             head: [
-                ['No.', 'QID', 'Elevation (m)', 'Dive No.', 'Flooded', 'Grouted', 'Findings']
+                ['No.', 'QID', 'Elevation (m)', 'Dive No.', 'Member Status', 'Findings']
             ],
             body: sortedRecords.map((r, idx) => {
                 const itemNo = idx + 1;
@@ -126,13 +126,22 @@ export const generateDivingFMDReport = async (
 
                 const data = r.inspection_data || {};
 
-                // Flooded status resolution
-                const isFlooded = data.flooded === true || data.flooded === 'true' || data.flooded === 'Yes' || data.is_flooded === true || data.member_status?.toLowerCase().includes('flooded');
-                const floodedStr = data.flooded !== undefined ? (isFlooded ? 'Yes' : 'No') : (data.member_status || 'N/A');
+                // Member Status resolution (supports member_status and legacy flooded/grout booleans)
+                const isFlooded = data.flooded === true || data.flooded === 'true' || String(data.flooded || '').toLowerCase() === 'yes' || data.is_flooded === true;
+                const isGrouted = data.grout === true || data.grout === 'true' || String(data.grout || '').toLowerCase() === 'yes' || data.grouted === true || data.grouted === 'true' || String(data.grouted || '').toLowerCase() === 'yes';
 
-                // Grouted status resolution
-                const isGrouted = data.grout === true || data.grout === 'true' || data.grout === 'Yes' || data.grouted === true || data.grouted === 'Yes';
-                const groutedStr = data.grout !== undefined || data.grouted !== undefined ? (isGrouted ? 'Yes' : 'No') : 'N/A';
+                let memberStatusStr = data.member_status ? String(data.member_status).trim() : '';
+                if (!memberStatusStr) {
+                    if (isFlooded) {
+                        memberStatusStr = 'Flooded';
+                    } else if (isGrouted) {
+                        memberStatusStr = 'Grouted';
+                    } else if (data.flooded !== undefined || data.grout !== undefined || data.grouted !== undefined) {
+                        memberStatusStr = 'Dry';
+                    } else {
+                        memberStatusStr = 'N/A';
+                    }
+                }
 
                 // Anomaly & Rectified details
                 const linkedAnom = r.insp_anomalies && r.insp_anomalies.length > 0 ? r.insp_anomalies[0] : null;
@@ -149,8 +158,7 @@ export const generateDivingFMDReport = async (
                     qid,
                     elevVal,
                     diveNo,
-                    floodedStr,
-                    groutedStr,
+                    memberStatusStr,
                     findings
                 ];
             }),
@@ -183,9 +191,8 @@ export const generateDivingFMDReport = async (
                 1: { cellWidth: 28, fontStyle: 'bold', halign: 'left' },
                 2: { cellWidth: 22, halign: 'center' },
                 3: { cellWidth: 22, halign: 'center' },
-                4: { cellWidth: 18, halign: 'center', fontStyle: 'bold' },
-                5: { cellWidth: 18, halign: 'center', fontStyle: 'bold' },
-                6: { cellWidth: 'auto', halign: 'left' }
+                4: { cellWidth: 28, halign: 'center', fontStyle: 'bold' },
+                5: { cellWidth: 'auto', halign: 'left' }
             },
             didDrawPage: (data) => {
                 if (data.pageNumber > 1) drawHeader(doc);

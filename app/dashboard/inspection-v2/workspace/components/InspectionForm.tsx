@@ -2205,10 +2205,10 @@ export const InspectionForm: React.FC<InspectionFormProps> = ({
                                                 </div>
                                             </div>
 
-                                            {/* Card 4: Entered UT Status & Loss % */}
+                                            {/* Card 4: Calculated UT Status & Loss % */}
                                             <div className={`flex flex-col gap-1 p-2 rounded-lg ${utStatusInfo ? utStatusInfo.bgCard : 'bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800'} shadow-2xs transition-all`}>
                                                 <label className="text-[9px] font-extrabold uppercase flex items-center justify-between text-slate-600 dark:text-slate-400">
-                                                    <span>Entered UT Status</span>
+                                                    <span>Calculated UT Status</span>
                                                     {utStatusInfo && <span className={`px-1.5 py-0.2 text-[8px] rounded font-black uppercase shadow-2xs ${utStatusInfo.badgeColor}`}>{utStatusInfo.status}</span>}
                                                 </label>
                                                 <div className="flex items-center justify-between h-8 px-2 rounded-md bg-white/80 dark:bg-slate-900/80 border border-slate-200/60 dark:border-slate-800">
