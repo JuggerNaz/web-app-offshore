@@ -1,90 +1,123 @@
 "use client";
 
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect, useRef, useMemo } from "react";
 import { createClient } from "@/utils/supabase/client";
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { Loader2, ImageIcon, AlertCircle, Plus, FileVideo, ArrowUpDown, Filter } from "lucide-react";
+import { Loader2, ImageIcon, Plus, FileVideo, ArrowUpDown, Search, CheckCircle2 } from "lucide-react";
 import { toast } from "sonner";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { formatInspectionTypeName } from "@/utils/inspection-utils";
+import { cn } from "@/lib/utils";
+import { QaqcSectionProps } from "../qaqc-types";
+import { QaqcSectionShell } from "../components/QaqcSectionShell";
+import { SortableTableHead, SortState, toggleSortState } from "../components/SortableTableHead";
+import { InspectionModeBadge } from "../components/InspectionModeBadge";
 
-interface AttachmentProps {
-  jobpackId: string;
-  structureId: string;
-  sowId: string;
-  reportNo: string;
-}
-
-export default function AttachmentSection({ jobpackId, structureId, sowId, reportNo }: AttachmentProps) {
+export default function AttachmentSection({
+  jobpackId,
+  structureId,
+  sowId,
+  reportNo,
+  onCountChange,
+}: QaqcSectionProps) {
   const [loading, setLoading] = useState(false);
-  const [records, setRecords] = useState<any[]>([]);
-  const [sortConfig, setSortConfig] = useState<{ key: string; direction: 'asc' | 'desc' } | null>({
-    key: 'anomaly_ref_no',
-    direction: 'asc'
+  const [searchTerm, setSearchTerm] = useState("");
+  const [mediaFilter, setMediaFilter] = useState<"ALL" | "IMAGE" | "VIDEO">("ALL");
+  const [sortConfig, setSortConfig] = useState<SortState<string>>({
+    key: "anomaly_ref_no",
+    direction: "asc",
   });
   const REQUIRED_CODES = ["BB", "FD", "BL", "CL", "CG", "CU", "SG", "CF", "FV", "WP", "RG", "GP"];
   const supabase = createClient();
-
-  useEffect(() => {
-    if (sowId) {
-      fetchMissingAttachments();
-    }
-  }, [sowId, reportNo]);
-
-  const requestSort = (key: string) => {
-    let direction: 'asc' | 'desc' = 'asc';
-    if (sortConfig && sortConfig.key === key && sortConfig.direction === 'asc') {
-      direction = 'desc';
-    }
-    setSortConfig({ key, direction });
-  };
-
-  const sortData = (data: any[]) => {
-    if (!sortConfig) return data;
-
-    return [...data].sort((a, b) => {
-      let valA: any;
-      let valB: any;
-
-      if (sortConfig.key === 'anomaly_ref_no') {
-        valA = a.anomaly_ref_no || "";
-        valB = b.anomaly_ref_no || "";
-      } else if (sortConfig.key === 'q_id') {
-        valA = a.component?.q_id || `REC #${a.insp_id}`;
-        valB = b.component?.q_id || `REC #${b.insp_id}`;
-      } else if (sortConfig.key === 'findings') {
-        valA = a.insp_records?.inspection_data?.findings || a.insp_records?.inspection_data?.finding || a.inspection_data?.findings || a.inspection_data?.finding || a.inspection_data?.observation || "";
-        valB = b.insp_records?.inspection_data?.findings || b.insp_records?.inspection_data?.finding || b.inspection_data?.findings || b.inspection_data?.finding || b.inspection_data?.observation || "";
-      } else {
-        valA = a[sortConfig.key];
-        valB = b[sortConfig.key];
-      }
-
-      // Natural Sort for string comparison
-      if (typeof valA === 'string' && typeof valB === 'string') {
-        return sortConfig.direction === 'asc' 
-          ? valA.localeCompare(valB, undefined, { numeric: true, sensitivity: 'base' })
-          : valB.localeCompare(valA, undefined, { numeric: true, sensitivity: 'base' });
-      }
-
-      if (valA < valB) return sortConfig.direction === 'asc' ? -1 : 1;
-      if (valA > valB) return sortConfig.direction === 'asc' ? 1 : -1;
-      return 0;
-    });
-  };
 
   const [anomalyRecords, setAnomalyRecords] = useState<any[]>([]);
   const [findingRecords, setFindingRecords] = useState<any[]>([]);
   const [otherRecords, setOtherRecords] = useState<any[]>([]);
 
+  useEffect(() => {
+    if (sowId) {
+      fetchMissingAttachments();
+    }
+  }, [sowId, reportNo, jobpackId, structureId]);
+
+  const requestSort = (key: string) => {
+    setSortConfig((prev) => toggleSortState(prev, key));
+  };
+
+  const sortAndFilterData = (data: any[]) => {
+    const q = searchTerm.trim().toLowerCase();
+    const filtered = data.filter((a) => {
+      if (mediaFilter === "IMAGE" && !a.missingImage) return false;
+      if (mediaFilter === "VIDEO" && !a.missingVideo) return false;
+      if (!q) return true;
+      const ref = (a.anomaly_ref_no || "").toLowerCase();
+      const qid = (a.component?.q_id || a.insp_records?.component?.q_id || `REC #${a.insp_id}`).toLowerCase();
+      const findings = (
+        a.insp_records?.inspection_data?.findings ||
+        a.insp_records?.inspection_data?.finding ||
+        a.inspection_data?.findings ||
+        a.inspection_data?.finding ||
+        a.inspection_data?.observation ||
+        a.defect_description ||
+        ""
+      ).toLowerCase();
+      return ref.includes(q) || qid.includes(q) || findings.includes(q);
+    });
+
+    if (!sortConfig) return filtered;
+
+    return [...filtered].sort((a, b) => {
+      let valA: any;
+      let valB: any;
+
+      if (sortConfig.key === "anomaly_ref_no") {
+        valA = a.anomaly_ref_no || "";
+        valB = b.anomaly_ref_no || "";
+      } else if (sortConfig.key === "q_id") {
+        valA = a.component?.q_id || `REC #${a.insp_id}`;
+        valB = b.component?.q_id || `REC #${b.insp_id}`;
+      } else if (sortConfig.key === "missing") {
+        valA = `${a.missingImage ? "1" : "0"}_${a.missingVideo ? "1" : "0"}`;
+        valB = `${b.missingImage ? "1" : "0"}_${b.missingVideo ? "1" : "0"}`;
+      } else if (sortConfig.key === "findings") {
+        valA =
+          a.insp_records?.inspection_data?.findings ||
+          a.insp_records?.inspection_data?.finding ||
+          a.inspection_data?.findings ||
+          a.inspection_data?.finding ||
+          a.inspection_data?.observation ||
+          "";
+        valB =
+          b.insp_records?.inspection_data?.findings ||
+          b.insp_records?.inspection_data?.finding ||
+          b.inspection_data?.findings ||
+          b.inspection_data?.finding ||
+          b.inspection_data?.observation ||
+          "";
+      } else {
+        valA = a[sortConfig.key];
+        valB = b[sortConfig.key];
+      }
+
+      if (typeof valA === "string" && typeof valB === "string") {
+        return sortConfig.direction === "asc"
+          ? valA.localeCompare(valB, undefined, { numeric: true, sensitivity: "base" })
+          : valB.localeCompare(valA, undefined, { numeric: true, sensitivity: "base" });
+      }
+
+      if (valA < valB) return sortConfig.direction === "asc" ? -1 : 1;
+      if (valA > valB) return sortConfig.direction === "asc" ? 1 : -1;
+      return 0;
+    });
+  };
+
   const fetchMissingAttachments = async () => {
     setLoading(true);
     try {
-      // 1. Get all anomalies/findings for this specific Jobpack, Structure, and Report No
       const { data: allAnomalies, error: aError } = await supabase
         .from("insp_anomalies")
         .select(`
@@ -99,6 +132,8 @@ export default function AttachmentSection({ jobpackId, structureId, sowId, repor
             structure_id,
             sow_report_no,
             insp_id,
+            rov_job_id,
+            dive_job_id,
             inspection_data,
             component:component_id (q_id, code)
           )
@@ -109,11 +144,12 @@ export default function AttachmentSection({ jobpackId, structureId, sowId, repor
 
       if (aError) throw aError;
 
-      // 2. Get all COMPLETED inspection records (to find "Other")
       const { data: allInspRecords } = await supabase
         .from("insp_records")
         .select(`
           insp_id,
+          rov_job_id,
+          dive_job_id,
           inspection_data,
           inspection_type:inspection_type_id (name, code),
           component:component_id (q_id, code)
@@ -123,13 +159,14 @@ export default function AttachmentSection({ jobpackId, structureId, sowId, repor
         .eq("sow_report_no", reportNo)
         .eq("status", "COMPLETED");
 
-      // 3. Get all attachment references
-      const anomalyIds = (allAnomalies || []).map(a => a.anomaly_id).filter(Boolean);
-      const inspectionIds = Array.from(new Set([
-        ...(allAnomalies || []).map(a => a.inspection_id).filter(Boolean),
-        ...(allInspRecords || []).map(r => r.insp_id).filter(Boolean)
-      ]));
-      
+      const anomalyIds = (allAnomalies || []).map((a) => a.anomaly_id).filter(Boolean);
+      const inspectionIds = Array.from(
+        new Set([
+          ...(allAnomalies || []).map((a) => a.inspection_id).filter(Boolean),
+          ...(allInspRecords || []).map((r) => r.insp_id).filter(Boolean),
+        ])
+      );
+
       const filterParts: string[] = [];
       if (anomalyIds.length > 0) {
         filterParts.push(`and(source_type.ilike.anomaly,source_id.in.(${anomalyIds.join(",")}))`);
@@ -148,21 +185,20 @@ export default function AttachmentSection({ jobpackId, structureId, sowId, repor
         attachments = data || [];
       }
 
-      // 4. Analyze function
       const analyzeRecord = (rec: any, isAnomaly: boolean = true) => {
         const aId = isAnomaly ? String(rec.anomaly_id) : null;
         const iId = String(rec.inspection_id || rec.insp_id);
-        
-        const recAtts = attachments.filter(att => {
+
+        const recAtts = attachments.filter((att) => {
           const type = att.source_type?.toUpperCase();
           const sid = String(att.source_id);
-          const isAnom = isAnomaly && type === 'ANOMALY' && sid === aId;
-          const isInsp = type === 'INSPECTION' && sid === iId;
+          const isAnom = isAnomaly && type === "ANOMALY" && sid === aId;
+          const isInsp = type === "INSPECTION" && sid === iId;
           return isAnom || isInsp;
         });
-        
+
         const checkMedia = (regex: RegExp, mimePrefix: string) => {
-          return recAtts.some(att => {
+          return recAtts.some((att) => {
             const meta = att.meta as any;
             const type = (meta?.file_type || meta?.type || meta?.mime || "").toLowerCase();
             const name = (att.name || "").toLowerCase();
@@ -179,21 +215,20 @@ export default function AttachmentSection({ jobpackId, structureId, sowId, repor
           return {
             ...rec,
             missingImage: !hasImage,
-            missingVideo: !hasVideo
+            missingVideo: !hasVideo,
           };
         }
         return null;
       };
 
-      // Categorize
       const anomalies: any[] = [];
       const findings: any[] = [];
       const others: any[] = [];
 
-      allAnomalies?.forEach(a => {
+      allAnomalies?.forEach((a) => {
         const analyzed = analyzeRecord(a, true);
         if (analyzed) {
-          if (a.record_category?.toUpperCase() === 'FINDING') {
+          if (a.record_category?.toUpperCase() === "FINDING") {
             findings.push(analyzed);
           } else {
             anomalies.push(analyzed);
@@ -201,9 +236,8 @@ export default function AttachmentSection({ jobpackId, structureId, sowId, repor
         }
       });
 
-      // Filter for Other (completed inspections without an anomaly entry)
-      const anomalyInspIds = new Set(allAnomalies?.map(a => a.inspection_id).filter(Boolean));
-      allInspRecords?.forEach(r => {
+      const anomalyInspIds = new Set(allAnomalies?.map((a) => a.inspection_id).filter(Boolean));
+      allInspRecords?.forEach((r) => {
         const compCode = (r as any).component?.code;
         if (compCode && REQUIRED_CODES.includes(compCode) && !anomalyInspIds.has(r.insp_id)) {
           const analyzed = analyzeRecord(r, false);
@@ -214,7 +248,7 @@ export default function AttachmentSection({ jobpackId, structureId, sowId, repor
       setAnomalyRecords(anomalies);
       setFindingRecords(findings);
       setOtherRecords(others);
-      setRecords([...anomalies, ...findings, ...others]);
+      onCountChange?.("attachments", anomalies.length + findings.length + others.length);
     } catch (err) {
       console.error("QAQC Attachment Error:", err);
       toast.error("Failed to check for missing attachments");
@@ -223,7 +257,7 @@ export default function AttachmentSection({ jobpackId, structureId, sowId, repor
     }
   };
 
-  const [uploading, setUploading] = useState<string | null>(null); // anomaly_id
+  const [uploading, setUploading] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [selectedAnomaly, setSelectedAnomaly] = useState<any>(null);
 
@@ -231,7 +265,6 @@ export default function AttachmentSection({ jobpackId, structureId, sowId, repor
     const file = e.target.files?.[0];
     if (!file || !selectedAnomaly) return;
 
-    // Determine the actual record ID and type
     const recordId = selectedAnomaly.anomaly_id || selectedAnomaly.insp_id;
     const sourceType = selectedAnomaly.anomaly_id ? "anomaly" : "inspection";
 
@@ -256,7 +289,7 @@ export default function AttachmentSection({ jobpackId, structureId, sowId, repor
       }
 
       toast.success("Attachment uploaded successfully");
-      fetchMissingAttachments(); // Refresh the list
+      fetchMissingAttachments();
     } catch (error: any) {
       console.error("Upload error:", error);
       toast.error(error.message || "Failed to upload attachment");
@@ -272,185 +305,292 @@ export default function AttachmentSection({ jobpackId, structureId, sowId, repor
     fileInputRef.current?.click();
   };
 
-  if (loading) {
-    return (
-      <div className="flex items-center justify-center py-12">
-        <Loader2 className="h-8 w-8 animate-spin text-blue-600" />
-      </div>
-    );
-  }
+  const filteredAnomalies = useMemo(
+    () => sortAndFilterData(anomalyRecords),
+    [anomalyRecords, searchTerm, mediaFilter, sortConfig]
+  );
+  const filteredFindings = useMemo(
+    () => sortAndFilterData(findingRecords),
+    [findingRecords, searchTerm, mediaFilter, sortConfig]
+  );
+  const filteredOthers = useMemo(
+    () => sortAndFilterData(otherRecords),
+    [otherRecords, searchTerm, mediaFilter, sortConfig]
+  );
+
+  const totalMissing = useMemo(
+    () => anomalyRecords.length + findingRecords.length + otherRecords.length,
+    [anomalyRecords.length, findingRecords.length, otherRecords.length]
+  );
+  const filteredTotal = filteredAnomalies.length + filteredFindings.length + filteredOthers.length;
 
   return (
-    <div className="space-y-4">
-      <Card className="border-slate-200 dark:border-slate-800 bg-white/50 dark:bg-slate-900/50 backdrop-blur-sm shadow-sm">
-        <CardHeader className="pb-3">
-          <div className="flex items-center justify-between">
-            <div>
-              <CardTitle className="text-xl font-bold flex items-center gap-2">
-                <ImageIcon className="h-5 w-5 text-purple-600" />
-                Missing Attachments
-              </CardTitle>
-              <CardDescription>
-                Auditing missing media for all Anomalies/Findings, and specific appurtenances (BB, FD, BL, CL, CG, CU, SG, CF, FV, WP, RG, GP) for Other Records.
-              </CardDescription>
+    <QaqcSectionShell
+      title="Missing Attachments"
+      description="Auditing missing photo/video media for all Anomalies/Findings, and specific appurtenances (BB, FD, BL, CL, CG, CU, SG, CF, FV, WP, RG, GP) for Other Records."
+      icon={<ImageIcon className="h-4 w-4 text-purple-600 dark:text-purple-400" />}
+      badgeText={`${totalMissing} Missing Media`}
+      badgeTone="purple"
+      filteredCount={filteredTotal}
+      totalCount={totalMissing}
+      loading={loading}
+      loadingText="Auditing photo and video attachments..."
+      isEmpty={totalMissing === 0}
+      emptyTitle="All Attachments Present"
+      emptyDescription="Every anomaly, finding, and required appurtenance has both image and video media."
+      headerActions={
+        <div className="flex flex-wrap gap-1.5">
+          <Badge variant="outline" className="bg-rose-50 dark:bg-rose-950/50 text-rose-600 dark:text-rose-300 border-rose-200 dark:border-rose-800 text-[11px]">
+            {anomalyRecords.length} Anomalies
+          </Badge>
+          <Badge variant="outline" className="bg-amber-50 dark:bg-amber-950/50 text-amber-600 dark:text-amber-300 border-amber-200 dark:border-amber-800 text-[11px]">
+            {findingRecords.length} Findings
+          </Badge>
+          <Badge variant="outline" className="bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 text-[11px]">
+            {otherRecords.length} Other
+          </Badge>
+        </div>
+      }
+      toolbar={
+        totalMissing > 0 ? (
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+            <div className="relative flex-1 max-w-sm">
+              <Search className="absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-400" />
+              <Input
+                placeholder="Search reference, QID, or findings..."
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+                className="pl-8 h-8.5 text-xs rounded-xl bg-white dark:bg-slate-950 border-slate-200 dark:border-slate-800"
+              />
             </div>
-            <div className="flex gap-2">
-              <Badge variant="outline" className="bg-red-50 text-red-600 border-red-200">{anomalyRecords.length} Anomalies</Badge>
-              <Badge variant="outline" className="bg-amber-50 text-amber-600 border-amber-200">{findingRecords.length} Findings</Badge>
-              <Badge variant="outline" className="bg-slate-50 text-slate-600 border-slate-200">{otherRecords.length} Other</Badge>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {([
+                { id: "ALL", label: "All Missing" },
+                { id: "IMAGE", label: "Image Missing" },
+                { id: "VIDEO", label: "Video Missing" },
+              ] as const).map((tab) => (
+                <Button
+                  key={tab.id}
+                  variant={mediaFilter === tab.id ? "default" : "outline"}
+                  size="sm"
+                  onClick={() => setMediaFilter(tab.id)}
+                  className={cn(
+                    "h-7.5 px-2.5 rounded-lg text-xs font-semibold",
+                    mediaFilter === tab.id
+                      ? "bg-purple-600 hover:bg-purple-700 text-white"
+                      : "bg-white dark:bg-slate-950 border-slate-200 dark:border-slate-800"
+                  )}
+                >
+                  {tab.label}
+                </Button>
+              ))}
             </div>
           </div>
-        </CardHeader>
-        <CardContent>
-          <input type="file" ref={fileInputRef} style={{ display: 'none' }} onChange={handleFileChange} accept="image/*,video/*" />
-          
-          <Tabs defaultValue="anomalies" className="w-full">
-            <TabsList className="grid w-full grid-cols-3 mb-4 h-11 p-1 bg-slate-100/50 dark:bg-slate-800/50">
-              <TabsTrigger value="anomalies" className="font-bold data-[state=active]:bg-white data-[state=active]:text-purple-600 data-[state=active]:shadow-sm">
-                Anomalies ({anomalyRecords.length})
-              </TabsTrigger>
-              <TabsTrigger value="findings" className="font-bold data-[state=active]:bg-white data-[state=active]:text-amber-600 data-[state=active]:shadow-sm">
-                Findings ({findingRecords.length})
-              </TabsTrigger>
-              <TabsTrigger value="other" className="font-bold data-[state=active]:bg-white data-[state=active]:text-slate-600 data-[state=active]:shadow-sm">
-                Other Records ({otherRecords.length})
-              </TabsTrigger>
-            </TabsList>
+        ) : undefined
+      }
+    >
+      <input type="file" ref={fileInputRef} style={{ display: "none" }} onChange={handleFileChange} accept="image/*,video/*" />
 
-            <TabsContent value="anomalies">
-              <MissingRecordsTable 
-                records={sortData(anomalyRecords)} 
-                uploading={uploading} 
-                triggerUpload={triggerUpload} 
-                requestSort={requestSort}
-                type="anomaly"
-              />
-            </TabsContent>
+      <div className="p-4 sm:p-5">
+        <Tabs defaultValue="anomalies" className="w-full">
+          <TabsList className="grid w-full grid-cols-3 mb-4 h-10 p-1 bg-slate-100 dark:bg-slate-800/80 rounded-xl">
+            <TabsTrigger
+              value="anomalies"
+              className="rounded-lg text-xs font-bold data-[state=active]:bg-white dark:data-[state=active]:bg-slate-900 data-[state=active]:text-purple-600 dark:data-[state=active]:text-purple-400 data-[state=active]:shadow-xs"
+            >
+              Anomalies ({filteredAnomalies.length !== anomalyRecords.length ? `${filteredAnomalies.length} / ${anomalyRecords.length}` : anomalyRecords.length})
+            </TabsTrigger>
+            <TabsTrigger
+              value="findings"
+              className="rounded-lg text-xs font-bold data-[state=active]:bg-white dark:data-[state=active]:bg-slate-900 data-[state=active]:text-amber-600 dark:data-[state=active]:text-amber-400 data-[state=active]:shadow-xs"
+            >
+              Findings ({filteredFindings.length !== findingRecords.length ? `${filteredFindings.length} / ${findingRecords.length}` : findingRecords.length})
+            </TabsTrigger>
+            <TabsTrigger
+              value="other"
+              className="rounded-lg text-xs font-bold data-[state=active]:bg-white dark:data-[state=active]:bg-slate-900 data-[state=active]:text-slate-800 dark:data-[state=active]:text-slate-100 data-[state=active]:shadow-xs"
+            >
+              Other Records ({filteredOthers.length !== otherRecords.length ? `${filteredOthers.length} / ${otherRecords.length}` : otherRecords.length})
+            </TabsTrigger>
+          </TabsList>
 
-            <TabsContent value="findings">
-              <MissingRecordsTable 
-                records={sortData(findingRecords)} 
-                uploading={uploading} 
-                triggerUpload={triggerUpload} 
-                requestSort={requestSort}
-                type="finding"
-              />
-            </TabsContent>
+          <TabsContent value="anomalies">
+            <MissingRecordsTable
+              records={filteredAnomalies}
+              uploading={uploading}
+              triggerUpload={triggerUpload}
+              requestSort={requestSort}
+              sortConfig={sortConfig}
+              type="anomaly"
+            />
+          </TabsContent>
 
-            <TabsContent value="other">
-              <MissingRecordsTable 
-                records={sortData(otherRecords)} 
-                uploading={uploading} 
-                triggerUpload={triggerUpload} 
-                requestSort={requestSort}
-                type="other"
-              />
-            </TabsContent>
-          </Tabs>
-        </CardContent>
-      </Card>
-    </div>
+          <TabsContent value="findings">
+            <MissingRecordsTable
+              records={filteredFindings}
+              uploading={uploading}
+              triggerUpload={triggerUpload}
+              requestSort={requestSort}
+              sortConfig={sortConfig}
+              type="finding"
+            />
+          </TabsContent>
+
+          <TabsContent value="other">
+            <MissingRecordsTable
+              records={filteredOthers}
+              uploading={uploading}
+              triggerUpload={triggerUpload}
+              requestSort={requestSort}
+              sortConfig={sortConfig}
+              type="other"
+            />
+          </TabsContent>
+        </Tabs>
+      </div>
+    </QaqcSectionShell>
   );
 }
 
-function MissingRecordsTable({ records, uploading, triggerUpload, requestSort, type }: any) {
+function MissingRecordsTable({ records, uploading, triggerUpload, requestSort, sortConfig, type }: any) {
   if (records.length === 0) {
     return (
-      <div className="flex flex-col items-center justify-center py-12 text-center border-2 border-dashed rounded-xl bg-slate-50/50">
-        <div className="p-3 bg-green-100 dark:bg-green-900/20 rounded-full mb-3">
-          <AlertCircle className="h-6 w-6 text-green-600" />
+      <div className="flex flex-col items-center justify-center py-12 text-center border-2 border-dashed border-slate-200 dark:border-slate-800 rounded-xl bg-slate-50/50 dark:bg-slate-950/30">
+        <div className="p-3 bg-emerald-100 dark:bg-emerald-950/60 rounded-full mb-3">
+          <CheckCircle2 className="h-6 w-6 text-emerald-600 dark:text-emerald-400" />
         </div>
-        <h3 className="font-semibold text-slate-900 dark:text-white">All Clear!</h3>
-        <p className="text-sm text-slate-500 dark:text-slate-400">No missing attachments in this category.</p>
+        <h3 className="font-semibold text-sm text-slate-900 dark:text-white">All Clear!</h3>
+        <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">No missing attachments in this category.</p>
       </div>
     );
   }
 
   return (
-    <div className="border rounded-lg overflow-hidden">
-      <ScrollArea className="h-[550px]">
+    <div className="border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden bg-white dark:bg-slate-950/40">
+      <ScrollArea className="h-[480px]">
         <Table>
-          <TableHeader className="sticky top-0 z-10 bg-slate-50 dark:bg-slate-800 shadow-sm">
+          <TableHeader className="sticky top-0 z-10 bg-slate-50 dark:bg-slate-800/80 shadow-xs">
             <TableRow>
-              <TableHead className="cursor-pointer hover:bg-slate-100 transition-colors" onClick={() => requestSort(type === 'other' ? 'q_id' : 'anomaly_ref_no')}>
-                <div className="flex items-center gap-2">
-                  {type === 'other' ? 'Component QID' : 'Reference'}
-                  <ArrowUpDown className="h-3 w-3" />
-                </div>
-              </TableHead>
-              <TableHead className="cursor-pointer hover:bg-slate-100 transition-colors" onClick={() => requestSort('findings')}>
-                <div className="flex items-center gap-2">
-                  {type === 'other' ? 'Inspection Findings' : 'Details'}
-                  <ArrowUpDown className="h-3 w-3" />
-                </div>
-              </TableHead>
-              <TableHead>Status / Missing</TableHead>
-              <TableHead className="text-right">Action</TableHead>
+              <SortableTableHead
+                label={type === "other" ? "Component QID" : "Reference"}
+                sortKey={type === "other" ? "q_id" : "anomaly_ref_no"}
+                sortConfig={sortConfig}
+                onSort={requestSort}
+              />
+              <SortableTableHead
+                label={type === "other" ? "Inspection Findings" : "Details"}
+                sortKey="findings"
+                sortConfig={sortConfig}
+                onSort={requestSort}
+              />
+              <SortableTableHead
+                label="Status / Missing"
+                sortKey="missing"
+                sortConfig={sortConfig}
+                onSort={requestSort}
+              />
+              <TableHead className="text-xs font-bold text-right">Action</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
             {records.map((rec: any) => {
-              const findings = rec.insp_records?.inspection_data?.findings || 
-                              rec.inspection_data?.findings || 
-                              rec.inspection_data?.observation || "-";
+              const findings =
+                rec.insp_records?.inspection_data?.findings ||
+                rec.inspection_data?.findings ||
+                rec.inspection_data?.observation ||
+                "-";
 
               return (
-                <TableRow key={rec.anomaly_id || rec.insp_id} className="hover:bg-slate-50/50 dark:hover:bg-slate-800/30">
+                <TableRow key={rec.anomaly_id || rec.insp_id} className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40">
                   <TableCell className="font-medium whitespace-nowrap">
                     <div className="flex flex-col">
-                      <span className={cn("font-bold", type === 'anomaly' ? "text-red-600" : type === 'finding' ? "text-amber-600" : "text-blue-600 font-mono")}>
-                        {type === 'other' ? (rec.component?.q_id || `REC #${rec.insp_id}`) : rec.anomaly_ref_no}
+                      <span
+                        className={cn(
+                          "font-bold text-xs",
+                          type === "anomaly"
+                            ? "text-rose-600 dark:text-rose-400"
+                            : type === "finding"
+                            ? "text-amber-600 dark:text-amber-400"
+                            : "text-blue-600 dark:text-blue-400 font-mono"
+                        )}
+                      >
+                        {type === "other" ? rec.component?.q_id || `REC #${rec.insp_id}` : rec.anomaly_ref_no}
                       </span>
-                      <div className="flex items-center gap-1.5 mt-0.5">
-                        <Badge variant="secondary" className="px-1 py-0 h-3.5 text-[9px] font-black bg-blue-50 text-blue-700 border-blue-200">
+                      <div className="flex items-center gap-1.5 mt-1">
+                        <Badge
+                          variant="secondary"
+                          className="px-1.5 py-0 h-4 text-[9px] font-black bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800"
+                        >
                           {rec.component?.code || rec.insp_records?.component?.code || "N/A"}
                         </Badge>
-                        <span className="text-[10px] text-muted-foreground font-medium uppercase">
+                        <span className="text-[10px] text-slate-500 dark:text-slate-400 font-medium uppercase">
                           QID: {rec.component?.q_id || rec.insp_records?.component?.q_id || "N/A"}
                         </span>
                       </div>
                     </div>
                   </TableCell>
-                  <TableCell className="text-sm">
-                    <div className="flex flex-col gap-1 max-w-[400px]">
+                  <TableCell className="text-xs">
+                    <div className="flex flex-col gap-1 max-w-[380px]">
                       <div className="flex items-center gap-2">
-                        <Badge variant="outline" className="text-[10px] py-0 h-4 bg-slate-100">
+                        <Badge variant="outline" className="text-[10px] py-0 h-4 bg-slate-100 dark:bg-slate-800">
                           {rec.defect_type_code || formatInspectionTypeName(rec.inspection_type?.name) || "N/A"}
                         </Badge>
+                        <InspectionModeBadge
+                          rovJobId={rec.rov_job_id ?? rec.insp_records?.rov_job_id}
+                          diveJobId={rec.dive_job_id ?? rec.insp_records?.dive_job_id}
+                        />
                       </div>
-                      <div className="line-clamp-2 italic text-slate-600">"{findings}"</div>
-                      <div className="text-[11px] text-slate-500 line-clamp-1">{rec.defect_description}</div>
+                      <div className="line-clamp-2 italic text-slate-600 dark:text-slate-300">"{findings}"</div>
+                      {rec.defect_description && (
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400 line-clamp-1">{rec.defect_description}</div>
+                      )}
                     </div>
                   </TableCell>
                   <TableCell>
-                    <div className="flex flex-wrap gap-2">
+                    <div className="flex flex-wrap gap-1.5">
                       {rec.missingImage && (
-                        <Badge variant="destructive" className="bg-red-50 text-red-600 border-red-200 dark:bg-red-900/20 dark:text-red-400 gap-1.5 px-2 font-normal">
+                        <Badge
+                          variant="outline"
+                          className="bg-rose-50 text-rose-600 border-rose-200 dark:bg-rose-950/40 dark:text-rose-300 dark:border-rose-800 gap-1 px-2 text-[11px] font-medium"
+                        >
                           <ImageIcon className="h-3 w-3" /> Image Missing
                         </Badge>
                       )}
                       {rec.missingVideo && (
-                        <Badge variant="destructive" className="bg-amber-50 text-amber-600 border-amber-200 dark:bg-amber-900/20 dark:text-amber-400 gap-1.5 px-2 font-normal">
+                        <Badge
+                          variant="outline"
+                          className="bg-amber-50 text-amber-600 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800 gap-1 px-2 text-[11px] font-medium"
+                        >
                           <FileVideo className="h-3 w-3" /> Video Missing
                         </Badge>
                       )}
                     </div>
                   </TableCell>
                   <TableCell className="text-right">
-                    <div className="flex justify-end gap-2">
+                    <div className="flex justify-end gap-1.5">
                       {uploading === (rec.anomaly_id || rec.insp_id) ? (
-                        <Button disabled variant="outline" size="sm" className="h-8">
+                        <Button disabled variant="outline" size="sm" className="h-7.5 rounded-lg text-xs">
                           <Loader2 className="h-3 w-3 animate-spin mr-1" /> Uploading...
                         </Button>
                       ) : (
                         <>
                           {rec.missingImage && (
-                            <Button variant="outline" size="sm" className="h-8 gap-1.5 border-red-200 hover:bg-red-50" onClick={() => triggerUpload(rec)}>
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              className="h-7.5 px-2.5 gap-1 rounded-lg text-xs font-semibold border-rose-200 dark:border-rose-800 text-rose-600 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/40"
+                              onClick={() => triggerUpload(rec)}
+                            >
                               <Plus className="h-3 w-3" /> Image
                             </Button>
                           )}
                           {rec.missingVideo && (
-                            <Button variant="outline" size="sm" className="h-8 gap-1.5 border-amber-200 hover:bg-amber-50" onClick={() => triggerUpload(rec)}>
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              className="h-7.5 px-2.5 gap-1 rounded-lg text-xs font-semibold border-amber-200 dark:border-amber-800 text-amber-600 dark:text-amber-300 hover:bg-amber-50 dark:hover:bg-amber-950/40"
+                              onClick={() => triggerUpload(rec)}
+                            >
                               <Plus className="h-3 w-3" /> Video
                             </Button>
                           )}
@@ -466,8 +606,4 @@ function MissingRecordsTable({ records, uploading, triggerUpload, requestSort, t
       </ScrollArea>
     </div>
   );
-}
-
-function cn(...inputs: any[]) {
-  return inputs.filter(Boolean).join(" ");
 }

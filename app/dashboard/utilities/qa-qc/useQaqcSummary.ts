@@ -1,0 +1,489 @@
+"use client";
+
+import { useState, useEffect, useCallback } from "react";
+import { createClient } from "@/utils/supabase/client";
+import { analyzeSentence } from "@/utils/qaqc-spell-grammar";
+import { getMissingRequiredFields, isEligibleForRequiredFieldCheck } from "@/utils/qaqc-required-fields";
+import { validateAnomalies } from "@/utils/qaqc-anomaly-validation";
+import { detectDuplicatesAndInconsistencies } from "@/utils/qaqc-duplicate-inconsistent";
+import { validateVideoLogs } from "@/utils/qaqc-video-log";
+import { validateDiveMovements } from "@/utils/qaqc-dive-movements";
+import { QaqcCountsMap, QaqcSectionId } from "./qaqc-types";
+
+const INITIAL_COUNTS: QaqcCountsMap = {
+  spellcheck: null,
+  inventory: null,
+  attachments: null,
+  association: null,
+  cp: null,
+  findings: null,
+  required_fields: null,
+  anomalies: null,
+  duplicates: null,
+  video_logs: null,
+  dive_movements: null,
+  seabed: null,
+};
+
+const REQUIRED_ATTACHMENT_CODES = ["BB", "FD", "BL", "CL", "CG", "CU", "SG", "CF", "FV", "WP", "RG", "GP"];
+const SECONDARY_ASSOC_CODES = ["CL", "SW", "WN", "CG", "CGF", "CD", "CF"];
+const CP_KEYS = ["cp_reading", "cp_rdg", "CP Rdg (mV)", "cp_reading_mv", "cp"];
+
+function getComponentNodes(c: any): { sNode: string; fNode: string } {
+  let sNode = "";
+  let fNode = "";
+  if (c.metadata && typeof c.metadata === "object") {
+    sNode = String(c.metadata.s_node ?? c.metadata.start_node ?? "").trim();
+    fNode = String(c.metadata.f_node ?? c.metadata.end_node ?? "").trim();
+  }
+  if (!sNode && c.s_node) sNode = String(c.s_node).trim();
+  if (!fNode && c.f_node) fNode = String(c.f_node).trim();
+  if ((!sNode || !fNode) && c.id_no) {
+    const match = String(c.id_no).match(/^[A-Za-z]+\/([^-/]+)-([^/]+)/);
+    if (match) {
+      if (!sNode) sNode = match[1].trim();
+      if (!fNode) fNode = match[2].trim();
+    }
+  }
+  return {
+    sNode: sNode.replace(/^0+/, "") || sNode,
+    fNode: fNode.replace(/^0+/, "") || fNode,
+  };
+}
+
+function getComponentElevations(c: any): { elv1: number | null; elv2: number | null; hasElevations: boolean } {
+  let e1 = c.elv_1 ?? c.metadata?.elv_1 ?? c.elevation_1 ?? c.metadata?.elevation_1 ?? c.start_elevation ?? c.metadata?.start_elevation ?? null;
+  let e2 = c.elv_2 ?? c.metadata?.elv_2 ?? c.elevation_2 ?? c.metadata?.elevation_2 ?? c.end_elevation ?? c.metadata?.end_elevation ?? null;
+  if ((e1 === null || e1 === undefined || e1 === "") && c.metadata?.elevation) {
+    const parts = String(c.metadata.elevation).split(/[,-]/);
+    if (parts.length === 2) {
+      e1 = parts[0].trim();
+      e2 = parts[1].trim();
+    }
+  }
+  const num1 = e1 !== null && e1 !== undefined && e1 !== "" && !isNaN(Number(e1)) ? Number(e1) : null;
+  const num2 = e2 !== null && e2 !== undefined && e2 !== "" && !isNaN(Number(e2)) ? Number(e2) : null;
+  return { elv1: num1, elv2: num2, hasElevations: num1 !== null && num2 !== null };
+}
+
+function countInventoryMismatches(platformData: any, activeComps: any[]): number {
+  if (!platformData && activeComps.length === 0) return 0;
+  const getCode = (c: any) => (c.code || "").toUpperCase().trim();
+
+  const conductorsComps = activeComps.filter((c) => getCode(c) === "CD");
+  const internalPilesComps = activeComps.filter((c) => {
+    if (getCode(c) !== "PL") return false;
+    const { sNode, fNode } = getComponentNodes(c);
+    if (sNode && fNode) return sNode === fNode;
+    const ptyp = String(c.metadata?.pile_typ || c.metadata?.pile_type || "").toLowerCase();
+    return ptyp.includes("int") || ptyp.includes("main");
+  });
+  const skirtPilesComps = activeComps.filter((c) => {
+    if (getCode(c) !== "PL") return false;
+    const { sNode, fNode } = getComponentNodes(c);
+    if (sNode && fNode) return sNode !== fNode;
+    const ptyp = String(c.metadata?.pile_typ || c.metadata?.pile_type || "").toLowerCase();
+    return ptyp.includes("skirt") || ptyp.includes("skt");
+  });
+  const explicitSlots = activeComps.filter((c) => ["SL", "CSL", "SLOT"].includes(getCode(c)));
+  const slotComps =
+    explicitSlots.length > 0
+      ? explicitSlots
+      : conductorsComps.filter((c) => c.metadata?.slot || c.metadata?.slot_no || c.metadata?.cslot);
+  const blComps = activeComps.filter((c) => getCode(c) === "BL");
+  const fdComps = activeComps.filter((c) => getCode(c) === "FD");
+  const boatlandingComps = blComps.length > 0 ? blComps : fdComps;
+
+  const risersComps = activeComps.filter((c) => {
+    if (c.associated_comp_id || c.metadata?.associated_comp_id) return false;
+    if (getCode(c) !== "RS") return false;
+    const qid = String(c.q_id || c.qid || "").trim().toUpperCase();
+    if (!qid.startsWith("R")) return false;
+    const text = `${c.q_id || ""} ${c.id_no || ""} ${c.name || ""} ${c.metadata?.description || ""}`.toLowerCase();
+    if (/(terminator|termination|-term|guide|clamp|bracket|supp|support)/.test(text)) return false;
+    const { elv1, elv2, hasElevations } = getComponentElevations(c);
+    if (hasElevations && elv1 !== null && elv2 !== null && elv1 === elv2) return false;
+    return true;
+  });
+
+  const sumpsComps = activeComps.filter((c) => {
+    if (c.associated_comp_id || c.metadata?.associated_comp_id) return false;
+    const code = getCode(c);
+    const qid = String(c.q_id || c.qid || "").trim().toUpperCase();
+    const text = `${c.q_id || ""} ${c.id_no || ""} ${c.name || ""} ${c.metadata?.description || ""}`.toLowerCase();
+    if (/(terminator|termination|-term|guide|clamp|bracket|supp)/.test(text)) return false;
+    const { elv1, elv2, hasElevations } = getComponentElevations(c);
+    if (hasElevations && elv1 !== null && elv2 !== null && elv1 === elv2) return false;
+    if (code === "CS" && qid.startsWith("CS-S")) return true;
+    if (code === "SM" || (code === "CS" && String(c.metadata?.csum_typ || "").toLowerCase().includes("sump"))) return true;
+    return false;
+  });
+
+  const caissonsComps = activeComps.filter((c) => {
+    if (getCode(c) !== "CS") return false;
+    if (c.associated_comp_id || c.metadata?.associated_comp_id) return false;
+    const qid = String(c.q_id || c.qid || "").trim().toUpperCase();
+    if (qid.startsWith("CS-S") || !qid.startsWith("CS-C")) return false;
+    if (String(c.metadata?.csum_typ || "").toLowerCase().includes("sump")) return false;
+    const { elv1, elv2, hasElevations } = getComponentElevations(c);
+    if (hasElevations && elv1 !== null && elv2 !== null && elv1 === elv2) return false;
+    const text = `${c.q_id || ""} ${c.id_no || ""} ${c.name || ""} ${c.metadata?.description || ""} ${c.metadata?.csum_typ || ""}`.toLowerCase();
+    if (/(terminator|termination|-term|guide|clamp|bracket|supp|support)/.test(text)) return false;
+    return true;
+  });
+
+  const anodesComps = activeComps.filter((c) => getCode(c) === "AN");
+  const cranesComps = activeComps.filter((c) => getCode(c) === "CR");
+  const legsComps = activeComps.filter((c) => getCode(c) === "LG");
+
+  const specs = [
+    { id: "conductors", specField: "conduct", count: conductorsComps.length },
+    { id: "internal_piles", specField: "pileint", count: internalPilesComps.length },
+    { id: "slots", specField: "cslot", count: slotComps.length },
+    { id: "boatlanding", specField: "fender", count: boatlandingComps.length },
+    { id: "risers", specField: "riser", count: risersComps.length },
+    { id: "sumps", specField: "sump", count: sumpsComps.length },
+    { id: "skirt_piles", specField: "pileskt", count: skirtPilesComps.length },
+    { id: "caissons", specField: "caisson", count: caissonsComps.length },
+    { id: "anodes", specField: "an_qty", count: anodesComps.length },
+    { id: "cranes", specField: "crane", count: cranesComps.length },
+    { id: "legs", specField: "plegs", count: legsComps.length },
+  ];
+
+  let mismatches = 0;
+  for (const s of specs) {
+    let rawSpecVal: any = platformData ? platformData[s.specField] : undefined;
+    if (s.id === "slots" && rawSpecVal === undefined && platformData) {
+      rawSpecVal = platformData["cslot"];
+    }
+    const isNaSpec =
+      rawSpecVal === "N/A" ||
+      rawSpecVal === "n/a" ||
+      (s.id === "slots" && (rawSpecVal === undefined || rawSpecVal === null));
+    if (!isNaSpec) {
+      const specCount = Number(rawSpecVal) || 0;
+      if (specCount !== s.count) mismatches++;
+    }
+  }
+  return mismatches;
+}
+
+export function useQaqcSummary(
+  jobpackId: string,
+  structureId: string,
+  sowId: string,
+  reportNo: string
+) {
+  const [counts, setCounts] = useState<QaqcCountsMap>(INITIAL_COUNTS);
+  const [loadingCounts, setLoadingCounts] = useState(false);
+
+  const updateCount = useCallback((section: QaqcSectionId, count: number) => {
+    setCounts((prev) => (prev[section] === count ? prev : { ...prev, [section]: count }));
+  }, []);
+
+  const fetchAllCounts = useCallback(async () => {
+    if (!jobpackId || !structureId || !sowId || !reportNo) {
+      setCounts(INITIAL_COUNTS);
+      return;
+    }
+
+    setLoadingCounts(true);
+    const supabase = createClient();
+    const cleanStructId = String(structureId).replace(/^(platform|pipeline)-/, "").trim();
+
+    try {
+      // Fetch shared insp_records once for SpellCheck, CP, EmptyFindings, Seabed, Association
+      const [inspRes, anomRes, platRes, compRes, diveRes, rovRes] = await Promise.all([
+        supabase
+          .from("insp_records")
+          .select(`
+            insp_id,
+            component_id,
+            description,
+            inspection_data,
+            inspection_type_id,
+            inspection_type_code,
+            status,
+            has_anomaly,
+            rov_job_id,
+            dive_job_id,
+            tape_id,
+            tape_count_no,
+            inspection_date,
+            inspection_time,
+            inspection_type:inspection_type_id (name, code, default_properties),
+            component:component_id (id, q_id, code, metadata)
+          `)
+          .eq("jobpack_id", jobpackId)
+          .eq("structure_id", structureId)
+          .eq("sow_report_no", reportNo),
+
+        supabase
+          .from("insp_anomalies")
+          .select(`
+            *,
+            insp_records!inner (
+              insp_id,
+              jobpack_id,
+              structure_id,
+              sow_report_no,
+              description,
+              has_anomaly,
+              inspection_data
+            )
+          `)
+          .eq("insp_records.jobpack_id", jobpackId)
+          .eq("insp_records.structure_id", structureId)
+          .eq("insp_records.sow_report_no", reportNo),
+
+        supabase
+          .from("platform")
+          .select("*")
+          .eq("plat_id", Number(cleanStructId))
+          .single(),
+
+        fetch(`/api/structure-components?structure_id=${cleanStructId}`)
+          .then((r) => (r.ok ? r.json() : { data: [] }))
+          .catch(() => ({ data: [] })),
+
+        supabase
+          .from("insp_dive_jobs")
+          .select("dive_job_id, dive_no, dive_type, dive_date, start_time, end_time")
+          .eq("jobpack_id", jobpackId)
+          .eq("structure_id", structureId),
+
+        supabase
+          .from("insp_rov_jobs")
+          .select("rov_job_id, deployment_no, deployment_date, start_time, end_time")
+          .eq("jobpack_id", jobpackId)
+          .eq("structure_id", structureId),
+      ]);
+
+      const records = inspRes.data || [];
+      const anomalies = anomRes.data || [];
+
+      // 1. Spell & Grammar count
+      let spellCount = 0;
+      for (const rec of records) {
+        const iData = rec.inspection_data || {};
+        const findings =
+          rec.description ||
+          iData.findings ||
+          iData.finding ||
+          iData.observation ||
+          iData.remarks ||
+          iData.overall_condition ||
+          iData.component_condition ||
+          iData.description ||
+          "";
+        if (findings && analyzeSentence(findings).hasIssues) {
+          spellCount++;
+        }
+      }
+
+      // 2. CP Reading count
+      let cpCount = 0;
+      for (const rec of records) {
+        const iData = rec.inspection_data || {};
+        let cp: any = null;
+        for (const key of CP_KEYS) {
+          if (iData[key] !== undefined && iData[key] !== null && iData[key] !== "") {
+            cp = iData[key];
+            break;
+          }
+        }
+        const findings = iData.findings || iData.finding || iData.observation || iData.component_condition || rec.description || "";
+        if (cp && !cp.toString().startsWith("-") && !isNaN(parseFloat(cp)) && parseFloat(cp) > 0) {
+          cpCount++;
+        } else if (!cp && findings.toLowerCase().includes("cp") && rec.status !== "INCOMPLETE") {
+          cpCount++;
+        }
+      }
+
+      // 3. Empty Findings count
+      let emptyCount = 0;
+      for (const rec of records) {
+        if (rec.status !== "COMPLETED") continue;
+        const iData = rec.inspection_data || {};
+        const findings = iData.findings || iData.finding || iData.observation || iData.component_condition || "";
+        if (String(findings).trim() === "") emptyCount++;
+      }
+
+      // 3b. Missing Required Fields count
+      let requiredFieldsCount = 0;
+      for (const rec of records) {
+        if (isEligibleForRequiredFieldCheck(rec) && getMissingRequiredFields(rec).length > 0) {
+          requiredFieldsCount++;
+        }
+      }
+      // 3c. Anomaly Validation count
+      const anomalyValidationMap = validateAnomalies(anomalies);
+      let anomalyValidationCount = 0;
+      anomalyValidationMap.forEach((res) => {
+        if (res.hasIssues) anomalyValidationCount++;
+      });
+
+      // 4. Seabed Survey count
+      let seabedCount = 0;
+      for (const rec of records) {
+        if (!["SB", "SS", "SBS"].includes(rec.inspection_type_code)) continue;
+        const d = rec.inspection_data || {};
+        const debrisType = d.debris_type || d.debris_material || d.debris;
+        if (!debrisType || String(debrisType).trim() === "") seabedCount++;
+      }
+
+      // 5. Component Association count
+      const unlinkedIds = new Set<any>();
+      for (const rec of records) {
+        const comp = (rec as any).component;
+        if (!comp) continue;
+        if (!SECONDARY_ASSOC_CODES.includes(comp.code)) continue;
+        if (!comp.metadata?.associated_comp_id) {
+          unlinkedIds.add(comp.id);
+        }
+      }
+      const assocCount = unlinkedIds.size;
+
+      // 6. Missing Attachments count
+      const completedRecords = records.filter((r) => r.status === "COMPLETED");
+      const anomalyIds = anomalies.map((a) => a.anomaly_id).filter(Boolean);
+      const inspectionIds = Array.from(
+        new Set([
+          ...anomalies.map((a) => a.inspection_id).filter(Boolean),
+          ...completedRecords.map((r) => r.insp_id).filter(Boolean),
+        ])
+      );
+
+      const filterParts: string[] = [];
+      if (anomalyIds.length > 0) filterParts.push(`and(source_type.ilike.anomaly,source_id.in.(${anomalyIds.join(",")}))`);
+      if (inspectionIds.length > 0) filterParts.push(`and(source_type.ilike.inspection,source_id.in.(${inspectionIds.join(",")}))`);
+
+      let attachments: any[] = [];
+      if (filterParts.length > 0) {
+        const { data: attData } = await supabase
+          .from("attachment")
+          .select("source_id, source_type, meta, name, path")
+          .or(filterParts.join(","));
+        attachments = attData || [];
+      }
+
+      const isMissingMedia = (rec: any, isAnomaly: boolean) => {
+        const aId = isAnomaly ? String(rec.anomaly_id) : null;
+        const iId = String(rec.inspection_id || rec.insp_id);
+        const recAtts = attachments.filter((att) => {
+          const type = att.source_type?.toUpperCase();
+          const sid = String(att.source_id);
+          return (isAnomaly && type === "ANOMALY" && sid === aId) || (type === "INSPECTION" && sid === iId);
+        });
+        const checkMedia = (regex: RegExp, mimePrefix: string) =>
+          recAtts.some((att) => {
+            const meta = att.meta as any;
+            const type = (meta?.file_type || meta?.type || meta?.mime || "").toLowerCase();
+            const name = (att.name || "").toLowerCase();
+            const path = (meta?.file_path || "").toLowerCase();
+            const url = (meta?.file_url || att.path || "").toLowerCase();
+            return type.startsWith(mimePrefix) || regex.test(name) || regex.test(path) || regex.test(url);
+          });
+        const hasImage = checkMedia(/\.(jpg|jpeg|png|gif|webp|bmp|tif|tiff)$/i, "image/");
+        const hasVideo = checkMedia(/\.(mp4|mov|avi|wmv|mkv|flv|webm|m4v)$/i, "video/");
+        return !hasImage || !hasVideo;
+      };
+
+      let attachCount = 0;
+      for (const a of anomalies) {
+        if (isMissingMedia(a, true)) attachCount++;
+      }
+      const anomalyInspIds = new Set(anomalies.map((a) => a.inspection_id).filter(Boolean));
+      for (const r of completedRecords) {
+        const compCode = (r as any).component?.code;
+        if (compCode && REQUIRED_ATTACHMENT_CODES.includes(compCode) && !anomalyInspIds.has(r.insp_id)) {
+          if (isMissingMedia(r, false)) attachCount++;
+        }
+      }
+
+      // 7. Duplicate & Inconsistent Data Detection count
+      const duplicatesCount = detectDuplicatesAndInconsistencies(records, anomalies, attachments).length;
+
+      // 7b. Video Log Validation count (ROV & Diving)
+      const diveJobs = diveRes.data || [];
+      const rovJobs = rovRes.data || [];
+      const diveIds = Array.from(new Set([...diveJobs.map((d: any) => d.dive_job_id), ...records.map((r: any) => r.dive_job_id)].filter(Boolean)));
+      const rovIds = Array.from(new Set([...rovJobs.map((r: any) => r.rov_job_id), ...records.map((r: any) => r.rov_job_id)].filter(Boolean)));
+      const tapeFilters: string[] = [];
+      if (diveIds.length > 0) tapeFilters.push(`dive_job_id.in.(${diveIds.join(",")})`);
+      if (rovIds.length > 0) tapeFilters.push(`rov_job_id.in.(${rovIds.join(",")})`);
+
+      let tapes: any[] = [];
+      if (tapeFilters.length > 0) {
+        const { data: tapeData } = await supabase
+          .from("insp_video_tapes")
+          .select("tape_id, tape_no, chapter_no, dive_job_id, rov_job_id")
+          .or(tapeFilters.join(","));
+        tapes = tapeData || [];
+      }
+      const tapeIds = Array.from(new Set([...tapes.map((t: any) => t.tape_id), ...records.map((r: any) => r.tape_id)].filter(Boolean)));
+      let videoLogs: any[] = [];
+      if (tapeIds.length > 0) {
+        const { data: logData } = await supabase
+          .from("insp_video_logs")
+          .select("*")
+          .in("tape_id", tapeIds);
+        videoLogs = logData || [];
+      }
+      const videoLogsCount = validateVideoLogs({ records, diveJobs, rovJobs, tapes, videoLogs }).length;
+
+      // 7c. ROV & Diver Movement Validation count
+      const [diveMovRes, rovMovRes] = await Promise.all([
+        diveIds.length > 0
+          ? supabase.from("insp_dive_movements").select("*").in("dive_job_id", diveIds)
+          : Promise.resolve({ data: [] }),
+        rovIds.length > 0
+          ? supabase.from("insp_rov_movements").select("*").in("rov_job_id", rovIds)
+          : Promise.resolve({ data: [] }),
+      ]);
+      const diveMovementsCount = validateDiveMovements({
+        records,
+        diveJobs,
+        rovJobs,
+        diveMovements: diveMovRes.data || [],
+        rovMovements: rovMovRes.data || [],
+      }).length;
+
+      // 8. Inventory Checking mismatches
+      const rawComps = Array.isArray(compRes?.data) ? compRes.data : [];
+      const activeComps = rawComps.filter((c: any) => {
+        if (c.is_deleted === true || c.is_archived === true || c.archived === true) return false;
+        const meta = c.metadata || {};
+        if (meta.is_deleted === true || meta.deleted === true || meta.del === true) return false;
+        if (meta.is_archived === true || meta.archived === true || meta.archive === true) return false;
+        return true;
+      });
+      const inventoryCount = countInventoryMismatches(platRes.data || null, activeComps);
+
+      setCounts({
+        spellcheck: spellCount,
+        inventory: inventoryCount,
+        attachments: attachCount,
+        association: assocCount,
+        cp: cpCount,
+        findings: emptyCount,
+        required_fields: requiredFieldsCount,
+        anomalies: anomalyValidationCount,
+        duplicates: duplicatesCount,
+        video_logs: videoLogsCount,
+        dive_movements: diveMovementsCount,
+        seabed: seabedCount,
+      });
+    } catch (err) {
+      console.error("Error computing QA-QC summary counts:", err);
+    } finally {
+      setLoadingCounts(false);
+    }
+  }, [jobpackId, structureId, sowId, reportNo]);
+
+  useEffect(() => {
+    fetchAllCounts();
+  }, [fetchAllCounts]);
+
+  return { counts, loadingCounts, updateCount, refreshSummary: fetchAllCounts };
+}
