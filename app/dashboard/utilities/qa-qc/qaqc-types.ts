@@ -10,6 +10,7 @@ export type QaqcSectionId =
   | "duplicates"
   | "video_logs"
   | "dive_movements"
+  | "sow_validation"
   | "seabed";
 
 export type QaqcPriority = "Critical" | "Warning" | "Suggestion";

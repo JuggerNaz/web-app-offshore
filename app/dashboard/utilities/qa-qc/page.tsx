@@ -49,6 +49,7 @@ import AnomalyValidationSection from "./sections/AnomalyValidation";
 import DuplicateInconsistentSection from "./sections/DuplicateInconsistent";
 import VideoLogValidationSection from "./sections/VideoLogValidation";
 import DiveMovementValidationSection from "./sections/DiveMovementValidation";
+import SowValidationSection from "./sections/SowValidation";
 import SeabedSurveySection from "./sections/SeabedSurvey";
 import InventoryCheckingSection from "./sections/InventoryChecking";
 
@@ -132,6 +133,16 @@ const DASHBOARD_CARDS: DashboardCardConfig[] = [
     shortDesc: "Ref, priority & match",
     priority: "Critical",
     icon: AlertTriangle,
+    accentText: "text-rose-600 dark:text-rose-400",
+    accentBg: "bg-rose-50 dark:bg-rose-950/60",
+    activeRing: "ring-2 ring-rose-500 border-rose-500 dark:border-rose-400 bg-rose-50/40 dark:bg-rose-950/30",
+  },
+  {
+    id: "sow_validation",
+    label: "SOW & Tasks",
+    shortDesc: "SOW status & QID sync",
+    priority: "Critical",
+    icon: ClipboardCheck,
     accentText: "text-rose-600 dark:text-rose-400",
     accentBg: "bg-rose-50 dark:bg-rose-950/60",
     activeRing: "ring-2 ring-rose-500 border-rose-500 dark:border-rose-400 bg-rose-50/40 dark:bg-rose-950/30",
@@ -996,6 +1007,15 @@ export default function QAQCPage() {
               )}
               {activeSection === "dive_movements" && (
                 <DiveMovementValidationSection
+                  jobpackId={selectedJobpack}
+                  structureId={selectedStructure}
+                  sowId={currentSowId}
+                  reportNo={currentReportNo}
+                  onCountChange={updateCount}
+                />
+              )}
+              {activeSection === "sow_validation" && (
+                <SowValidationSection
                   jobpackId={selectedJobpack}
                   structureId={selectedStructure}
                   sowId={currentSowId}

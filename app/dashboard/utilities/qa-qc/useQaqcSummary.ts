@@ -8,6 +8,7 @@ import { validateAnomalies } from "@/utils/qaqc-anomaly-validation";
 import { detectDuplicatesAndInconsistencies } from "@/utils/qaqc-duplicate-inconsistent";
 import { validateVideoLogs } from "@/utils/qaqc-video-log";
 import { validateDiveMovements } from "@/utils/qaqc-dive-movements";
+import { validateSowAndTasks } from "@/utils/qaqc-sow-validation";
 import { QaqcCountsMap, QaqcSectionId } from "./qaqc-types";
 
 const INITIAL_COUNTS: QaqcCountsMap = {
@@ -22,6 +23,7 @@ const INITIAL_COUNTS: QaqcCountsMap = {
   duplicates: null,
   video_logs: null,
   dive_movements: null,
+  sow_validation: null,
   seabed: null,
 };
 
@@ -433,13 +435,14 @@ export function useQaqcSummary(
       const videoLogsCount = validateVideoLogs({ records, diveJobs, rovJobs, tapes, videoLogs }).length;
 
       // 7c. ROV & Diver Movement Validation count
-      const [diveMovRes, rovMovRes] = await Promise.all([
+      const [diveMovRes, rovMovRes, sowItemsRes] = await Promise.all([
         diveIds.length > 0
           ? supabase.from("insp_dive_movements").select("*").in("dive_job_id", diveIds)
           : Promise.resolve({ data: [] }),
         rovIds.length > 0
           ? supabase.from("insp_rov_movements").select("*").in("rov_job_id", rovIds)
           : Promise.resolve({ data: [] }),
+        supabase.from("u_sow_items").select("*").eq("sow_id", Number(sowId)),
       ]);
       const diveMovementsCount = validateDiveMovements({
         records,
@@ -447,6 +450,13 @@ export function useQaqcSummary(
         rovJobs,
         diveMovements: diveMovRes.data || [],
         rovMovements: rovMovRes.data || [],
+      }).length;
+      const rawCompsForSow = Array.isArray(compRes?.data) ? compRes.data : [];
+      const sowValidationCount = validateSowAndTasks({
+        sowItems: sowItemsRes.data || [],
+        records,
+        components: rawCompsForSow,
+        reportNo,
       }).length;
 
       // 8. Inventory Checking mismatches
@@ -472,6 +482,7 @@ export function useQaqcSummary(
         duplicates: duplicatesCount,
         video_logs: videoLogsCount,
         dive_movements: diveMovementsCount,
+        sow_validation: sowValidationCount,
         seabed: seabedCount,
       });
     } catch (err) {
