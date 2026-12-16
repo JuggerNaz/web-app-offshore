@@ -3153,6 +3153,7 @@ export type Database = {
           pileint: number | null
           pileskt: number | null
           plat_id: number
+          plat_status: string | null
           plegs: number | null
           process: string | null
           ptype: string | null
@@ -3215,6 +3216,7 @@ export type Database = {
           pileint?: number | null
           pileskt?: number | null
           plat_id?: number
+          plat_status?: string | null
           plegs?: number | null
           process?: string | null
           ptype?: string | null
@@ -3277,6 +3279,7 @@ export type Database = {
           pileint?: number | null
           pileskt?: number | null
           plat_id?: number
+          plat_status?: string | null
           plegs?: number | null
           process?: string | null
           ptype?: string | null
@@ -4149,10 +4152,12 @@ export type Database = {
           burial: number | null
           conc_ctg: string | null
           conc_ctg_per: number | null
+          coord_system: string | null
           corr_ctg: string | null
           cp_system: string | null
           cr_date: string | null
           cr_user: string | null
+          datum: string | null
           def_unit: string | null
           depth: number | null
           desg_life: number | null
@@ -4170,6 +4175,8 @@ export type Database = {
           pdesc: string | null
           pfield: string | null
           pipe_id: number
+          pipe_status: string | null
+          pipe_type: string | null
           plength: number | null
           process: string | null
           ptype: string | null
@@ -4183,6 +4190,7 @@ export type Database = {
           st_x: string | null
           st_y: string | null
           title: string
+          utm_zone: string | null
           wall_thk: number | null
           workunit: string | null
         }
@@ -4192,10 +4200,12 @@ export type Database = {
           burial?: number | null
           conc_ctg?: string | null
           conc_ctg_per?: number | null
+          coord_system?: string | null
           corr_ctg?: string | null
           cp_system?: string | null
           cr_date?: string | null
           cr_user?: string | null
+          datum?: string | null
           def_unit?: string | null
           depth?: number | null
           desg_life?: number | null
@@ -4213,6 +4223,8 @@ export type Database = {
           pdesc?: string | null
           pfield?: string | null
           pipe_id?: number
+          pipe_status?: string | null
+          pipe_type?: string | null
           plength?: number | null
           process?: string | null
           ptype?: string | null
@@ -4226,6 +4238,7 @@ export type Database = {
           st_x?: string | null
           st_y?: string | null
           title: string
+          utm_zone?: string | null
           wall_thk?: number | null
           workunit?: string | null
         }
@@ -4235,10 +4248,12 @@ export type Database = {
           burial?: number | null
           conc_ctg?: string | null
           conc_ctg_per?: number | null
+          coord_system?: string | null
           corr_ctg?: string | null
           cp_system?: string | null
           cr_date?: string | null
           cr_user?: string | null
+          datum?: string | null
           def_unit?: string | null
           depth?: number | null
           desg_life?: number | null
@@ -4256,6 +4271,8 @@ export type Database = {
           pdesc?: string | null
           pfield?: string | null
           pipe_id?: number
+          pipe_status?: string | null
+          pipe_type?: string | null
           plength?: number | null
           process?: string | null
           ptype?: string | null
@@ -4269,6 +4286,7 @@ export type Database = {
           st_x?: string | null
           st_y?: string | null
           title?: string
+          utm_zone?: string | null
           wall_thk?: number | null
           workunit?: string | null
         }

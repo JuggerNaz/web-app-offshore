@@ -11,6 +11,7 @@ import {
   buildSearchFilter,
 } from "@/utils/pagination";
 import { withCacheHeaders } from "@/utils/api-cache";
+import { recordAssetChange } from "@/utils/asset-audit";
 
 /**
  * GET /api/platform
@@ -224,6 +225,15 @@ export const POST = withAuth(async (request: NextRequest, { user }) => {
     await supabase.from("structure").delete().eq("str_id", candidateId);
     return handleSupabaseError(error, "Failed to create platform");
   }
+
+  await recordAssetChange(supabase, {
+    assetType: "platform",
+    assetId: candidateId,
+    action: "CREATE",
+    after: data,
+    user,
+    companyId: companyId || data?.company_id || null,
+  });
 
   return apiCreated(data);
 });
