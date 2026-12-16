@@ -6011,7 +6011,10 @@ function V10PreviewLayout() {
                 if (r.inspection_date && r.inspection_time) {
                   return combineLocalDateAndTimeToUtcIso(r.inspection_date, r.inspection_time);
                 }
-                return r.cr_date || new Date().toISOString();
+                if (r.inspection_date) {
+                  return combineLocalDateAndTimeToUtcIso(r.inspection_date, "00:00:00");
+                }
+                return r.cr_date ? parseClientDate(r.cr_date).toISOString() : new Date().toISOString();
               })(),
               tape_counter_start: r.tape_count_no != null ? Number(r.tape_count_no) : (r.inspection_data?._meta_timecode ? parseTimecode(r.inspection_data._meta_timecode) : 0),
               tape_id: r.tape_id,
@@ -6034,7 +6037,9 @@ function V10PreviewLayout() {
       }
 
       allEv.sort(
-        (a: any, b: any) => new Date(b.eventTime || 0).getTime() - new Date(a.eventTime || 0).getTime()
+        (a: any, b: any) =>
+          (b.eventTime ? parseClientDate(b.eventTime).getTime() : 0) -
+          (a.eventTime ? parseClientDate(a.eventTime).getTime() : 0)
       );
       setVideoEvents(allEv);
       setIsDeploymentValid(true);
