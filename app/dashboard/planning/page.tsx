@@ -581,6 +581,18 @@ export default function PlanningListPage() {
                           {mode}
                         </Badge>
 
+                        <Badge
+                          variant="outline"
+                          className={cn(
+                            "rounded-lg text-[10px] font-bold",
+                            meta.tasktype === "COMPONENT"
+                              ? "bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/30"
+                              : "bg-teal-500/10 text-teal-700 dark:text-teal-300 border-teal-500/30"
+                          )}
+                        >
+                          {meta.tasktype === "COMPONENT" ? "COMPONENT" : "STRUCTURE"}
+                        </Badge>
+
                         {meta.scope?.topside && (
                           <Badge variant="outline" className="rounded-lg text-[10px] font-semibold">
                             Topside

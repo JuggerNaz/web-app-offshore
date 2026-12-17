@@ -573,8 +573,31 @@ export default function JobpackForm({ id: propId }: { id?: string }) {
       }
     }
 
-    // 3. Assign planned tasks to each planned structure (preserving ad-hoc tasks)
+    // 3. Assign planned tasks & component types to each planned structure (preserving ad-hoc items)
     const nextInspections = { ...inspectionsByStruct };
+    const nextCompTypes = { ...compTypesByStruct };
+
+    for (const plan of plans) {
+      const planCompTypes = plan.metadata?.compTypes || {};
+      for (const ps of plan.metadata?.selectedStructures || []) {
+        const structType = ps.structureType === "PIPELINE" ? "PIPELINE" : "PLATFORM";
+        const matchedStruct = nextStructures.find(
+          (s) =>
+            s.type === structType &&
+            (s.id === ps.id ||
+              String(s.title || "").toLowerCase() === String(ps.title || "").toLowerCase())
+        );
+        if (!matchedStruct) continue;
+        const targetKey = `${matchedStruct.type}-${matchedStruct.id}`;
+        const sourceKey = `${structType}-${ps.id || ps.title}`;
+        const planCompIds = planCompTypes[sourceKey] || planCompTypes[targetKey] || [];
+        if (planCompIds.length > 0) {
+          const existingIds = nextCompTypes[targetKey] || [];
+          nextCompTypes[targetKey] = Array.from(new Set([...existingIds, ...planCompIds]));
+        }
+      }
+    }
+
     for (const key of resolvedPlanStructKeys) {
       const existingList = nextInspections[key] || [];
       const merged = [...existingList];
@@ -588,6 +611,7 @@ export default function JobpackForm({ id: propId }: { id?: string }) {
 
     setSelectedStructures(nextStructures);
     setInspectionsByStruct(nextInspections);
+    setCompTypesByStruct(nextCompTypes);
     setPlannedTaskCodes(chosenCodes);
     if (resolvedPlanStructKeys.length > 0 && !activeStructKey) {
       setActiveStructKey(resolvedPlanStructKeys[0]);
@@ -1039,6 +1063,7 @@ export default function JobpackForm({ id: propId }: { id?: string }) {
                     {form.watch("plantype") === "PLANNED" && (
                       <PlannedModePanel
                         isClosed={isClosed}
+                        tasktype={form.watch("tasktype") === "COMPONENT" ? "COMPONENT" : "STRUCTURE"}
                         defaultStartDate={form.watch("istart")}
                         selectedPlanIds={selectedPlanIds}
                         selectedPlanTasks={selectedPlanTasks}

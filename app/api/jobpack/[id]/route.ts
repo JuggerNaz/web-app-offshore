@@ -86,7 +86,17 @@ export const PUT = withTenant(async (request, { companyId, params }) => {
   }
 
   if (error || !data) {
-    return NextResponse.json({ error: error?.message || "Failed to update jobpack" }, { status: error ? 500 : 404 });
+    if (error) console.error("[PUT /api/jobpack/[id]] Update error:", error.message);
+    return NextResponse.json(
+      {
+        error: error
+          ? process.env.NODE_ENV !== "production"
+            ? error.message
+            : "Failed to update jobpack"
+          : "Jobpack not found",
+      },
+      { status: error ? 500 : 404 }
+    );
   }
 
   return NextResponse.json({ data });

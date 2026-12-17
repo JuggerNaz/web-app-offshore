@@ -3,6 +3,7 @@ import { differenceInCalendarDays, startOfDay, addDays, format, isValid, parseIS
 export type PlanStatus = "DRAFT" | "PENDING" | "ACTIVE";
 export type PlanningRecordType = "PLAN" | "TASK_GROUP";
 export type InspectionMode = "ROV" | "DIVING" | "BOTH";
+export type PlanTaskType = "STRUCTURE" | "COMPONENT";
 
 export interface PlannedStructure {
   id?: number;
@@ -58,6 +59,7 @@ export interface PlanningMetadata {
   recordType?: "PLAN";
   status: PlanStatus;
   description?: string;
+  tasktype?: PlanTaskType;
   inspectionMode: InspectionMode;
   scope: {
     topside: boolean;
@@ -72,6 +74,8 @@ export interface PlanningMetadata {
   tasks: PlannedTask[];
   /** Structures assigned to this plan */
   selectedStructures: PlannedStructure[];
+  /** Component type IDs per structure key (`${structureType}-${id || title}`) when tasktype === "COMPONENT" */
+  compTypes?: Record<string, string[]>;
   /** Cycle frequency in days (e.g. 365 = 1 year, 180 = 6 months) */
   frequency: number;
   /** ISO date string (YYYY-MM-DD or full ISO) for the next planned inspection */

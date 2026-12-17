@@ -40,6 +40,7 @@ export interface SelectedPlanTaskSelection {
 
 interface PlannedModePanelProps {
   isClosed?: boolean;
+  tasktype: "STRUCTURE" | "COMPONENT";
   defaultStartDate?: string;
   selectedPlanIds: number[];
   /** Map of `${planId}:${taskCode}` -> boolean */
@@ -58,6 +59,7 @@ interface PlannedModePanelProps {
 
 export function PlannedModePanel({
   isClosed = false,
+  tasktype,
   defaultStartDate,
   selectedPlanIds,
   selectedPlanTasks,
@@ -88,7 +90,7 @@ export function PlannedModePanel({
 
   const allPlans: PlanningRecord[] = useMemo(() => plansRes?.data || [], [plansRes]);
 
-  // Filter PENDING plans whose inspectionDate falls within [fromDate, toDate]
+  // Filter PENDING plans whose inspectionDate falls within [fromDate, toDate] and match tasktype
   const matchingPlans = useMemo(() => {
     const from = parsePlanDate(fromDate);
     const to = parsePlanDate(toDate);
@@ -98,13 +100,15 @@ export function PlannedModePanel({
       if (!meta) return false;
       // Only include PENDING plans (exclude DRAFT and already-ACTIVE plans)
       if (meta.status !== "PENDING" || meta.linkedJobpack?.id) return false;
+      const planTaskType = meta.tasktype === "COMPONENT" ? "COMPONENT" : "STRUCTURE";
+      if (planTaskType !== tasktype) return false;
       const d = parsePlanDate(meta.inspectionDate);
       if (!d) return false;
       if (from && d < from) return false;
       if (to && d > to) return false;
       return true;
     });
-  }, [allPlans, fromDate, toDate]);
+  }, [allPlans, fromDate, toDate, tasktype]);
 
   const selectedPlansInOrder = useMemo(() => {
     return selectedPlanIds
@@ -193,7 +197,7 @@ export function PlannedModePanel({
         <div className="flex items-center gap-2">
           <Calendar className="h-4 w-4 text-blue-600 dark:text-blue-400" />
           <span className="text-xs font-black uppercase tracking-wider text-blue-700 dark:text-blue-300">
-            Planned Inspection Range
+            Planned Range ({tasktype})
           </span>
         </div>
         <Button
@@ -258,8 +262,8 @@ export function PlannedModePanel({
             <div className="flex items-start gap-2 text-xs text-amber-800 dark:text-amber-200">
               <AlertCircle className="h-4 w-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
               <span>
-                No pending plans found between <strong>{fromDate}</strong> and{" "}
-                <strong>{toDate}</strong>.
+                No pending <strong>{tasktype}</strong> plans found between{" "}
+                <strong>{fromDate}</strong> and <strong>{toDate}</strong>.
               </span>
             </div>
             {!isClosed && (

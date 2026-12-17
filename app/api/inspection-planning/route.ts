@@ -41,6 +41,7 @@ function sanitizeMode(mode: unknown): InspectionMode {
 function sanitizeStructures(input: unknown): PlannedStructure[] {
   if (!Array.isArray(input)) return [];
   return input
+    .slice(0, 500)
     .filter((s: any) => s && typeof s.title === "string" && s.title.trim())
     .map((s: any) => ({
       ...(parsePositiveInt(s.id) ? { id: parsePositiveInt(s.id)! } : {}),
@@ -53,6 +54,7 @@ function sanitizeStructures(input: unknown): PlannedStructure[] {
 function sanitizeTasks(input: unknown): PlannedTask[] {
   if (!Array.isArray(input)) return [];
   return input
+    .slice(0, 500)
     .filter((t: any) => t && typeof t.code === "string" && t.code.trim())
     .map((t: any) => ({
       ...(parsePositiveInt(t.id) ? { id: parsePositiveInt(t.id)! } : {}),
@@ -61,6 +63,25 @@ function sanitizeTasks(input: unknown): PlannedTask[] {
       sname: t.sname ? String(t.sname).trim().slice(0, 100) : null,
       mode: sanitizeMode(t.mode),
     }));
+}
+
+const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
+function sanitizeCompTypes(input: unknown): Record<string, string[]> {
+  if (!input || typeof input !== "object" || Array.isArray(input)) return {};
+  const out: Record<string, string[]> = {};
+  for (const [k, v] of Object.entries(input as Record<string, unknown>).slice(0, 500)) {
+    const cleanKey = typeof k === "string" ? k.trim().slice(0, 220) : "";
+    if (!cleanKey || FORBIDDEN_KEYS.has(cleanKey) || !Array.isArray(v)) continue;
+    const ids = v
+      .map((item) => String(item).trim())
+      .filter((s) => s.length > 0 && s.length <= 50)
+      .slice(0, 100);
+    if (ids.length > 0) {
+      out[cleanKey] = ids;
+    }
+  }
+  return out;
 }
 
 /**
@@ -170,6 +191,7 @@ export const POST = withTenant(async (request: NextRequest, { user, companyId })
           // Never allow client POST to forge ACTIVE status or linkedJobpack
           status: rawMeta.status === "PENDING" ? ("PENDING" as const) : ("DRAFT" as const),
           description: typeof rawMeta.description === "string" ? rawMeta.description.trim().slice(0, 500) : "",
+          tasktype: rawMeta.tasktype === "COMPONENT" ? ("COMPONENT" as const) : ("STRUCTURE" as const),
           inspectionMode: sanitizeMode(rawMeta.inspectionMode),
           scope: {
             topside: Boolean(rawMeta.scope?.topside),
@@ -179,12 +201,16 @@ export const POST = withTenant(async (request: NextRequest, { user, companyId })
           inspectionDate:
             typeof rawMeta.inspectionDate === "string" ? rawMeta.inspectionDate.slice(0, 32) : "",
           selectedStructures: sanitizeStructures(rawMeta.selectedStructures),
+          compTypes:
+            rawMeta.tasktype === "COMPONENT"
+              ? sanitizeCompTypes(rawMeta.compTypes)
+              : {},
           tasks: sanitizeTasks(rawMeta.tasks),
           taskGroupIds: Array.isArray(rawMeta.taskGroupIds)
-            ? rawMeta.taskGroupIds.map(parsePositiveInt).filter((n: number | null): n is number => n !== null)
+            ? rawMeta.taskGroupIds.slice(0, 100).map(parsePositiveInt).filter((n: number | null): n is number => n !== null)
             : [],
           taskGroupNames: Array.isArray(rawMeta.taskGroupNames)
-            ? rawMeta.taskGroupNames.filter((s: unknown) => typeof s === "string").map((s: string) => s.slice(0, 200))
+            ? rawMeta.taskGroupNames.slice(0, 100).filter((s: unknown) => typeof s === "string").map((s: string) => s.slice(0, 200))
             : [],
           linkedJobpack: null,
           lastSaved: new Date().toISOString(),
@@ -304,9 +330,18 @@ export const PATCH = withTenant(async (request: NextRequest, { user, companyId }
   const meta = { ...(existing.metadata || {}) };
 
   if (action === "ASSIGN_JOBPACK") {
+    if (meta.recordType === "TASK_GROUP") {
+      return NextResponse.json({ error: "Cannot assign a Task Group to a Jobpack" }, { status: 400 });
+    }
     const jobpackId = parsePositiveInt(body?.jobpackId);
     if (!jobpackId) {
       return NextResponse.json({ error: "Valid jobpackId is required" }, { status: 400 });
+    }
+    if (isPlanLocked(existing) && existing.metadata?.linkedJobpack?.id !== jobpackId) {
+      return NextResponse.json(
+        { error: "This plan is already active in another Jobpack." },
+        { status: 409 }
+      );
     }
     // Verify the jobpack belongs to the same tenant
     const { data: jp, error: jpErr } = await (supabase as any)
@@ -329,6 +364,9 @@ export const PATCH = withTenant(async (request: NextRequest, { user, companyId }
         : {}),
     };
   } else if (action === "COMPLETE_AND_RESCHEDULE") {
+    if (meta.recordType === "TASK_GROUP") {
+      return NextResponse.json({ error: "Cannot reschedule a Task Group" }, { status: 400 });
+    }
     const freq = Math.min(36500, Math.max(1, Number(meta.frequency) || 365));
     const prevDate = meta.inspectionDate || new Date().toISOString();
     const nextDate = computeNextCycleDate(prevDate, freq);

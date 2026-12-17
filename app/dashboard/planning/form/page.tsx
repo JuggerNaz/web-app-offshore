@@ -45,6 +45,7 @@ import {
   InspectionMode,
   PlanLinkedJobpack,
   PlanStatus,
+  PlanTaskType,
   PlannedStructure,
   PlannedTask,
   TaskGroupRecord,
@@ -74,6 +75,8 @@ export default function PlanningFormPage() {
   const [description, setDescription] = useState("");
   const [status, setStatus] = useState<PlanStatus>("DRAFT");
   const [linkedJobpack, setLinkedJobpack] = useState<PlanLinkedJobpack | null>(null);
+  const [tasktype, setTasktype] = useState<PlanTaskType>("STRUCTURE");
+  const [compTypesByStruct, setCompTypesByStruct] = useState<Record<string, string[]>>({});
   const [inspectionMode, setInspectionMode] = useState<InspectionMode>("ROV");
   const [scope, setScope] = useState({ topside: false, subsea: true });
   const [frequency, setFrequency] = useState<number>(365);
@@ -122,6 +125,8 @@ export default function PlanningFormPage() {
         : "PENDING"
     );
     setLinkedJobpack(meta.linkedJobpack || null);
+    setTasktype(meta.tasktype === "COMPONENT" ? "COMPONENT" : "STRUCTURE");
+    setCompTypesByStruct(meta.compTypes && typeof meta.compTypes === "object" ? meta.compTypes : {});
     const loadedMode: InspectionMode = meta.inspectionMode || "ROV";
     setInspectionMode(loadedMode);
     setTaskTab(loadedMode === "BOTH" ? "ALL" : loadedMode);
@@ -150,6 +155,10 @@ export default function PlanningFormPage() {
 
   const { data: inspTypesRes, isLoading: typesLoading } = useSWR(
     "/api/inspection-type?pageSize=1000&active_only=true",
+    fetcher
+  );
+  const { data: compTypesLib } = useSWR(
+    tasktype === "COMPONENT" ? "/api/components" : null,
     fetcher
   );
   const allInspectionTypes: any[] = useMemo(
@@ -250,7 +259,30 @@ export default function PlanningFormPage() {
 
   const removeStructure = (title: string) => {
     if (isLocked) return;
+    const removed = selectedStructures.find((s) => s.title === title);
     setSelectedStructures((prev) => prev.filter((s) => s.title !== title));
+    if (removed) {
+      const key = `${removed.structureType}-${removed.id || removed.title}`;
+      setCompTypesByStruct((prev) => {
+        const next = { ...prev };
+        delete next[key];
+        return next;
+      });
+    }
+  };
+
+  const toggleCompType = (structKey: string, compId: string) => {
+    if (isLocked) return;
+    setCompTypesByStruct((prev) => {
+      const current = prev[structKey] || [];
+      const exists = current.includes(compId);
+      return {
+        ...prev,
+        [structKey]: exists
+          ? current.filter((id) => id !== compId)
+          : [...current, compId],
+      };
+    });
   };
 
   // Task actions
@@ -336,6 +368,16 @@ export default function PlanningFormPage() {
         toast.error("Please assign at least one structure before scheduling");
         return;
       }
+      if (tasktype === "COMPONENT") {
+        const missingComp = selectedStructures.some((s) => {
+          const key = `${s.structureType}-${s.id || s.title}`;
+          return !compTypesByStruct[key] || compTypesByStruct[key].length === 0;
+        });
+        if (missingComp) {
+          toast.error("Please select at least one Component Type for each assigned structure");
+          return;
+        }
+      }
       if (selectedTasks.length === 0) {
         toast.error("Please include at least one inspection task");
         return;
@@ -353,6 +395,8 @@ export default function PlanningFormPage() {
             recordType: "PLAN",
             status: targetStatus,
             description: description.trim(),
+            tasktype,
+            compTypes: tasktype === "COMPONENT" ? compTypesByStruct : {},
             inspectionMode,
             scope,
             frequency,
@@ -518,6 +562,35 @@ export default function PlanningFormPage() {
                     onChange={(e) => setDescription(e.target.value)}
                     className="h-10 rounded-xl text-xs"
                   />
+                </div>
+
+                <div className="space-y-2">
+                  <Label className="text-xs font-semibold">Task Type</Label>
+                  <div className="grid grid-cols-2 gap-2">
+                    {(
+                      [
+                        { id: "STRUCTURE", label: "Structure" },
+                        { id: "COMPONENT", label: "Component Type" },
+                      ] as const
+                    ).map((tt) => (
+                      <button
+                        key={tt.id}
+                        type="button"
+                        disabled={isLocked}
+                        onClick={() => setTasktype(tt.id)}
+                        className={cn(
+                          "h-10 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 transition-all",
+                          tasktype === tt.id
+                            ? "border-teal-500 bg-teal-500/10 text-teal-700 dark:text-teal-300"
+                            : "border-border text-muted-foreground hover:bg-muted/50",
+                          isLocked && "opacity-60 cursor-not-allowed"
+                        )}
+                      >
+                        <Layers className="h-3.5 w-3.5" />
+                        {tt.label}
+                      </button>
+                    ))}
+                  </div>
                 </div>
 
                 <div className="space-y-2">
@@ -970,6 +1043,82 @@ export default function PlanningFormPage() {
                     )}
                   </div>
                 </div>
+
+                {/* Component Types per Structure (when tasktype === "COMPONENT") */}
+                {tasktype === "COMPONENT" && selectedStructures.length > 0 && (
+                  <div className="space-y-3 pt-1">
+                    <Label className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+                      Component Types by Structure
+                    </Label>
+                    <div className="space-y-2.5">
+                      {selectedStructures.map((s) => {
+                        const structKey = `${s.structureType}-${s.id || s.title}`;
+                        const selectedIds = compTypesByStruct[structKey] || [];
+                        const eligibleComps = (compTypesLib?.data || []).filter((c: any) => {
+                          if (s.structureType === "PLATFORM") return c.plat === 1;
+                          if (s.structureType === "PIPELINE") return c.pipe === 1;
+                          return true;
+                        });
+
+                        return (
+                          <div
+                            key={structKey}
+                            className="p-3 rounded-2xl border border-border bg-muted/20 space-y-2"
+                          >
+                            <div className="flex items-center justify-between">
+                              <div className="flex items-center gap-2 text-xs font-bold">
+                                <span
+                                  className={cn(
+                                    "text-[9px] font-bold px-1.5 py-0.5 rounded",
+                                    s.structureType === "PLATFORM"
+                                      ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+                                      : "bg-blue-500/10 text-blue-600 dark:text-blue-400"
+                                  )}
+                                >
+                                  {s.structureType}
+                                </span>
+                                <span>{s.title}</span>
+                              </div>
+                              <span className="text-[11px] text-muted-foreground font-semibold">
+                                {selectedIds.length} selected
+                              </span>
+                            </div>
+
+                            {eligibleComps.length === 0 ? (
+                              <p className="text-[11px] text-muted-foreground italic">
+                                No component types available for {s.structureType}.
+                              </p>
+                            ) : (
+                              <div className="flex flex-wrap gap-1.5">
+                                {eligibleComps.map((c: any) => {
+                                  const idVal = String(c.id);
+                                  const isSelected = selectedIds.includes(idVal);
+                                  return (
+                                    <button
+                                      key={idVal}
+                                      type="button"
+                                      disabled={isLocked}
+                                      onClick={() => toggleCompType(structKey, idVal)}
+                                      className={cn(
+                                        "px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition-all",
+                                        isSelected
+                                          ? "bg-indigo-600 text-white border-indigo-600"
+                                          : "bg-background border-border text-muted-foreground hover:text-foreground",
+                                        isLocked && "opacity-60 cursor-not-allowed"
+                                      )}
+                                    >
+                                      {c.name}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
 
                 {/* Fleet Picker */}
                 {!isLocked && (
