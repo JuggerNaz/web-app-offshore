@@ -160,7 +160,7 @@ export const GET = withTenant(async (request: NextRequest, { companyId }) => {
   } catch (error: any) {
     console.error("[Analytics API] Critical error:", error);
     return NextResponse.json(
-      { error: error.message || "Failed to load asset analytics" },
+      { error: "Failed to load asset analytics" },
       { status: 500 }
     );
   }

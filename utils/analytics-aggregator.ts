@@ -689,23 +689,25 @@ export async function loadNormalizedAnalytics(
     ).filter((n) => !isNaN(n) && n > 0);
   }
 
-  let structQuery = supabase
-    .from("v_smart_query_structures")
-    .select("id, str_type, title, pfield, ptype, depth, an_qty");
-  if (strIds.length > 0) {
-    structQuery = structQuery.in("id", strIds);
+  let allStructures: any[] = [];
+  if (!companyId || strIds.length > 0) {
+    let structQuery = supabase
+      .from("v_smart_query_structures")
+      .select("id, str_type, title, pfield, ptype, depth, an_qty");
+    if (strIds.length > 0) {
+      structQuery = structQuery.in("id", strIds);
+    }
+    const { data: structuresData } = await structQuery;
+    allStructures = structuresData || [];
   }
-  const [{ data: structuresData }, { data: allJobpacksData, count: jobpackCount }] = await Promise.all([
-    structQuery,
-    supabase
-      .from("jobpack")
-      .select("id, name, status, mgi_profile_id, metadata", { count: "exact" })
-      .eq("company_id", companyId)
-      .order("id", { ascending: false })
-      .limit(1000),
-  ]);
 
-  const allStructures: any[] = structuresData || [];
+  const { data: allJobpacksData, count: jobpackCount } = await supabase
+    .from("jobpack")
+    .select("id, name, status, mgi_profile_id, metadata", { count: "exact" })
+    .eq("company_id", companyId)
+    .order("id", { ascending: false })
+    .limit(1000);
+
   const allJobpacks: any[] = allJobpacksData || [];
   const structureMap = new Map<number, any>();
   allStructures.forEach((s) => structureMap.set(Number(s.id), s));
@@ -716,8 +718,13 @@ export async function loadNormalizedAnalytics(
 
   let filteredStructures = allStructures;
   let jobpackStructures: any[] = [];
-  const selectedJobpackId =
+  const requestedJobpackId =
     scopeType === "jobpack" && scopeValue && scopeValue !== "ALL" ? Number(scopeValue) : null;
+  const selectedJp = requestedJobpackId
+    ? allJobpacks.find((jp: any) => Number(jp.id) === requestedJobpackId) || null
+    : null;
+  // Enforce tenant ownership: only allow querying a jobpack that belongs to this companyId
+  const selectedJobpackId = selectedJp ? Number(selectedJp.id) : null;
 
   if (scopeType === "field" && scopeValue && scopeValue !== "ALL") {
     filteredStructures = allStructures.filter(
@@ -725,8 +732,7 @@ export async function loadNormalizedAnalytics(
     );
   } else if (scopeType === "structure" && scopeValue && scopeValue !== "ALL") {
     filteredStructures = allStructures.filter((s) => String(s.id) === String(scopeValue));
-  } else if (scopeType === "jobpack" && selectedJobpackId) {
-    const selectedJp = allJobpacks.find((jp: any) => Number(jp.id) === selectedJobpackId);
+  } else if (scopeType === "jobpack" && selectedJobpackId && selectedJp) {
     const metaStructIds: number[] = [];
     const rawMetaStructs = selectedJp?.metadata?.structures || selectedJp?.metadata?.structure_list || [];
     if (Array.isArray(rawMetaStructs)) {
@@ -778,12 +784,12 @@ export async function loadNormalizedAnalytics(
     jobpackStructures = allStructures.filter((s) => jpStructIds.has(Number(s.id)));
     if (jobpackStructureId && jobpackStructureId !== "ALL") {
       filteredStructures = jobpackStructures.filter((s) => String(s.id) === String(jobpackStructureId));
-      if (filteredStructures.length === 0) {
-        filteredStructures = allStructures.filter((s) => String(s.id) === String(jobpackStructureId));
-      }
     } else {
       filteredStructures = jobpackStructures;
     }
+  } else if (scopeType === "jobpack") {
+    // Requested jobpack not found or not owned by tenant
+    filteredStructures = [];
   }
 
   const targetIds = filteredStructures.map((s) => Number(s.id)).filter((n) => !isNaN(n));

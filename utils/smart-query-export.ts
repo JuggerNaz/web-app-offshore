@@ -14,9 +14,18 @@ interface ExportOptions {
 
 // ─── CSV EXPORT ────────────────────────────────────────────────────────────────
 
+function sanitizeSpreadsheetCell(str: string): string {
+  // Neutralize CSV/Excel formula injection (CWE-1236) while preserving negative numbers like -850
+  if (/^[=+@\t\r]/.test(str) || (/^-/.test(str) && !/^-\d+(\.\d+)?$/.test(str))) {
+    return `'${str}`;
+  }
+  return str;
+}
+
 function escapeCSV(value: any): string {
   if (value === null || value === undefined) return "";
-  const str = typeof value === "object" ? JSON.stringify(value) : String(value);
+  const raw = typeof value === "object" ? JSON.stringify(value) : String(value);
+  const str = sanitizeSpreadsheetCell(raw);
   if (str.includes(",") || str.includes('"') || str.includes("\n")) {
     return `"${str.replace(/"/g, '""')}"`;
   }

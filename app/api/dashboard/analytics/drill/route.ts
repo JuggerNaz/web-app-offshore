@@ -6,6 +6,24 @@ import type { ChartType, GroupByDimension } from "@/components/dashboard/types";
 
 export const dynamic = "force-dynamic";
 
+const VALID_CHART_TYPES = new Set<ChartType>([
+  "anomaly",
+  "anomalyPriority",
+  "cp",
+  "anode",
+  "mgi",
+  "scour",
+  "fmd",
+  "utwt",
+]);
+const VALID_GROUP_BY = new Set<GroupByDimension>([
+  "field",
+  "structure",
+  "zone",
+  "component",
+  "year",
+]);
+
 export const GET = withTenant(async (request: NextRequest, { companyId }) => {
   try {
     const supabase = await createClient();
@@ -15,6 +33,10 @@ export const GET = withTenant(async (request: NextRequest, { companyId }) => {
     const jobpackStructureId = searchParams.get("jobpackStructureId") || "ALL";
     const chartType = (searchParams.get("chartType") || "mgi") as ChartType;
     const groupBy = (searchParams.get("groupBy") || "field") as GroupByDimension;
+
+    if (!VALID_CHART_TYPES.has(chartType) || !VALID_GROUP_BY.has(groupBy)) {
+      return NextResponse.json({ error: "Invalid chartType or groupBy parameter" }, { status: 400 });
+    }
     const latestOnly = searchParams.get("latestOnly") !== "false";
 
     const fieldFilter = searchParams.get("fieldFilter") || undefined;
@@ -49,7 +71,7 @@ export const GET = withTenant(async (request: NextRequest, { companyId }) => {
   } catch (error: any) {
     console.error("[Analytics Drill API] Error:", error);
     return NextResponse.json(
-      { error: error.message || "Failed to drill down analytics" },
+      { error: "Failed to drill down analytics" },
       { status: 500 }
     );
   }
