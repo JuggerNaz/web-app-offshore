@@ -13,9 +13,11 @@ import {
   Loader2,
   Search,
   RefreshCw,
+  LayoutGrid,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import {
   DropdownMenu,
@@ -27,27 +29,129 @@ import { toast } from "sonner";
 import { useUserProfile } from "@/components/user-profile-provider";
 import { exportQueryResults } from "@/utils/smart-query-export";
 import { AnalyticsChartCard } from "./analytics-chart-card";
+import { SearchableSelect } from "./searchable-select";
 import { SmartQueryWidgetModal } from "./smart-query-widget-modal";
 import { SmartQueryChartWidget } from "./smart-query-chart-widget";
 import type {
   AnalyticsResponse,
+  ChartType,
+  DrillBreadcrumb,
   DrillDownItem,
+  GroupByDimension,
   PinnedSmartQueryWidget,
   ScopeType,
 } from "./types";
+
+interface ChartDrillState {
+  groupBy: GroupByDimension;
+  breadcrumbs: DrillBreadcrumb[];
+  data: any[];
+  records: DrillDownItem[];
+  loading: boolean;
+}
+
+interface ChartCatalogItem {
+  id: ChartType;
+  label: string;
+  description: string;
+  appliesTo: "All" | "Platform" | "Pipeline";
+}
+
+const CHART_CATALOG: ChartCatalogItem[] = [
+  { id: "anomaly", label: "Anomaly Closure Trend", description: "Rectified vs Open anomalies", appliesTo: "All" },
+  { id: "anomalyPriority", label: "Anomaly Priority Breakdown", description: "Open anomalies by P1 / P2 / P3", appliesTo: "All" },
+  { id: "cp", label: "CP Potential Trend (mV)", description: "Avg & Worst-Case CP vs -800 mV", appliesTo: "All" },
+  { id: "anode", label: "Anode Depletion", description: "Depletion % & missing anodes", appliesTo: "All" },
+  { id: "mgi", label: "Marine Growth (MGI)", description: "RMGI & MGROW effective thickness", appliesTo: "Platform" },
+  { id: "scour", label: "Scour Depth & Exposure", description: "Avg & max seabed scour depth", appliesTo: "All" },
+  { id: "fmd", label: "Flooded Member Detection (FMD)", description: "Dry vs Flooded structural members", appliesTo: "Platform" },
+  { id: "utwt", label: "UT Wall Thickness & Loss", description: "Nominal vs Min/Avg wall thickness", appliesTo: "All" },
+];
+
+const DEFAULT_VISIBLE_CHARTS: ChartType[] = [
+  "anomaly",
+  "anomalyPriority",
+  "cp",
+  "anode",
+  "mgi",
+  "scour",
+  "fmd",
+  "utwt",
+];
+
+function getDefaultGroupBy(
+  chartType: ChartType,
+  scopeType: ScopeType,
+  jobpackMultiStruct = false
+): GroupByDimension {
+  if (scopeType === "region") return "field";
+  if (scopeType === "field" || (scopeType === "jobpack" && jobpackMultiStruct)) return "structure";
+  if (chartType === "anomaly" || chartType === "cp" || chartType === "scour") return "year";
+  return "zone";
+}
+
+function getNextDrillDimension(
+  current: GroupByDimension,
+  chartType: ChartType
+): GroupByDimension | null {
+  if (current === "field") return "structure";
+  if (current === "structure") {
+    return chartType === "anomaly" || chartType === "cp" || chartType === "scour"
+      ? "year"
+      : "zone";
+  }
+  if (current === "zone" || current === "year") return "component";
+  return null;
+}
+
+function getAllowedGroupBy(
+  scopeType: ScopeType,
+  breadcrumbs: DrillBreadcrumb[],
+  jobpackSingleStruct = false
+): GroupByDimension[] {
+  const hasStructure =
+    scopeType === "structure" ||
+    (scopeType === "jobpack" && jobpackSingleStruct) ||
+    breadcrumbs.some((b) => b.dimension === "structure");
+  const hasField =
+    scopeType === "field" ||
+    scopeType === "jobpack" ||
+    breadcrumbs.some((b) => b.dimension === "field");
+  if (hasStructure) return ["zone", "year", "component"];
+  if (hasField) return ["structure", "zone", "year", "component"];
+  return ["field", "structure", "zone", "year", "component"];
+}
 
 export function GlobalAssetDashboard() {
   const { user, activeCompanyId } = useUserProfile();
   const storageSuffix = `${user?.id || "anon"}_${activeCompanyId || "default"}`;
   const defaultScopeKey = `asset_analytics_default_${storageSuffix}`;
   const widgetsStorageKey = `asset_analytics_widgets_${storageSuffix}`;
+  const visibleChartsKey = `asset_analytics_visible_${storageSuffix}`;
 
   const [scopeType, setScopeType] = React.useState<ScopeType>("region");
   const [scopeValue, setScopeValue] = React.useState<string>("ALL");
+  const [jobpackStructureId, setJobpackStructureId] = React.useState<string>("ALL");
+  const [latestOnly, setLatestOnly] = React.useState<boolean>(true);
   const [prefsLoaded, setPrefsLoaded] = React.useState(false);
 
   const [data, setData] = React.useState<AnalyticsResponse | null>(null);
   const [loading, setLoading] = React.useState(true);
+
+  const [visibleCharts, setVisibleCharts] = React.useState<ChartType[]>(DEFAULT_VISIBLE_CHARTS);
+  const [selectedChartId, setSelectedChartId] = React.useState<ChartType | null>(null);
+  const [manageChartsOpen, setManageChartsOpen] = React.useState(false);
+
+  const [chartStates, setChartStates] = React.useState<Record<ChartType, ChartDrillState>>({
+    anomaly: { groupBy: "field", breadcrumbs: [], data: [], records: [], loading: false },
+    anomalyPriority: { groupBy: "field", breadcrumbs: [], data: [], records: [], loading: false },
+    cp: { groupBy: "field", breadcrumbs: [], data: [], records: [], loading: false },
+    anode: { groupBy: "field", breadcrumbs: [], data: [], records: [], loading: false },
+    mgi: { groupBy: "field", breadcrumbs: [], data: [], records: [], loading: false },
+    scour: { groupBy: "field", breadcrumbs: [], data: [], records: [], loading: false },
+    fmd: { groupBy: "field", breadcrumbs: [], data: [], records: [], loading: false },
+    utwt: { groupBy: "field", breadcrumbs: [], data: [], records: [], loading: false },
+  });
 
   const [pinnedWidgets, setPinnedWidgets] = React.useState<PinnedSmartQueryWidget[]>([]);
   const [smartQueryModalOpen, setSmartQueryModalOpen] = React.useState(false);
@@ -57,7 +161,6 @@ export function GlobalAssetDashboard() {
   const [drillDownRows, setDrillDownRows] = React.useState<DrillDownItem[]>([]);
   const [drillDownSearch, setDrillDownSearch] = React.useState("");
 
-  // Load saved login default scope & pinned Smart Query widgets
   React.useEffect(() => {
     try {
       const savedScope = localStorage.getItem(defaultScopeKey);
@@ -65,44 +168,220 @@ export function GlobalAssetDashboard() {
         const parsed = JSON.parse(savedScope);
         if (parsed.scopeType) setScopeType(parsed.scopeType);
         if (parsed.scopeValue) setScopeValue(parsed.scopeValue);
+        if (parsed.jobpackStructureId) setJobpackStructureId(parsed.jobpackStructureId);
       }
       const savedWidgets = localStorage.getItem(widgetsStorageKey);
       if (savedWidgets) {
         const parsedW = JSON.parse(savedWidgets);
         if (Array.isArray(parsedW)) setPinnedWidgets(parsedW);
       }
+      const savedVis = localStorage.getItem(visibleChartsKey);
+      if (savedVis) {
+        const parsedV = JSON.parse(savedVis);
+        if (Array.isArray(parsedV)) setVisibleCharts(parsedV);
+      }
     } catch {
       // ignore storage errors
     } finally {
       setPrefsLoaded(true);
     }
-  }, [defaultScopeKey, widgetsStorageKey]);
+  }, [defaultScopeKey, widgetsStorageKey, visibleChartsKey]);
 
-  const fetchAnalytics = React.useCallback(async (sType: ScopeType, sVal: string) => {
-    setLoading(true);
-    try {
-      const params = new URLSearchParams({
-        scopeType: sType,
-        scopeValue: sVal,
-      });
-      const res = await fetch(`/api/dashboard/analytics?${params.toString()}`);
-      if (!res.ok) throw new Error("Failed to load analytics");
-      const json: AnalyticsResponse = await res.json();
-      setData(json);
-    } catch (err: any) {
-      toast.error(err.message || "Could not load asset analytics");
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+  const toggleChartVisibility = (chartId: ChartType) => {
+    setVisibleCharts((prev) => {
+      const exists = prev.includes(chartId);
+      const next = exists ? prev.filter((id) => id !== chartId) : [...prev, chartId];
+      try {
+        localStorage.setItem(visibleChartsKey, JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  };
+
+  const fetchAnalytics = React.useCallback(
+    async (sType: ScopeType, sVal: string, jpStructId: string, latest: boolean) => {
+      setLoading(true);
+      try {
+        const params = new URLSearchParams({
+          scopeType: sType,
+          scopeValue: sVal,
+          jobpackStructureId: jpStructId,
+          latestOnly: String(latest),
+        });
+        const res = await fetch(`/api/dashboard/analytics?${params.toString()}`);
+        if (!res.ok) throw new Error("Failed to load analytics");
+        const json: AnalyticsResponse = await res.json();
+        setData(json);
+
+        const jpMulti =
+          sType === "jobpack" &&
+          jpStructId === "ALL" &&
+          (json.scopes.jobpackStructures?.length || 0) > 1;
+
+        setChartStates({
+          anomaly: {
+            groupBy: getDefaultGroupBy("anomaly", sType, jpMulti),
+            breadcrumbs: [],
+            data: json.charts.anomalyTrend || [],
+            records: json.drillDown.anomalies || [],
+            loading: false,
+          },
+          anomalyPriority: {
+            groupBy: getDefaultGroupBy("anomalyPriority", sType, jpMulti),
+            breadcrumbs: [],
+            data: json.charts.anomalyPriority || [],
+            records: json.drillDown.anomalies || [],
+            loading: false,
+          },
+          cp: {
+            groupBy: getDefaultGroupBy("cp", sType, jpMulti),
+            breadcrumbs: [],
+            data: json.charts.cpTrend || [],
+            records: json.drillDown.cpReadings || [],
+            loading: false,
+          },
+          anode: {
+            groupBy: getDefaultGroupBy("anode", sType, jpMulti),
+            breadcrumbs: [],
+            data: json.charts.anodeTrend || [],
+            records: json.drillDown.anodeReadings || [],
+            loading: false,
+          },
+          mgi: {
+            groupBy: getDefaultGroupBy("mgi", sType, jpMulti),
+            breadcrumbs: [],
+            data: json.charts.marineGrowthTrend || [],
+            records: json.drillDown.marineGrowth || [],
+            loading: false,
+          },
+          scour: {
+            groupBy: getDefaultGroupBy("scour", sType, jpMulti),
+            breadcrumbs: [],
+            data: json.charts.scourTrend || [],
+            records: json.drillDown.scour || [],
+            loading: false,
+          },
+          fmd: {
+            groupBy: getDefaultGroupBy("fmd", sType, jpMulti),
+            breadcrumbs: [],
+            data: json.charts.fmdTrend || [],
+            records: json.drillDown.fmdReadings || [],
+            loading: false,
+          },
+          utwt: {
+            groupBy: getDefaultGroupBy("utwt", sType, jpMulti),
+            breadcrumbs: [],
+            data: json.charts.utwtTrend || [],
+            records: json.drillDown.utwtReadings || [],
+            loading: false,
+          },
+        });
+      } catch (err: any) {
+        toast.error(err.message || "Could not load asset analytics");
+      } finally {
+        setLoading(false);
+      }
+    },
+    []
+  );
 
   React.useEffect(() => {
     if (!prefsLoaded) return;
-    fetchAnalytics(scopeType, scopeValue);
-  }, [prefsLoaded, scopeType, scopeValue, fetchAnalytics]);
+    fetchAnalytics(scopeType, scopeValue, jobpackStructureId, latestOnly);
+  }, [prefsLoaded, scopeType, scopeValue, jobpackStructureId, latestOnly, fetchAnalytics]);
+
+  const fetchChartLevel = async (
+    chartType: ChartType,
+    groupBy: GroupByDimension,
+    breadcrumbs: DrillBreadcrumb[]
+  ) => {
+    setChartStates((prev) => ({
+      ...prev,
+      [chartType]: { ...prev[chartType], groupBy, breadcrumbs, loading: true },
+    }));
+
+    try {
+      const params = new URLSearchParams({
+        scopeType,
+        scopeValue,
+        jobpackStructureId,
+        chartType,
+        groupBy,
+        latestOnly: String(latestOnly),
+      });
+      breadcrumbs.forEach((b) => {
+        if (b.dimension === "field") params.set("fieldFilter", b.value);
+        if (b.dimension === "structure") params.set("structureFilter", b.value);
+        if (b.dimension === "zone") params.set("zoneFilter", b.value);
+        if (b.dimension === "component") params.set("componentFilter", b.value);
+        if (b.dimension === "year") params.set("yearFilter", b.value);
+      });
+
+      const res = await fetch(`/api/dashboard/analytics/drill?${params.toString()}`);
+      if (!res.ok) throw new Error("Failed to load chart level");
+      const json = await res.json();
+
+      setChartStates((prev) => ({
+        ...prev,
+        [chartType]: {
+          groupBy,
+          breadcrumbs,
+          data: json.data || [],
+          records: json.records || [],
+          loading: false,
+        },
+      }));
+    } catch (err: any) {
+      toast.error(err.message || "Drill-down failed");
+      setChartStates((prev) => ({
+        ...prev,
+        [chartType]: { ...prev[chartType], loading: false },
+      }));
+    }
+  };
+
+  const handleChartItemClick = (chartType: ChartType, label: string) => {
+    const cur = chartStates[chartType];
+    const nextDim = getNextDrillDimension(cur.groupBy, chartType);
+    const nextBreadcrumbs = [...cur.breadcrumbs, { dimension: cur.groupBy, value: label }];
+
+    if (!nextDim) {
+      const filteredRecords = cur.records.filter((r) => r.componentQid === label);
+      openDrillDown(`${chartType.toUpperCase()} — ${label}`, filteredRecords.length > 0 ? filteredRecords : cur.records);
+      return;
+    }
+
+    fetchChartLevel(chartType, nextDim, nextBreadcrumbs);
+  };
+
+  const handleChartBack = (chartType: ChartType) => {
+    const cur = chartStates[chartType];
+    if (cur.breadcrumbs.length === 0) return;
+    const last = cur.breadcrumbs[cur.breadcrumbs.length - 1];
+    const nextBreadcrumbs = cur.breadcrumbs.slice(0, -1);
+    fetchChartLevel(chartType, last.dimension, nextBreadcrumbs);
+  };
+
+  const handleChartReset = (chartType: ChartType) => {
+    const jpMulti =
+      scopeType === "jobpack" &&
+      jobpackStructureId === "ALL" &&
+      (data?.scopes.jobpackStructures?.length || 0) > 1;
+    const defaultDim = getDefaultGroupBy(chartType, scopeType, jpMulti);
+    fetchChartLevel(chartType, defaultDim, []);
+  };
+
+  const handleChartGroupByChange = (chartType: ChartType, nextDim: GroupByDimension) => {
+    const cur = chartStates[chartType];
+    fetchChartLevel(chartType, nextDim, cur.breadcrumbs);
+  };
 
   const handleScopeTypeChange = (nextType: ScopeType) => {
     setScopeType(nextType);
+    setSelectedChartId(null);
+    setJobpackStructureId("ALL");
     if (nextType === "region") {
       setScopeValue("ALL");
     } else if (nextType === "field") {
@@ -111,12 +390,18 @@ export function GlobalAssetDashboard() {
     } else if (nextType === "structure") {
       const firstStruct = data?.scopes.structures[0]?.id;
       setScopeValue(firstStruct != null ? String(firstStruct) : "");
+    } else if (nextType === "jobpack") {
+      const firstJp = data?.scopes.jobpacks?.[0]?.id;
+      setScopeValue(firstJp != null ? String(firstJp) : "");
     }
   };
 
   const handleSaveDefaultScope = () => {
     try {
-      localStorage.setItem(defaultScopeKey, JSON.stringify({ scopeType, scopeValue }));
+      localStorage.setItem(
+        defaultScopeKey,
+        JSON.stringify({ scopeType, scopeValue, jobpackStructureId })
+      );
       toast.success("Default dashboard selection saved for your next login.");
     } catch {
       toast.error("Failed to save default selection.");
@@ -158,11 +443,13 @@ export function GlobalAssetDashboard() {
   const handleExportDashboard = (format: "xlsx" | "csv" | "json") => {
     if (!data) return;
     const rows = [
-      ...data.drillDown.anomalies.map((r) => ({ category: "Anomaly", ...r })),
-      ...data.drillDown.cpReadings.map((r) => ({ category: "CP Reading", ...r })),
-      ...data.drillDown.anodeReadings.map((r) => ({ category: "Anode Depletion", ...r })),
-      ...data.drillDown.marineGrowth.map((r) => ({ category: "Marine Growth", ...r })),
-      ...data.drillDown.scour.map((r) => ({ category: "Scour", ...r })),
+      ...chartStates.anomaly.records.map((r) => ({ category: "Anomaly", ...r })),
+      ...chartStates.cp.records.map((r) => ({ category: "CP Reading", ...r })),
+      ...chartStates.anode.records.map((r) => ({ category: "Anode Depletion", ...r })),
+      ...chartStates.mgi.records.map((r) => ({ category: "Marine Growth", ...r })),
+      ...chartStates.scour.records.map((r) => ({ category: "Scour", ...r })),
+      ...chartStates.fmd.records.map((r) => ({ category: "FMD", ...r })),
+      ...chartStates.utwt.records.map((r) => ({ category: "UT Wall Thickness", ...r })),
     ];
     exportQueryResults({
       filename: `global-asset-analytics-${scopeType}-${scopeValue || "all"}`,
@@ -199,17 +486,30 @@ export function GlobalAssetDashboard() {
     );
   }, [drillDownRows, drillDownSearch]);
 
+  // Determine whether a chart is relevant to the selected structure type (e.g., hide FMD/MGI for Pipeline unless data exists)
+  const isPipeline = data?.selectedStructureType === "pipeline";
+  const jobpackSingleStruct =
+    scopeType === "jobpack" &&
+    (jobpackStructureId !== "ALL" || (data?.scopes.jobpackStructures?.length || 0) <= 1);
+  const shouldShowChart = (id: ChartType) => {
+    if (!visibleCharts.includes(id)) return false;
+    if (isPipeline && (id === "fmd" || id === "mgi") && chartStates[id].data.length === 0) {
+      return false;
+    }
+    return true;
+  };
+
   const kpis = data?.kpis;
 
   return (
     <div className="flex-1 w-full flex flex-col overflow-y-auto overflow-x-hidden custom-scrollbar bg-slate-50/30 dark:bg-transparent animate-in fade-in duration-500">
-      <div className="max-w-7xl mx-auto w-full p-4 sm:p-6 lg:p-8 space-y-6">
+      <div className="max-w-[1600px] mx-auto w-full p-4 sm:p-5 lg:p-6 space-y-4">
         {/* Top Command Header */}
-        <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm p-4 sm:p-5 space-y-4">
-          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-            <div className="flex items-center gap-3.5">
-              <div className="h-12 w-12 rounded-2xl bg-gradient-to-br from-slate-900 to-slate-700 dark:from-white dark:to-slate-300 text-white dark:text-slate-900 flex items-center justify-center shadow-md shrink-0">
-                <LayoutDashboard className="h-6 w-6" />
+        <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm p-4 space-y-3">
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <div className="h-11 w-11 rounded-2xl bg-gradient-to-br from-slate-900 to-slate-700 dark:from-white dark:to-slate-300 text-white dark:text-slate-900 flex items-center justify-center shadow-md shrink-0">
+                <LayoutDashboard className="h-5 w-5" />
               </div>
               <div>
                 <div className="flex items-center gap-2 text-[10px] font-black uppercase tracking-[0.25em] text-slate-400">
@@ -217,7 +517,7 @@ export function GlobalAssetDashboard() {
                   <span className="h-1 w-1 rounded-full bg-blue-500" />
                   <span className="text-slate-700 dark:text-slate-200">Command Centre</span>
                 </div>
-                <h1 className="text-xl sm:text-2xl lg:text-3xl font-black tracking-tight text-slate-900 dark:text-white uppercase leading-tight">
+                <h1 className="text-xl sm:text-2xl font-black tracking-tight text-slate-900 dark:text-white uppercase leading-tight">
                   Global Asset Analytics
                 </h1>
               </div>
@@ -226,9 +526,20 @@ export function GlobalAssetDashboard() {
             <div className="flex flex-wrap items-center gap-2">
               <Button
                 type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setManageChartsOpen(true)}
+                className="h-8 px-3 text-xs font-bold gap-1.5"
+              >
+                <LayoutGrid className="w-3.5 h-3.5" />
+                Manage Charts ({visibleCharts.length + pinnedWidgets.length})
+              </Button>
+
+              <Button
+                type="button"
                 size="sm"
                 onClick={() => setSmartQueryModalOpen(true)}
-                className="h-9 px-3 text-xs font-bold gap-1.5"
+                className="h-8 px-3 text-xs font-bold gap-1.5"
               >
                 <Sparkles className="w-3.5 h-3.5" />
                 Add Chart (Smart Query)
@@ -236,9 +547,9 @@ export function GlobalAssetDashboard() {
 
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
-                  <Button variant="outline" size="sm" className="h-9 px-3 text-xs font-bold gap-1.5">
+                  <Button variant="outline" size="sm" className="h-8 px-3 text-xs font-bold gap-1.5">
                     <Download className="w-3.5 h-3.5" />
-                    Export Data
+                    Export
                   </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" className="w-48">
@@ -258,9 +569,9 @@ export function GlobalAssetDashboard() {
                 type="button"
                 variant="ghost"
                 size="sm"
-                onClick={() => fetchAnalytics(scopeType, scopeValue)}
+                onClick={() => fetchAnalytics(scopeType, scopeValue, jobpackStructureId, latestOnly)}
                 disabled={loading}
-                className="h-9 px-2.5 text-xs"
+                className="h-8 px-2 text-xs"
                 title="Refresh live data"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
@@ -268,11 +579,11 @@ export function GlobalAssetDashboard() {
             </div>
           </div>
 
-          {/* Scope Selector Bar: Region / Oil Field / Structure + Login Default */}
-          <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex flex-col md:flex-row md:items-center justify-between gap-3">
+          {/* Scope Selector Bar */}
+          <div className="pt-2.5 border-t border-slate-100 dark:border-slate-800 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
-                View Scope:
+                Scope:
               </span>
               <div className="inline-flex rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 p-0.5">
                 {(
@@ -280,13 +591,14 @@ export function GlobalAssetDashboard() {
                     { id: "region", label: "Region (All)" },
                     { id: "field", label: "Oil Field" },
                     { id: "structure", label: "Structure" },
+                    { id: "jobpack", label: "Jobpack" },
                   ] as const
                 ).map((opt) => (
                   <button
                     key={opt.id}
                     type="button"
                     onClick={() => handleScopeTypeChange(opt.id)}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                    className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
                       scopeType === opt.id
                         ? "bg-slate-900 text-white dark:bg-white dark:text-slate-900 shadow-sm"
                         : "text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
@@ -298,43 +610,90 @@ export function GlobalAssetDashboard() {
               </div>
 
               {scopeType === "region" ? (
-                <div className="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 text-xs font-semibold text-slate-700 dark:text-slate-200">
+                <div className="px-2.5 py-1 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 text-xs font-semibold text-slate-700 dark:text-slate-200">
                   Full Database ({kpis?.structureCount ?? data?.scopes.structures.length ?? 0} Structures)
                 </div>
               ) : scopeType === "field" ? (
-                <select
-                  aria-label="Select Oil Field"
+                <SearchableSelect
+                  ariaLabel="Select Oil Field"
                   value={scopeValue}
-                  onChange={(e) => setScopeValue(e.target.value)}
-                  className="h-9 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold text-slate-800 dark:text-slate-100"
-                >
-                  {(data?.scopes.fields || []).length === 0 ? (
-                    <option value="">No Oil Fields found</option>
-                  ) : (
-                    data?.scopes.fields.map((f) => (
-                      <option key={f} value={f}>
-                        {f}
-                      </option>
-                    ))
-                  )}
-                </select>
+                  onValueChange={setScopeValue}
+                  placeholder="Select Oil Field..."
+                  searchPlaceholder="Search oil field..."
+                  options={(data?.scopes.fields || []).map((f) => ({ value: f, label: f }))}
+                />
+              ) : scopeType === "structure" ? (
+                <SearchableSelect
+                  ariaLabel="Select Structure"
+                  value={scopeValue}
+                  onValueChange={setScopeValue}
+                  placeholder="Select Structure..."
+                  searchPlaceholder="Search structure or field..."
+                  options={(data?.scopes.structures || []).map((s) => ({
+                    value: String(s.id),
+                    label: `${s.title} (${s.pfield}) — ${s.str_type}`,
+                  }))}
+                />
               ) : (
-                <select
-                  aria-label="Select Structure"
-                  value={scopeValue}
-                  onChange={(e) => setScopeValue(e.target.value)}
-                  className="h-9 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold text-slate-800 dark:text-slate-100 max-w-xs"
-                >
-                  {(data?.scopes.structures || []).length === 0 ? (
-                    <option value="">No Structures found</option>
-                  ) : (
-                    data?.scopes.structures.map((s) => (
-                      <option key={s.id} value={String(s.id)}>
-                        {s.title} ({s.pfield})
-                      </option>
-                    ))
+                <div className="flex flex-wrap items-center gap-2">
+                  <SearchableSelect
+                    ariaLabel="Select Jobpack"
+                    value={scopeValue}
+                    onValueChange={(val) => {
+                      setScopeValue(val);
+                      setJobpackStructureId("ALL");
+                    }}
+                    placeholder="Select Jobpack..."
+                    searchPlaceholder="Search jobpack..."
+                    options={(data?.scopes.jobpacks || []).map((jp) => ({
+                      value: String(jp.id),
+                      label: `${jp.name} (${jp.status || "OPEN"})`,
+                    }))}
+                  />
+
+                  {(data?.scopes.jobpackStructures?.length || 0) > 1 && (
+                    <SearchableSelect
+                      ariaLabel="Select Structure in Jobpack"
+                      value={jobpackStructureId}
+                      onValueChange={setJobpackStructureId}
+                      placeholder="All Structures"
+                      searchPlaceholder="Search structure in jobpack..."
+                      options={[
+                        {
+                          value: "ALL",
+                          label: `All Structures (${data?.scopes.jobpackStructures?.length})`,
+                        },
+                        ...(data?.scopes.jobpackStructures || []).map((s) => ({
+                          value: String(s.id),
+                          label: `${s.title} (${s.str_type})`,
+                        })),
+                      ]}
+                    />
                   )}
-                </select>
+                </div>
+              )}
+
+              {scopeType !== "jobpack" && (
+                <div className="inline-flex rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 p-0.5">
+                  <button
+                    type="button"
+                    onClick={() => setLatestOnly(true)}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
+                      latestOnly ? "bg-blue-600 text-white shadow-sm" : "text-slate-600 dark:text-slate-300"
+                    }`}
+                  >
+                    Latest Inspection
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setLatestOnly(false)}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
+                      !latestOnly ? "bg-blue-600 text-white shadow-sm" : "text-slate-600 dark:text-slate-300"
+                    }`}
+                  >
+                    All Years
+                  </button>
+                </div>
               )}
             </div>
 
@@ -343,7 +702,7 @@ export function GlobalAssetDashboard() {
               variant="outline"
               size="sm"
               onClick={handleSaveDefaultScope}
-              className="h-8 px-3 text-xs font-semibold gap-1.5 self-start md:self-auto"
+              className="h-8 px-3 text-xs font-semibold gap-1.5 self-start lg:self-auto"
             >
               <Star className="w-3.5 h-3.5 text-amber-500" />
               Set as Login Default
@@ -351,178 +710,337 @@ export function GlobalAssetDashboard() {
           </div>
         </div>
 
-        {/* KPI Summary Row with Clear Definitions */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          <div className="p-4 rounded-2xl bg-white dark:bg-slate-900 shadow-sm border border-slate-200 dark:border-slate-800 space-y-1.5">
+        {/* Compact KPI Summary Row */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          <div className="p-3.5 rounded-2xl bg-white dark:bg-slate-900 shadow-sm border border-slate-200 dark:border-slate-800 space-y-1">
             <div className="flex items-center justify-between">
-              <ShieldCheck className="h-5 w-5 text-emerald-500" />
-              <span className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400 uppercase tracking-widest bg-emerald-500/10 px-2 py-0.5 rounded-lg">
+              <ShieldCheck className="h-4 w-4 text-emerald-500" />
+              <span className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400 uppercase bg-emerald-500/10 px-1.5 py-0.5 rounded">
                 Live
               </span>
             </div>
-            <div className="text-2xl font-black tracking-tight text-slate-900 dark:text-white tabular-nums">
+            <div className="text-xl font-black text-slate-900 dark:text-white tabular-nums">
               {loading && !kpis ? "—" : `${kpis?.integrityIndex ?? 100}%`}
             </div>
-            <div className="text-xs font-bold text-slate-700 dark:text-slate-200">
-              Asset Integrity Index
-            </div>
-            <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug">
-              % of inspected components meeting CP (≤ -800 mV) and anomaly-free thresholds.
+            <div className="text-xs font-bold text-slate-700 dark:text-slate-200">Asset Integrity Index</div>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate" title="Components meeting CP and anomaly thresholds">
+              Components meeting CP &amp; anomaly thresholds
             </p>
           </div>
 
-          <div className="p-4 rounded-2xl bg-white dark:bg-slate-900 shadow-sm border border-slate-200 dark:border-slate-800 space-y-1.5">
+          <div className="p-3.5 rounded-2xl bg-white dark:bg-slate-900 shadow-sm border border-slate-200 dark:border-slate-800 space-y-1">
             <div className="flex items-center justify-between">
-              <Activity className="h-5 w-5 text-blue-500" />
-              <span className="text-[10px] font-bold text-blue-600 dark:text-blue-400 uppercase tracking-widest bg-blue-500/10 px-2 py-0.5 rounded-lg">
+              <Activity className="h-4 w-4 text-blue-500" />
+              <span className="text-[10px] font-bold text-blue-600 dark:text-blue-400 uppercase bg-blue-500/10 px-1.5 py-0.5 rounded">
                 Catalogue
               </span>
             </div>
-            <div className="text-2xl font-black tracking-tight text-slate-900 dark:text-white tabular-nums">
+            <div className="text-xl font-black text-slate-900 dark:text-white tabular-nums">
               {loading && !kpis
                 ? "—"
                 : `${(kpis?.inspectedComponents ?? 0).toLocaleString()} / ${(kpis?.totalComponents ?? 0).toLocaleString()}`}
             </div>
-            <div className="text-xs font-bold text-slate-700 dark:text-slate-200">
-              Inspected Components
-            </div>
-            <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug">
-              Catalogue nodes/members with recorded underwater inspection data in scope.
+            <div className="text-xs font-bold text-slate-700 dark:text-slate-200">Inspected Components</div>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+              Catalogue nodes with inspection records
             </p>
           </div>
 
           <div
-            onClick={() => data && openDrillDown("Open & Closed Anomalies", data.drillDown.anomalies)}
-            className="p-4 rounded-2xl bg-white dark:bg-slate-900 shadow-sm border border-slate-200 dark:border-slate-800 space-y-1.5 cursor-pointer hover:border-amber-500/50 transition-colors"
+            onClick={() => openDrillDown("Open & Closed Anomalies", chartStates.anomaly.records)}
+            className="p-3.5 rounded-2xl bg-white dark:bg-slate-900 shadow-sm border border-slate-200 dark:border-slate-800 space-y-1 cursor-pointer hover:border-amber-500/50"
           >
             <div className="flex items-center justify-between">
-              <AlertTriangle className="h-5 w-5 text-amber-500" />
-              <span className="text-[10px] font-bold text-amber-600 dark:text-amber-400 uppercase tracking-widest bg-amber-500/10 px-2 py-0.5 rounded-lg">
+              <AlertTriangle className="h-4 w-4 text-amber-500" />
+              <span className="text-[10px] font-bold text-amber-600 dark:text-amber-400 uppercase bg-amber-500/10 px-1.5 py-0.5 rounded">
                 Action
               </span>
             </div>
-            <div className="text-2xl font-black tracking-tight text-slate-900 dark:text-white tabular-nums">
+            <div className="text-xl font-black text-slate-900 dark:text-white tabular-nums">
               {loading && !kpis ? "—" : kpis?.openAnomalies ?? 0}{" "}
-              <span className="text-xs font-bold text-red-500">
-                ({kpis?.criticalAnomalies ?? 0} Critical)
-              </span>
+              <span className="text-xs font-bold text-red-500">({kpis?.criticalAnomalies ?? 0} Critical)</span>
             </div>
-            <div className="text-xs font-bold text-slate-700 dark:text-slate-200">
-              Open Anomalies (P1/P2)
-            </div>
-            <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug">
-              Unrectified anomalies awaiting engineering close-out (click to drill down).
-            </p>
+            <div className="text-xs font-bold text-slate-700 dark:text-slate-200">Open Anomalies (P1/P2)</div>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">Click to view unrectified anomalies</p>
           </div>
 
-          <div className="p-4 rounded-2xl bg-white dark:bg-slate-900 shadow-sm border border-slate-200 dark:border-slate-800 space-y-1.5">
+          <div className="p-3.5 rounded-2xl bg-white dark:bg-slate-900 shadow-sm border border-slate-200 dark:border-slate-800 space-y-1">
             <div className="flex items-center justify-between">
-              <ClipboardCheck className="h-5 w-5 text-purple-500" />
-              <span className="text-[10px] font-bold text-purple-600 dark:text-purple-400 uppercase tracking-widest bg-purple-500/10 px-2 py-0.5 rounded-lg">
+              <ClipboardCheck className="h-4 w-4 text-purple-500" />
+              <span className="text-[10px] font-bold text-purple-600 dark:text-purple-400 uppercase bg-purple-500/10 px-1.5 py-0.5 rounded">
                 Campaign
               </span>
             </div>
-            <div className="text-2xl font-black tracking-tight text-slate-900 dark:text-white tabular-nums">
+            <div className="text-xl font-black text-slate-900 dark:text-white tabular-nums">
               {loading && !kpis ? "—" : `${kpis?.sowCompletion ?? 0}%`}
             </div>
             <div className="text-xs font-bold text-slate-700 dark:text-slate-200">
-              SOW / Coverage ({kpis?.activeCampaigns ?? 0} Jobpacks)
+              SOW Coverage ({kpis?.activeCampaigns ?? 0} Jobpacks)
             </div>
-            <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug">
-              Inspection completion ratio across catalogue components and active jobpacks.
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+              Completion across active jobpacks
             </p>
           </div>
         </div>
 
-        {/* Charts Grid */}
+        {/* All Charts Grid (Compact resting state -> Expand on select) */}
         {loading && !data ? (
-          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5 pb-10">
-            {[...Array(5)].map((_, i) => (
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 pb-8">
+            {[...Array(8)].map((_, i) => (
               <div
                 key={i}
-                className="h-[340px] rounded-2xl bg-slate-100 dark:bg-slate-900 animate-pulse border border-slate-200 dark:border-slate-800 flex items-center justify-center"
+                className="h-[270px] rounded-2xl bg-slate-100 dark:bg-slate-900 animate-pulse border border-slate-200 dark:border-slate-800 flex items-center justify-center"
               >
-                <Loader2 className="w-6 h-6 animate-spin text-slate-400" />
+                <Loader2 className="w-5 h-5 animate-spin text-slate-400" />
               </div>
             ))}
           </div>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5 pb-10">
-            <AnalyticsChartCard
-              title="Anomaly Closure Trend"
-              subtitle="Rectified vs Open anomalies by discovery year"
-              data={data?.charts.anomalyTrend || []}
-              xKey="year"
-              defaultStyle="stacked"
-              allowedStyles={["stacked", "bar", "line", "area"]}
-              series={[
-                { key: "closed", label: "Rectified", color: "#10b981", stackId: "anom" },
-                { key: "open", label: "Open", color: "#ef4444", stackId: "anom" },
-              ]}
-              sourceLabel="Source: v_smart_query_anomalies"
-              onDrillDown={() => data && openDrillDown("Anomaly Records", data.drillDown.anomalies)}
-            />
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 pb-8">
+            {shouldShowChart("anomaly") && (
+              <AnalyticsChartCard
+                title="Anomaly Closure Trend"
+                subtitle="Rectified vs Open anomalies"
+                data={chartStates.anomaly.data}
+                xKey="label"
+                defaultStyle="stacked"
+                allowedStyles={["stacked", "bar", "line", "area"]}
+                series={[
+                  { key: "closed", label: "Rectified", color: "#10b981", stackId: "anom" },
+                  { key: "open", label: "Open", color: "#ef4444", stackId: "anom" },
+                ]}
+                sourceLabel="insp_anomalies"
+                groupBy={chartStates.anomaly.groupBy}
+                allowedGroupBy={getAllowedGroupBy(scopeType, chartStates.anomaly.breadcrumbs, jobpackSingleStruct)}
+                onGroupByChange={(dim) => handleChartGroupByChange("anomaly", dim)}
+                breadcrumbs={chartStates.anomaly.breadcrumbs}
+                onBreadcrumbBack={() => handleChartBack("anomaly")}
+                onBreadcrumbReset={() => handleChartReset("anomaly")}
+                onItemClick={(label) => handleChartItemClick("anomaly", label)}
+                records={chartStates.anomaly.records}
+                loading={chartStates.anomaly.loading}
+                isSelected={selectedChartId === "anomaly"}
+                onToggleSelect={() => setSelectedChartId((cur) => (cur === "anomaly" ? null : "anomaly"))}
+                onRemove={() => toggleChartVisibility("anomaly")}
+                onDrillDown={() => openDrillDown("Anomaly Records", chartStates.anomaly.records)}
+              />
+            )}
 
-            <AnalyticsChartCard
-              title="CP Potential Trend (mV)"
-              subtitle="Average CP reading vs -800 mV Ag/AgCl threshold"
-              data={data?.charts.cpTrend || []}
-              xKey="year"
-              defaultStyle="line"
-              allowedStyles={["line", "area", "bar"]}
-              yAxisUnit=" mV"
-              referenceLine={{ y: -800, label: "-800 mV (ISO 19902)", color: "#f59e0b" }}
-              series={[{ key: "avgCp", label: "Avg CP (mV)", color: "#0ea5e9" }]}
-              sourceLabel="Source: v_smart_query_inspection_records"
-              onDrillDown={() => data && openDrillDown("CP Potential Readings", data.drillDown.cpReadings)}
-            />
+            {shouldShowChart("anomalyPriority") && (
+              <AnalyticsChartCard
+                title="Anomaly Priority Breakdown"
+                subtitle="Open anomalies by P1 / P2 / P3"
+                data={chartStates.anomalyPriority.data}
+                xKey="label"
+                defaultStyle="stacked"
+                allowedStyles={["stacked", "bar", "line"]}
+                series={[
+                  { key: "p1", label: "P1 Critical", color: "#dc2626", stackId: "prio" },
+                  { key: "p2", label: "P2 Major", color: "#f59e0b", stackId: "prio" },
+                  { key: "p3", label: "P3 Minor", color: "#3b82f6", stackId: "prio" },
+                ]}
+                sourceLabel="insp_anomalies"
+                groupBy={chartStates.anomalyPriority.groupBy}
+                allowedGroupBy={getAllowedGroupBy(scopeType, chartStates.anomalyPriority.breadcrumbs, jobpackSingleStruct)}
+                onGroupByChange={(dim) => handleChartGroupByChange("anomalyPriority", dim)}
+                breadcrumbs={chartStates.anomalyPriority.breadcrumbs}
+                onBreadcrumbBack={() => handleChartBack("anomalyPriority")}
+                onBreadcrumbReset={() => handleChartReset("anomalyPriority")}
+                onItemClick={(label) => handleChartItemClick("anomalyPriority", label)}
+                records={chartStates.anomalyPriority.records}
+                loading={chartStates.anomalyPriority.loading}
+                isSelected={selectedChartId === "anomalyPriority"}
+                onToggleSelect={() =>
+                  setSelectedChartId((cur) => (cur === "anomalyPriority" ? null : "anomalyPriority"))
+                }
+                onRemove={() => toggleChartVisibility("anomalyPriority")}
+                onDrillDown={() => openDrillDown("Open Anomalies by Priority", chartStates.anomalyPriority.records)}
+              />
+            )}
 
-            <AnalyticsChartCard
-              title="Anode Depletion by Zone"
-              subtitle="Average depletion % & missing anodes per elevation band"
-              data={data?.charts.anodeTrend || []}
-              xKey="zone"
-              defaultStyle="bar"
-              allowedStyles={["bar", "line", "area"]}
-              series={[
-                { key: "avgDepletion", label: "Avg Depletion %", color: "#f97316" },
-                { key: "missingCount", label: "Missing (100%)", color: "#ef4444" },
-              ]}
-              sourceLabel="Elevation bands: Splash to Mudline"
-              onDrillDown={() => data && openDrillDown("Anode Depletion Readings", data.drillDown.anodeReadings)}
-            />
+            {shouldShowChart("cp") && (
+              <AnalyticsChartCard
+                title="CP Potential Trend (mV)"
+                subtitle="Avg & Worst-Case CP vs -800 mV"
+                data={chartStates.cp.data}
+                xKey="label"
+                defaultStyle="line"
+                allowedStyles={["line", "area", "bar"]}
+                yAxisUnit=" mV"
+                referenceLine={{ y: -800, label: "-800 mV (ISO 19902)", color: "#f59e0b" }}
+                series={[
+                  { key: "avgCp", label: "Avg CP (mV)", color: "#0ea5e9" },
+                  { key: "worstCp", label: "Worst CP (mV)", color: "#ef4444" },
+                ]}
+                sourceLabel="insp_records"
+                groupBy={chartStates.cp.groupBy}
+                allowedGroupBy={getAllowedGroupBy(scopeType, chartStates.cp.breadcrumbs, jobpackSingleStruct)}
+                onGroupByChange={(dim) => handleChartGroupByChange("cp", dim)}
+                breadcrumbs={chartStates.cp.breadcrumbs}
+                onBreadcrumbBack={() => handleChartBack("cp")}
+                onBreadcrumbReset={() => handleChartReset("cp")}
+                onItemClick={(label) => handleChartItemClick("cp", label)}
+                records={chartStates.cp.records}
+                loading={chartStates.cp.loading}
+                isSelected={selectedChartId === "cp"}
+                onToggleSelect={() => setSelectedChartId((cur) => (cur === "cp" ? null : "cp"))}
+                onRemove={() => toggleChartVisibility("cp")}
+                onDrillDown={() => openDrillDown("CP Potential Readings", chartStates.cp.records)}
+              />
+            )}
 
-            <AnalyticsChartCard
-              title="Marine Growth vs Design Limit"
-              subtitle="Average soft & hard marine growth (mm) by zone"
-              data={data?.charts.marineGrowthTrend || []}
-              xKey="zone"
-              defaultStyle="area"
-              allowedStyles={["area", "bar", "line"]}
-              yAxisUnit="mm"
-              referenceLine={{ y: 100, label: "100 mm Design Limit", color: "#ef4444" }}
-              series={[
-                { key: "avgSoft", label: "Soft Growth (mm)", color: "#64748b" },
-                { key: "avgHard", label: "Hard Growth (mm)", color: "#0f766e" },
-              ]}
-              sourceLabel="Source: v_smart_query_inspection_records"
-              onDrillDown={() => data && openDrillDown("Marine Growth Measurements", data.drillDown.marineGrowth)}
-            />
+            {shouldShowChart("anode") && (
+              <AnalyticsChartCard
+                title="Anode Depletion"
+                subtitle="Avg & Max depletion % & missing"
+                data={chartStates.anode.data}
+                xKey="label"
+                defaultStyle="bar"
+                allowedStyles={["bar", "line", "area"]}
+                series={[
+                  { key: "avgDepletion", label: "Avg Depletion %", color: "#f97316" },
+                  { key: "maxDepletion", label: "Max Depletion %", color: "#dc2626" },
+                  { key: "missingCount", label: "Missing (100%)", color: "#7f1d1d" },
+                ]}
+                sourceLabel="insp_records"
+                groupBy={chartStates.anode.groupBy}
+                allowedGroupBy={getAllowedGroupBy(scopeType, chartStates.anode.breadcrumbs, jobpackSingleStruct)}
+                onGroupByChange={(dim) => handleChartGroupByChange("anode", dim)}
+                breadcrumbs={chartStates.anode.breadcrumbs}
+                onBreadcrumbBack={() => handleChartBack("anode")}
+                onBreadcrumbReset={() => handleChartReset("anode")}
+                onItemClick={(label) => handleChartItemClick("anode", label)}
+                records={chartStates.anode.records}
+                loading={chartStates.anode.loading}
+                isSelected={selectedChartId === "anode"}
+                onToggleSelect={() => setSelectedChartId((cur) => (cur === "anode" ? null : "anode"))}
+                onRemove={() => toggleChartVisibility("anode")}
+                onDrillDown={() => openDrillDown("Anode Depletion Readings", chartStates.anode.records)}
+              />
+            )}
 
-            <AnalyticsChartCard
-              title="Scour Depth & Exposure"
-              subtitle="Average & maximum recorded scour depth by year"
-              data={data?.charts.scourTrend || []}
-              xKey="year"
-              defaultStyle="line"
-              allowedStyles={["line", "area", "bar"]}
-              series={[
-                { key: "avgScour", label: "Avg Scour", color: "#d97706" },
-                { key: "maxScour", label: "Max Scour", color: "#eab308" },
-              ]}
-              sourceLabel="Mudline Survey & Riser Base"
-              onDrillDown={() => data && openDrillDown("Scour & Exposure Records", data.drillDown.scour)}
-            />
+            {shouldShowChart("mgi") && (
+              <AnalyticsChartCard
+                title="Marine Growth (MGI)"
+                subtitle="RMGI & MGROW effective thickness"
+                data={chartStates.mgi.data}
+                xKey="label"
+                defaultStyle="bar"
+                allowedStyles={["bar", "area", "line"]}
+                yAxisUnit="mm"
+                series={[
+                  { key: "avgEffective", label: "Avg Effective (mm)", color: "#0f766e" },
+                  { key: "maxEffective", label: "Max Effective (mm)", color: "#f59e0b" },
+                  { key: "minEffective", label: "Min Effective (mm)", color: "#64748b" },
+                  { key: "designLimit", label: "Max Allowable (mm)", color: "#ef4444" },
+                ]}
+                sourceLabel={
+                  data?.mgiProfileName ? `Profile: ${data.mgiProfileName}` : "RMGI & MGROW"
+                }
+                groupBy={chartStates.mgi.groupBy}
+                allowedGroupBy={getAllowedGroupBy(scopeType, chartStates.mgi.breadcrumbs, jobpackSingleStruct)}
+                onGroupByChange={(dim) => handleChartGroupByChange("mgi", dim)}
+                breadcrumbs={chartStates.mgi.breadcrumbs}
+                onBreadcrumbBack={() => handleChartBack("mgi")}
+                onBreadcrumbReset={() => handleChartReset("mgi")}
+                onItemClick={(label) => handleChartItemClick("mgi", label)}
+                records={chartStates.mgi.records}
+                loading={chartStates.mgi.loading}
+                isSelected={selectedChartId === "mgi"}
+                onToggleSelect={() => setSelectedChartId((cur) => (cur === "mgi" ? null : "mgi"))}
+                onRemove={() => toggleChartVisibility("mgi")}
+                onDrillDown={() => openDrillDown("Marine Growth Effective Thickness", chartStates.mgi.records)}
+              />
+            )}
+
+            {shouldShowChart("scour") && (
+              <AnalyticsChartCard
+                title="Scour Depth & Exposure"
+                subtitle="Average & max seabed scour"
+                data={chartStates.scour.data}
+                xKey="label"
+                defaultStyle="line"
+                allowedStyles={["line", "area", "bar"]}
+                series={[
+                  { key: "avgScour", label: "Avg Scour", color: "#d97706" },
+                  { key: "maxScour", label: "Max Scour", color: "#eab308" },
+                ]}
+                sourceLabel="Mudline Survey"
+                groupBy={chartStates.scour.groupBy}
+                allowedGroupBy={getAllowedGroupBy(scopeType, chartStates.scour.breadcrumbs, jobpackSingleStruct)}
+                onGroupByChange={(dim) => handleChartGroupByChange("scour", dim)}
+                breadcrumbs={chartStates.scour.breadcrumbs}
+                onBreadcrumbBack={() => handleChartBack("scour")}
+                onBreadcrumbReset={() => handleChartReset("scour")}
+                onItemClick={(label) => handleChartItemClick("scour", label)}
+                records={chartStates.scour.records}
+                loading={chartStates.scour.loading}
+                isSelected={selectedChartId === "scour"}
+                onToggleSelect={() => setSelectedChartId((cur) => (cur === "scour" ? null : "scour"))}
+                onRemove={() => toggleChartVisibility("scour")}
+                onDrillDown={() => openDrillDown("Scour & Exposure Records", chartStates.scour.records)}
+              />
+            )}
+
+            {shouldShowChart("fmd") && (
+              <AnalyticsChartCard
+                title="Flooded Member Detection (FMD)"
+                subtitle="Dry vs Flooded structural members"
+                data={chartStates.fmd.data}
+                xKey="label"
+                defaultStyle="stacked"
+                allowedStyles={["stacked", "bar", "line"]}
+                series={[
+                  { key: "dry", label: "Dry", color: "#10b981", stackId: "fmd" },
+                  { key: "flooded", label: "Flooded", color: "#ef4444", stackId: "fmd" },
+                ]}
+                sourceLabel="FMD / RFMD"
+                groupBy={chartStates.fmd.groupBy}
+                allowedGroupBy={getAllowedGroupBy(scopeType, chartStates.fmd.breadcrumbs, jobpackSingleStruct)}
+                onGroupByChange={(dim) => handleChartGroupByChange("fmd", dim)}
+                breadcrumbs={chartStates.fmd.breadcrumbs}
+                onBreadcrumbBack={() => handleChartBack("fmd")}
+                onBreadcrumbReset={() => handleChartReset("fmd")}
+                onItemClick={(label) => handleChartItemClick("fmd", label)}
+                records={chartStates.fmd.records}
+                loading={chartStates.fmd.loading}
+                isSelected={selectedChartId === "fmd"}
+                onToggleSelect={() => setSelectedChartId((cur) => (cur === "fmd" ? null : "fmd"))}
+                onRemove={() => toggleChartVisibility("fmd")}
+                onDrillDown={() => openDrillDown("FMD Inspection Records", chartStates.fmd.records)}
+              />
+            )}
+
+            {shouldShowChart("utwt") && (
+              <AnalyticsChartCard
+                title="UT Wall Thickness & Loss"
+                subtitle="Nominal vs Min/Avg measured (mm)"
+                data={chartStates.utwt.data}
+                xKey="label"
+                defaultStyle="bar"
+                allowedStyles={["bar", "line", "area"]}
+                yAxisUnit="mm"
+                series={[
+                  { key: "nominal", label: "Nominal (mm)", color: "#64748b" },
+                  { key: "avgThickness", label: "Avg (mm)", color: "#3b82f6" },
+                  { key: "minThickness", label: "Min (mm)", color: "#ef4444" },
+                ]}
+                sourceLabel="UTWT / RUTWT"
+                groupBy={chartStates.utwt.groupBy}
+                allowedGroupBy={getAllowedGroupBy(scopeType, chartStates.utwt.breadcrumbs, jobpackSingleStruct)}
+                onGroupByChange={(dim) => handleChartGroupByChange("utwt", dim)}
+                breadcrumbs={chartStates.utwt.breadcrumbs}
+                onBreadcrumbBack={() => handleChartBack("utwt")}
+                onBreadcrumbReset={() => handleChartReset("utwt")}
+                onItemClick={(label) => handleChartItemClick("utwt", label)}
+                records={chartStates.utwt.records}
+                loading={chartStates.utwt.loading}
+                isSelected={selectedChartId === "utwt"}
+                onToggleSelect={() => setSelectedChartId((cur) => (cur === "utwt" ? null : "utwt"))}
+                onRemove={() => toggleChartVisibility("utwt")}
+                onDrillDown={() => openDrillDown("UT Wall Thickness Records", chartStates.utwt.records)}
+              />
+            )}
 
             {pinnedWidgets.map((w) => (
               <SmartQueryChartWidget
@@ -536,6 +1054,73 @@ export function GlobalAssetDashboard() {
         )}
       </div>
 
+      {/* Manage Charts Dialog (Add / Remove Chart Boxes + Smart Query) */}
+      <Dialog open={manageChartsOpen} onOpenChange={setManageChartsOpen}>
+        <DialogContent className="max-w-lg bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-base font-bold">
+              <LayoutGrid className="w-4 h-4 text-blue-500" />
+              Manage Dashboard Charts
+            </DialogTitle>
+          </DialogHeader>
+
+          <div className="space-y-2 max-h-[55vh] overflow-y-auto pr-1">
+            {CHART_CATALOG.map((item) => {
+              const checked = visibleCharts.includes(item.id);
+              return (
+                <label
+                  key={item.id}
+                  className="flex items-start justify-between gap-3 p-2.5 rounded-xl border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/50 cursor-pointer"
+                >
+                  <div className="flex items-start gap-2.5">
+                    <Checkbox
+                      checked={checked}
+                      onCheckedChange={() => toggleChartVisibility(item.id)}
+                      className="mt-0.5"
+                    />
+                    <div>
+                      <div className="text-xs font-bold text-slate-900 dark:text-white">{item.label}</div>
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400">{item.description}</div>
+                    </div>
+                  </div>
+                  <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 shrink-0">
+                    {item.appliesTo}
+                  </span>
+                </label>
+              );
+            })}
+          </div>
+
+          <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="text-xs"
+              onClick={() => {
+                setVisibleCharts(DEFAULT_VISIBLE_CHARTS);
+                try {
+                  localStorage.setItem(visibleChartsKey, JSON.stringify(DEFAULT_VISIBLE_CHARTS));
+                } catch {}
+              }}
+            >
+              Show All Built-in
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              className="text-xs gap-1.5"
+              onClick={() => {
+                setManageChartsOpen(false);
+                setSmartQueryModalOpen(true);
+              }}
+            >
+              <Sparkles className="w-3.5 h-3.5" /> Add Custom (Smart Query)
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+
       {/* Smart Query Pin Modal */}
       <SmartQueryWidgetModal
         open={smartQueryModalOpen}
@@ -547,7 +1132,9 @@ export function GlobalAssetDashboard() {
       <Dialog open={drillDownOpen} onOpenChange={setDrillDownOpen}>
         <DialogContent className="max-w-4xl max-h-[85vh] flex flex-col bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800">
           <DialogHeader>
-            <DialogTitle className="text-base font-bold">{drillDownTitle}</DialogTitle>
+            <DialogTitle className="text-base font-bold">
+              {drillDownTitle} ({filteredDrillDown.length.toLocaleString()} records)
+            </DialogTitle>
           </DialogHeader>
 
           <div className="flex flex-wrap items-center justify-between gap-2 pb-2">
@@ -586,7 +1173,7 @@ export function GlobalAssetDashboard() {
             </Button>
           </div>
 
-          <div className="flex-1 overflow-auto border border-slate-200 dark:border-slate-800 rounded-xl">
+          <div className="flex-1 min-h-0 overflow-auto border border-slate-200 dark:border-slate-800 rounded-xl">
             <table className="w-full text-left text-xs border-collapse">
               <thead className="bg-slate-50 dark:bg-slate-800/80 sticky top-0">
                 <tr className="border-b border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-300">
