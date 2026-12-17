@@ -346,6 +346,9 @@ export const PATCH = withTenant(async (request: NextRequest, { user, companyId }
     meta.inspectionDate = nextDate;
     meta.status = "PENDING";
     meta.linkedJobpack = null;
+  } else if (action === "RELEASE_JOBPACK") {
+    meta.status = "PENDING";
+    meta.linkedJobpack = null;
   } else {
     if (isPlanLocked(existing)) {
       return NextResponse.json(

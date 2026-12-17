@@ -17,6 +17,7 @@ import { Database } from "@/supabase/schema";
 import moment from "moment";
 import Link from "next/link";
 import { mutate } from "swr";
+import { useQueryClient } from "@tanstack/react-query";
 import { fetcher } from "@/utils/utils";
 import { toast } from "sonner";
 import { Trash2, Edit2, Plus, Calendar, CheckCircle, FileText, Printer, Activity } from "lucide-react";
@@ -622,10 +623,13 @@ export const jobpacks: ColumnDef<Jobpack>[] = [
 ];
 
 export function JobpackActions({ row }: { row: any }) {
+  const queryClient = useQueryClient();
   const item = row.original;
   const metadata = item.metadata as any || {};
   const structureStatus = metadata.structure_status || {};
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [deleteErrorDetail, setDeleteErrorDetail] = useState<string | null>(null);
   const [summaryOpen, setSummaryOpen] = useState(false);
   const [loading, setLoading] = useState(false);
 
@@ -646,12 +650,37 @@ export function JobpackActions({ row }: { row: any }) {
   const onDelete = async () => {
     try {
       setLoading(true);
+      setDeleteError(null);
+      setDeleteErrorDetail(null);
       await fetcher(`/api/jobpack/${item.id}`, { method: 'DELETE' });
-      mutate('/api/jobpack');
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["jobpack"] }),
+        queryClient.invalidateQueries({ queryKey: ["inspection-planning"] }),
+      ]);
+      mutate((key: any) => typeof key === "string" && key.startsWith("/api/jobpack"));
+      mutate((key: any) => typeof key === "string" && key.startsWith("/api/inspection-planning"));
       toast.success("Work Pack deleted");
       setDeleteOpen(false);
-    } catch (e) {
-      toast.error("Failed to delete");
+    } catch (e: any) {
+      const msg = String(e?.message || "Failed to delete Job Pack");
+      const lower = msg.toLowerCase();
+      const isInspBlocked =
+        lower.includes("inspection data") ||
+        lower.includes("foreign key") ||
+        lower.includes("violates") ||
+        lower.includes("insp_rov_jobs") ||
+        lower.includes("insp_dive_jobs") ||
+        lower.includes("insp_records");
+      const friendlyMsg = isInspBlocked
+        ? "This Job Pack cannot be deleted because inspection data or work logs (ROV jobs, diving jobs, or inspection records) have already been recorded against it. Please close the Job Pack instead."
+        : msg;
+      setDeleteError(friendlyMsg);
+      setDeleteErrorDetail(e?.detail || msg);
+      toast.error(isInspBlocked ? "Cannot Delete Job Pack" : msg, {
+        description: isInspBlocked
+          ? "Inspection data is already recorded under this Job Pack."
+          : undefined,
+      });
     } finally {
       setLoading(false);
     }
@@ -766,7 +795,13 @@ export function JobpackActions({ row }: { row: any }) {
           </DropdownMenuItem>
           <DropdownMenuItem
             className={canDelete ? "cursor-pointer text-red-600 font-bold" : "cursor-not-allowed opacity-50 text-slate-400"}
-            onClick={() => canDelete && setDeleteOpen(true)}
+            onClick={() => {
+              if (canDelete) {
+                setDeleteError(null);
+                setDeleteErrorDetail(null);
+                setDeleteOpen(true);
+              }
+            }}
             disabled={!canDelete}
           >
             <Trash2 size={16} className="mr-2" /> Delete
@@ -776,11 +811,19 @@ export function JobpackActions({ row }: { row: any }) {
 
       <DeleteConfirmDialog
         open={deleteOpen}
-        onOpenChange={setDeleteOpen}
+        onOpenChange={(open) => {
+          setDeleteOpen(open);
+          if (!open) {
+            setDeleteError(null);
+            setDeleteErrorDetail(null);
+          }
+        }}
         onConfirm={onDelete}
         loading={loading}
+        error={deleteError}
+        errorDetail={deleteErrorDetail}
         title="Delete Job Pack"
-        description={`Are you sure you want to delete this Work Pack?${hasInspections ? " WARNING: This Job Pack has assigned inspections which will also be deleted." : ""}`}
+        description={`Are you sure you want to delete this Work Pack?${hasInspections ? " Note: If inspection data has already been recorded, deletion will be blocked." : ""}`}
       />
 
       <JobPackSummaryPreviewDialog
