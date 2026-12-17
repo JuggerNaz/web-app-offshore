@@ -858,36 +858,51 @@ export function GlobalAssetDashboard() {
               />
             )}
 
-            {shouldShowChart("cp") && (
-              <AnalyticsChartCard
-                title="CP Potential Trend (mV)"
-                subtitle="Avg & Worst-Case CP vs -800 mV"
-                data={chartStates.cp.data}
-                xKey="label"
-                defaultStyle="line"
-                allowedStyles={["line", "area", "bar"]}
-                yAxisUnit=" mV"
-                referenceLine={{ y: -800, label: "-800 mV (ISO 19902)", color: "#f59e0b" }}
-                series={[
-                  { key: "avgCp", label: "Avg CP (mV)", color: "#0ea5e9" },
-                  { key: "worstCp", label: "Worst CP (mV)", color: "#ef4444" },
-                ]}
-                sourceLabel="insp_records"
-                groupBy={chartStates.cp.groupBy}
-                allowedGroupBy={getAllowedGroupBy(scopeType, chartStates.cp.breadcrumbs, jobpackSingleStruct)}
-                onGroupByChange={(dim) => handleChartGroupByChange("cp", dim)}
-                breadcrumbs={chartStates.cp.breadcrumbs}
-                onBreadcrumbBack={() => handleChartBack("cp")}
-                onBreadcrumbReset={() => handleChartReset("cp")}
-                onItemClick={(label) => handleChartItemClick("cp", label)}
-                records={chartStates.cp.records}
-                loading={chartStates.cp.loading}
-                isSelected={selectedChartId === "cp"}
-                onToggleSelect={() => setSelectedChartId((cur) => (cur === "cp" ? null : "cp"))}
-                onRemove={() => toggleChartVisibility("cp")}
-                onDrillDown={() => openDrillDown("CP Potential Readings", chartStates.cp.records)}
-              />
-            )}
+            {shouldShowChart("cp") && (() => {
+              const cpMin = data?.cpCriteria?.minMv ?? -1150;
+              const cpMax = data?.cpCriteria?.maxMv ?? -800;
+              return (
+                <AnalyticsChartCard
+                  title="CP Potential Trend (mV)"
+                  subtitle={`Protected range: ${cpMin} to ${cpMax} mV`}
+                  data={chartStates.cp.data}
+                  xKey="label"
+                  defaultStyle="line"
+                  allowedStyles={["line", "area", "bar"]}
+                  yAxisUnit=" mV"
+                  yDomain={[
+                    (dataMin: number) => Math.min(dataMin, cpMin - 100),
+                    (dataMax: number) => Math.max(dataMax, cpMax + 100),
+                  ] as any}
+                  referenceLines={[
+                    { y: cpMax, label: `Max ${cpMax} mV`, color: "#f59e0b" },
+                    { y: cpMin, label: `Min ${cpMin} mV`, color: "#ef4444" },
+                  ]}
+                  series={[
+                    { key: "avgCp", label: "Avg CP (mV)", color: "#0ea5e9" },
+                    { key: "worstCp", label: "Worst CP (mV)", color: "#ef4444" },
+                  ]}
+                  sourceLabel={
+                    data?.cpCriteria?.procedureName
+                      ? `Criteria: ${data.cpCriteria.procedureName}`
+                      : "Defect Criteria (CP)"
+                  }
+                  groupBy={chartStates.cp.groupBy}
+                  allowedGroupBy={getAllowedGroupBy(scopeType, chartStates.cp.breadcrumbs, jobpackSingleStruct)}
+                  onGroupByChange={(dim) => handleChartGroupByChange("cp", dim)}
+                  breadcrumbs={chartStates.cp.breadcrumbs}
+                  onBreadcrumbBack={() => handleChartBack("cp")}
+                  onBreadcrumbReset={() => handleChartReset("cp")}
+                  onItemClick={(label) => handleChartItemClick("cp", label)}
+                  records={chartStates.cp.records}
+                  loading={chartStates.cp.loading}
+                  isSelected={selectedChartId === "cp"}
+                  onToggleSelect={() => setSelectedChartId((cur) => (cur === "cp" ? null : "cp"))}
+                  onRemove={() => toggleChartVisibility("cp")}
+                  onDrillDown={() => openDrillDown("CP Potential Readings", chartStates.cp.records)}
+                />
+              );
+            })()}
 
             {shouldShowChart("anode") && (
               <AnalyticsChartCard

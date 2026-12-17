@@ -59,6 +59,93 @@ export async function fetchAllPaginated(
   return { data: all, error: null };
 }
 
+function extractAllCpReadings(d: any): Array<{ cp: number; label: string }> {
+  if (!d || typeof d !== "object") return [];
+  const results: Array<{ cp: number; label: string }> = [];
+
+  const pushVal = (raw: any, label: string) => {
+    const n = parseNumeric(raw);
+    if (n === null || n === 0) return;
+    results.push({ cp: n > 0 ? -n : n, label });
+  };
+
+  // Scalar CP fields across all inspection types (excluding pre/post dive calibration checks)
+  const scalarKeys: Array<[string, string]> = [
+    ["cp_rdg", "CP"],
+    ["cp_reading_mv", "CP"],
+    ["cp_reading", "CP"],
+    ["cp", "CP"],
+    ["anode_cp", "Anode CP"],
+    ["cp_fg_rdg", "FG CP"],
+    ["member_cp_2", "Member CP 2"],
+    ["cp_at_12clk", "CP 12h"],
+    ["cp_at_3clk", "CP 3h"],
+    ["cp_at_6clk", "CP 6h"],
+    ["cp_at_9clk", "CP 9h"],
+  ];
+  scalarKeys.forEach(([key, lbl]) => {
+    if (d[key] !== undefined && d[key] !== null && d[key] !== "") {
+      pushVal(d[key], lbl);
+    }
+  });
+
+  // Additional CP repeater: cp_rdg_additional (array of { reading, location } or JSON string or scalar)
+  const parseRepeater = (val: any) => {
+    if (!val) return [];
+    if (Array.isArray(val)) return val;
+    if (typeof val === "string" && val.trim().startsWith("[")) {
+      try {
+        const parsed = JSON.parse(val);
+        return Array.isArray(parsed) ? parsed : [];
+      } catch {
+        return [];
+      }
+    }
+    return [];
+  };
+
+  const addArr = parseRepeater(d.cp_rdg_additional);
+  if (addArr.length > 0) {
+    addArr.forEach((item: any) => {
+      if (item && typeof item === "object") {
+        const loc = item.location ? `Add (${item.location})` : "Add CP";
+        pushVal(item.reading ?? item.cp_rdg ?? item.value ?? item.cp, loc);
+      } else {
+        pushVal(item, "Add CP");
+      }
+    });
+  } else if (
+    d.cp_rdg_additional !== undefined &&
+    d.cp_rdg_additional !== null &&
+    !Array.isArray(d.cp_rdg_additional)
+  ) {
+    pushVal(d.cp_rdg_additional, "Add CP");
+  }
+
+  // Nested repeaters in other inspection types (e.g., measurements / sub-items containing cp_rdg or cp_rdg_additional)
+  Object.entries(d).forEach(([k, val]) => {
+    if (k === "cp_rdg_additional" || !Array.isArray(val)) return;
+    val.forEach((row: any) => {
+      if (!row || typeof row !== "object") return;
+      if (row.cp_rdg !== undefined) pushVal(row.cp_rdg, `${k} CP`);
+      if (row.cp_rdg_additional !== undefined) {
+        const nestedAdd = parseRepeater(row.cp_rdg_additional);
+        if (nestedAdd.length > 0) {
+          nestedAdd.forEach((sub: any) => {
+            if (sub && typeof sub === "object") {
+              pushVal(sub.reading ?? sub.cp_rdg, sub.location ? `Add (${sub.location})` : "Add CP");
+            }
+          });
+        } else {
+          pushVal(row.cp_rdg_additional, "Add CP");
+        }
+      }
+    });
+  });
+
+  return results;
+}
+
 export function computeMgiEffectiveThickness(r: any): {
   effectiveThickness: number;
   mode: "RMGI (ROV)" | "MGROW (Diving)";
@@ -163,6 +250,7 @@ export interface NormalizedCpPoint {
   yearMonth: string;
   date: string;
   cp: number;
+  source?: string;
 }
 
 export interface NormalizedAnodePoint {
@@ -286,6 +374,8 @@ export function aggregateSeries(
     zoneFilter?: string;
     componentFilter?: string;
     yearFilter?: string;
+    cpMinMv?: number;
+    cpMaxMv?: number;
   } = {}
 ): { data: any[]; records: DrillDownItem[] } {
   const applyFilters = <
@@ -421,6 +511,8 @@ export function aggregateSeries(
   }
 
   if (chartType === "cp") {
+    const cpMinLimit = options.cpMinMv ?? -1150;
+    const cpMaxLimit = options.cpMaxMv ?? -800;
     const filtered = applyFilters(datasets.cp);
     const rows = options.latestOnly ? filterLatestPerStructure(filtered) : filtered;
     const groups: Record<
@@ -433,7 +525,7 @@ export function aggregateSeries(
       groups[k].sum += r.cp;
       groups[k].count++;
       if (r.cp > groups[k].worstCp) groups[k].worstCp = r.cp;
-      if (r.cp > -800) groups[k].outOfSpec++;
+      if (r.cp > cpMaxLimit || r.cp < cpMinLimit) groups[k].outOfSpec++;
     });
     const data = Object.values(groups)
       .map((g) => ({
@@ -443,15 +535,23 @@ export function aggregateSeries(
         outOfSpec: g.outOfSpec,
       }))
       .sort((a, b) => a.label.localeCompare(b.label));
-    const records: DrillDownItem[] = rows.map((r) => ({
-      structure: r.structure,
-      field: r.field,
-      componentQid: r.component,
-      metric: `CP: ${r.cp} mV (${r.zone})`,
-      priority: r.cp > -800 ? "P1" : "Normal",
-      status: r.cp > -800 ? "Under-Protected" : "Protected",
-      date: r.date,
-    }));
+    const records: DrillDownItem[] = rows.map((r) => {
+      const isUnder = r.cp > cpMaxLimit;
+      const isOver = r.cp < cpMinLimit;
+      return {
+        structure: r.structure,
+        field: r.field,
+        componentQid: r.component,
+        metric: `CP: ${r.cp} mV (${r.source && r.source !== "CP" ? `${r.source}, ` : ""}${r.zone})`,
+        priority: isUnder || isOver ? "P1" : "Normal",
+        status: isUnder
+          ? `Under-Protected (> ${cpMaxLimit} mV)`
+          : isOver
+            ? `Over-Protected (< ${cpMinLimit} mV)`
+            : "Protected",
+        date: r.date,
+      };
+    });
     return { data, records };
   }
 
@@ -701,6 +801,7 @@ export async function loadNormalizedAnalytics(
       completedRecords: 0,
       totalInspRecords: 0,
       defaultActiveMgiProfile: null as MGIProfile | null,
+      cpCriteria: { minMv: -1150, maxMv: -800, procedureName: null as string | null },
       datasets: {
         anomalies: [] as NormalizedAnomalyPoint[],
         cp: [] as NormalizedCpPoint[],
@@ -713,7 +814,7 @@ export async function loadNormalizedAnalytics(
     };
   }
 
-  const [compCountRes, inspRes, anomRes, mgiProfilesRes] = await Promise.all([
+  const [compCountRes, inspRes, anomRes, mgiProfilesRes, dcProcsRes, dcRulesRes] = await Promise.all([
     targetIds.length > 0
       ? supabase
           .from("structure_components")
@@ -756,7 +857,64 @@ export async function loadNormalizedAnalytics(
       .select("*")
       .eq("company_id", companyId)
       .order("created_at", { ascending: false }),
+    supabase
+      .from("defect_criteria_procedures")
+      .select("id, status, procedure_name")
+      .or(`company_id.eq.${companyId},company_id.is.null`),
+    supabase
+      .from("defect_criteria_rules")
+      .select("*")
+      .or(`company_id.eq.${companyId},company_id.is.null`),
   ]);
+
+  // Resolve active CP Defect Criteria (min / over-protection & max / under-protection)
+  let cpMinAllowableMv = -1150;
+  let cpMaxAllowableMv = -800;
+  let cpProcedureName: string | null = null;
+  try {
+    const procs = dcProcsRes.data || [];
+    const activeProcs = procs.filter((p: any) => p.status === "active");
+    const targetProcIds =
+      activeProcs.length > 0
+        ? new Set(activeProcs.map((p: any) => p.id))
+        : new Set(procs.map((p: any) => p.id));
+    cpProcedureName = activeProcs[0]?.procedure_name || procs[0]?.procedure_name || null;
+
+    const rules = (dcRulesRes.data || []).filter(
+      (r: any) => targetProcIds.size === 0 || targetProcIds.has(r.procedure_id)
+    );
+    const cpRules = rules.filter(
+      (r: any) =>
+        String(r.defect_code_id || "").toUpperCase() === "CP" ||
+        String(r.field_name || "").toLowerCase().includes("cp")
+    );
+    const overRule =
+      cpRules.find(
+        (r: any) =>
+          (r.threshold_operator === "<" ||
+            String(r.defect_type_id || "").toUpperCase().includes("CPOP")) &&
+          r.threshold_value != null &&
+          Number(r.threshold_value) <= -900
+      ) || cpRules.find((r: any) => r.threshold_value != null && Number(r.threshold_value) <= -1000);
+    if (overRule && !isNaN(Number(overRule.threshold_value))) {
+      cpMinAllowableMv = Number(overRule.threshold_value);
+    }
+
+    const nominalRule = cpRules.find(
+      (r: any) =>
+        (r.threshold_operator === ">" ||
+          String(r.defect_type_id || "").toUpperCase().includes("CPUP")) &&
+        r.threshold_value != null &&
+        Number(r.threshold_value) >= -900 &&
+        Number(r.threshold_value) <= -750
+    );
+    if (nominalRule && !isNaN(Number(nominalRule.threshold_value))) {
+      const tv = Number(nominalRule.threshold_value);
+      cpMaxAllowableMv = tv === -799 ? -800 : tv;
+    }
+  } catch {
+    // fallback to ISO defaults (-1150 to -800 mV)
+  }
 
   const totalComponents = compCountRes.count ?? 0;
   const inspRecords: any[] = inspRes.data || [];
@@ -809,21 +967,22 @@ export async function loadNormalizedAnalytics(
     const yearMonth = dp?.yearMonth || "Unknown";
     const date = dp?.date || "-";
 
-    // CP
-    const rawCp = parseNumeric(
-      d.cp_rdg ?? d.cp_reading_mv ?? d.cp_reading ?? d.cp ?? d.anode_cp ?? d.cp_rdg_additional
-    );
-    if (rawCp !== null && dp) {
-      cp.push({
-        field,
-        structureId: Number(r.structure_id),
-        structure,
-        zone,
-        component,
-        year,
-        yearMonth,
-        date,
-        cp: rawCp > 0 ? -rawCp : rawCp,
+    // CP (includes main CP, clock-position CP, anode CP, FG CP, and additional CP repeater readings)
+    const cpReadings = extractAllCpReadings(d);
+    if (cpReadings.length > 0 && dp) {
+      cpReadings.forEach((cItem) => {
+        cp.push({
+          field,
+          structureId: Number(r.structure_id),
+          structure,
+          zone,
+          component,
+          year,
+          yearMonth,
+          date,
+          cp: cItem.cp,
+          source: cItem.label,
+        });
       });
     }
 
@@ -1021,6 +1180,11 @@ export async function loadNormalizedAnalytics(
     completedRecords,
     totalInspRecords: inspRecords.length,
     defaultActiveMgiProfile,
+    cpCriteria: {
+      minMv: cpMinAllowableMv,
+      maxMv: cpMaxAllowableMv,
+      procedureName: cpProcedureName,
+    },
     datasets: {
       anomalies,
       cp,

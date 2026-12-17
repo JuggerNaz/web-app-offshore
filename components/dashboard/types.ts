@@ -50,6 +50,11 @@ export interface AnalyticsResponse {
     jobpackStructures?: StructureOption[];
   };
   mgiProfileName?: string | null;
+  cpCriteria?: {
+    minMv: number;
+    maxMv: number;
+    procedureName?: string | null;
+  };
   selectedStructureType?: string | null;
   kpis: {
     integrityIndex: number;

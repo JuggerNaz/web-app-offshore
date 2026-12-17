@@ -34,7 +34,9 @@ export const GET = withTenant(async (request: NextRequest, { companyId }) => {
           ? Math.round((ctx.completedRecords / ctx.totalInspRecords) * 1000) / 10
           : 0;
 
-    const cpOutOfSpec = ctx.datasets.cp.filter((c) => c.cp > -800).length;
+    const cpOutOfSpec = ctx.datasets.cp.filter(
+      (c) => c.cp > (ctx.cpCriteria?.maxMv ?? -800) || c.cp < (ctx.cpCriteria?.minMv ?? -1150)
+    ).length;
     const cpTotal = ctx.datasets.cp.length;
     const anomPenalty =
       ctx.totalInspRecords > 0
@@ -69,7 +71,11 @@ export const GET = withTenant(async (request: NextRequest, { companyId }) => {
     const effectiveLatestOnly = scopeType === "jobpack" ? false : latestOnly;
     const anomalyRes = aggregateSeries("anomaly", defaultTrendGroup, ctx.datasets, { latestOnly: false });
     const anomalyPriorityRes = aggregateSeries("anomalyPriority", defaultConditionGroup, ctx.datasets, { latestOnly: false });
-    const cpRes = aggregateSeries("cp", defaultTrendGroup, ctx.datasets, { latestOnly: effectiveLatestOnly });
+    const cpRes = aggregateSeries("cp", defaultTrendGroup, ctx.datasets, {
+      latestOnly: effectiveLatestOnly,
+      cpMinMv: ctx.cpCriteria?.minMv,
+      cpMaxMv: ctx.cpCriteria?.maxMv,
+    });
     const anodeRes = aggregateSeries("anode", defaultConditionGroup, ctx.datasets, { latestOnly: effectiveLatestOnly });
     const mgiRes = aggregateSeries("mgi", defaultConditionGroup, ctx.datasets, { latestOnly: effectiveLatestOnly });
     const scourRes = aggregateSeries("scour", defaultTrendGroup, ctx.datasets, { latestOnly: effectiveLatestOnly });
@@ -118,6 +124,7 @@ export const GET = withTenant(async (request: NextRequest, { companyId }) => {
           ),
       },
       mgiProfileName: ctx.defaultActiveMgiProfile?.name || null,
+      cpCriteria: ctx.cpCriteria || { minMv: -1150, maxMv: -800, procedureName: null },
       selectedStructureType,
       kpis: {
         integrityIndex,

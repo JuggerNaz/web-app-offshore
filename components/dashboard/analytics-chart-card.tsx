@@ -59,6 +59,8 @@ interface AnalyticsChartCardProps {
   defaultStyle?: ChartStyle;
   allowedStyles?: ChartStyle[];
   referenceLine?: { y: number; label: string; color?: string };
+  referenceLines?: Array<{ y: number; label: string; color?: string }>;
+  yDomain?: [number | "auto", number | "auto"];
   yAxisUnit?: string;
   sourceLabel: string;
   onDrillDown?: () => void;
@@ -101,6 +103,8 @@ export function AnalyticsChartCard({
   defaultStyle = "bar",
   allowedStyles = ["bar", "line", "area"],
   referenceLine,
+  referenceLines,
+  yDomain,
   yAxisUnit = "",
   sourceLabel,
   onDrillDown,
@@ -267,8 +271,8 @@ export function AnalyticsChartCard({
         tickLine={false}
         axisLine={false}
         unit={yAxisUnit}
-        width={56}
-        domain={["auto", "auto"]}
+        width={60}
+        domain={yDomain || ["auto", "auto"]}
       />,
       <Tooltip
         key="tooltip"
@@ -281,21 +285,23 @@ export function AnalyticsChartCard({
         }}
       />,
       <Legend key="legend" wrapperStyle={{ fontSize: "11px", paddingTop: "4px" }} />,
-      referenceLine ? (
-        <ReferenceLine
-          key="refline"
-          y={referenceLine.y}
-          stroke={referenceLine.color || "#f59e0b"}
-          strokeDasharray="4 4"
-          label={{
-            value: referenceLine.label,
-            position: "insideTopRight",
-            fill: referenceLine.color || "#f59e0b",
-            fontSize: 10,
-            fontWeight: 700,
-          }}
-        />
-      ) : null,
+      ...[referenceLine, ...(referenceLines || [])]
+        .filter((rl): rl is { y: number; label: string; color?: string } => Boolean(rl))
+        .map((rl, idx) => (
+          <ReferenceLine
+            key={`refline-${idx}`}
+            y={rl.y}
+            stroke={rl.color || "#f59e0b"}
+            strokeDasharray="4 4"
+            label={{
+              value: rl.label,
+              position: "right",
+              fill: rl.color || "#f59e0b",
+              fontSize: 10,
+              fontWeight: 700,
+            }}
+          />
+        )),
     ];
   };
 
@@ -313,9 +319,10 @@ export function AnalyticsChartCard({
     const effectiveStyle: ChartStyle =
       visibleData.length === 1 && (style === "line" || style === "area") ? "bar" : style;
 
+    const hasRefLines = Boolean(referenceLine || (referenceLines && referenceLines.length > 0));
     const margin = {
       top: 12,
-      right: 16,
+      right: hasRefLines ? 86 : 16,
       left: 0,
       bottom: needsAngle(maximized) ? 8 : 0,
     };

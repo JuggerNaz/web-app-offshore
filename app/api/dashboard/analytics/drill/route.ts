@@ -41,6 +41,8 @@ export const GET = withTenant(async (request: NextRequest, { companyId }) => {
       zoneFilter,
       componentFilter,
       yearFilter,
+      cpMinMv: ctx.cpCriteria?.minMv,
+      cpMaxMv: ctx.cpCriteria?.maxMv,
     });
 
     return NextResponse.json(result);
