@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@/utils/supabase/server";
+import { rejectViewerWrite } from "@/utils/tenant-auth";
 import fs from "fs";
 import path from "path";
 
@@ -89,6 +90,8 @@ export async function GET() {
  */
 export async function POST(request: NextRequest) {
   try {
+    const denied = await rejectViewerWrite(request);
+    if (denied) return denied;
     const body = await request.json();
     const mappingsData = body.mappings;
 

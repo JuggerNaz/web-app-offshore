@@ -2013,6 +2013,7 @@ function V10PreviewLayout() {
     }
   };
 
+  const [isIncomplete, setIsIncomplete] = useState(false);
   const [incompleteReason, setIncompleteReason] = useState("");
   const [openPopovers, setOpenPopovers] = useState<Record<string, boolean>>({});
   const [libOptionsMap, setLibOptionsMap] = useState<Record<string, any[]>>({});
@@ -2396,8 +2397,11 @@ function V10PreviewLayout() {
     const currentValue = currentProps[fieldKey] || "";
 
     // Auto-calculated fields that should be read-only
-    let readOnly = false;
+    let readOnly = Boolean(p.readOnly);
     if (activeSpec?.toUpperCase() === "MGROW" && p.name === "effective_thickness") {
+      readOnly = true;
+    }
+    if (p.name === "percentage_bolts_miss_memb" || p.name === "percentage_bolts_miss_brace") {
       readOnly = true;
     }
 
@@ -2467,8 +2471,17 @@ function V10PreviewLayout() {
     if (!selectedComp) return;
     async function fetchRules() {
       let group =
-        selectedComp.structureGroup || selectedComp.raw?.metadata?.structure_group || "Primary";
+        selectedComp.structureGroup ||
+        selectedComp.structure_group ||
+        selectedComp.comp_group ||
+        selectedComp.raw?.structure_group ||
+        selectedComp.raw?.metadata?.structure_group ||
+        selectedComp.raw?.metadata?.comp_group ||
+        selectedComp.raw?.metadata?.s_group ||
+        dynamicProps?.structure_group ||
+        "Primary";
       if (group === "Primary Member") group = "Primary";
+      if (group === "Secondary Member") group = "Secondary";
 
       const { data } = await supabase
         .from("defect_criteria_rules")
@@ -2521,7 +2534,7 @@ function V10PreviewLayout() {
     return () => {
       supabase.removeChannel(channel);
     };
-  }, [selectedComp, supabase]);
+  }, [selectedComp, dynamicProps?.structure_group, supabase]);
 
   // Reset user interaction when specification/task scope changes
   useEffect(() => {
@@ -2928,6 +2941,18 @@ function V10PreviewLayout() {
     setRmgiPreviewOpen,
     divingFmdPreviewOpen,
     setDivingFmdPreviewOpen,
+    divingScourPreviewOpen,
+    setDivingScourPreviewOpen,
+    divingScourSketchPreviewOpen,
+    setDivingScourSketchPreviewOpen,
+    divingScourSketchV2PreviewOpen,
+    setDivingScourSketchV2PreviewOpen,
+    generateDivingScourReport,
+    generateDivingScourReportBlob,
+    generateDivingScourSketchReport,
+    generateDivingScourSketchReportBlob,
+    generateDivingScourSketchV2Report,
+    generateDivingScourSketchV2ReportBlob,
     divingMeasuPreviewOpen,
     setDivingMeasuPreviewOpen,
     divingRrisiPreviewOpen,
@@ -4300,6 +4325,7 @@ function V10PreviewLayout() {
     setDynamicProps({});
     setDebouncedProps({});
     setFindingType("Complete");
+    setIsIncomplete(false);
     setIncompleteReason("");
     setEditingRecordId(null);
     setOriginalRecordContext(null);
@@ -5988,7 +6014,10 @@ function V10PreviewLayout() {
                 if (r.inspection_date && r.inspection_time) {
                   return combineLocalDateAndTimeToUtcIso(r.inspection_date, r.inspection_time);
                 }
-                return r.cr_date || new Date().toISOString();
+                if (r.inspection_date) {
+                  return combineLocalDateAndTimeToUtcIso(r.inspection_date, "00:00:00");
+                }
+                return r.cr_date ? parseClientDate(r.cr_date).toISOString() : new Date().toISOString();
               })(),
               tape_counter_start: r.tape_count_no != null ? Number(r.tape_count_no) : (r.inspection_data?._meta_timecode ? parseTimecode(r.inspection_data._meta_timecode) : 0),
               tape_id: r.tape_id,
@@ -6011,7 +6040,9 @@ function V10PreviewLayout() {
       }
 
       allEv.sort(
-        (a: any, b: any) => new Date(b.eventTime || 0).getTime() - new Date(a.eventTime || 0).getTime()
+        (a: any, b: any) =>
+          (b.eventTime ? parseClientDate(b.eventTime).getTime() : 0) -
+          (a.eventTime ? parseClientDate(a.eventTime).getTime() : 0)
       );
       setVideoEvents(allEv);
       setIsDeploymentValid(true);
@@ -7565,6 +7596,7 @@ function V10PreviewLayout() {
           .from("u_lib_list")
           .select("lib_id, lib_desc")
           .ilike("lib_code", code.trim())
+          .or("lib_delete.is.null,lib_delete.neq.1")
           .order("lib_desc");
 
         if (data && data.length > 0) {
@@ -7595,7 +7627,10 @@ function V10PreviewLayout() {
       actionLower.includes("leaving the worksite") ||
       actionLower.includes("left bottom") ||
       actionLower.includes("leaving_worksite") ||
-      actionLower.includes("rov_leaving_worksite");
+      actionLower.includes("rov_leaving_worksite") ||
+      actionLower.includes("diver locked in") ||
+      actionLower.includes("diver_returning_to_bell") ||
+      actionLower.includes("diver left worksite");
 
     // Find the database record value for the label
     const dbValue = actionLabel;
@@ -7680,10 +7715,24 @@ function V10PreviewLayout() {
         );
       }
 
-      // Check if we need to alert or auto-stop video recording
-      if (isLeavingWorksite && vidState === "RECORDING") {
+      // Check if we need to alert, auto-resume, or auto-stop video recording
+      const isDiverLockedOut =
+        actionLower.includes("diver locked out") ||
+        actionLower.includes("diver_exiting_bell") ||
+        actionLower.includes("diver left bell");
+
+      if (isDiverLockedOut && vidState === "PAUSED") {
+        toast.info("Diver locked out. Auto-resuming video recording.");
+        await handleLogEvent("Resume");
+        if (isStreamPaused) {
+          handleResumeStreamRecording();
+        }
+      } else if (isLeavingWorksite && vidState === "RECORDING") {
         setShowVideoActionPrompt(true);
       } else {
+        const isBellLeavingBottomWhilePaused =
+          (actionLower.includes("bell left bottom") || actionLower.includes("bell_ascending")) &&
+          vidState === "PAUSED";
         const isBackToSurfaceOrRecovered =
           actionLower.includes("arrived surface") ||
           actionLower.includes("bell on surface") ||
@@ -7692,7 +7741,13 @@ function V10PreviewLayout() {
           actionLower.includes("system on deck") ||
           actionLower.includes("off hire");
 
-        if (isBackToSurfaceOrRecovered && (vidState === "RECORDING" || vidState === "PAUSED")) {
+        if (isBellLeavingBottomWhilePaused) {
+          toast.info("Bell leaving bottom. Auto-stopping paused video recording.");
+          await handleLogEvent("Stop Tape");
+          if (isStreamRecording) {
+            handleStopStreamRecording();
+          }
+        } else if (isBackToSurfaceOrRecovered && (vidState === "RECORDING" || vidState === "PAUSED")) {
           // Auto STOP video and log STOP (no prompt, and do not blank the tape no)
           toast.info("Diver/ROV back to surface. Auto-stopping video recording.");
           await handleLogEvent("Stop Tape");
@@ -7732,6 +7787,21 @@ function V10PreviewLayout() {
 
     if (data && !error) {
       await supabase.from(mvtTable).delete().eq("movement_id", data.movement_id);
+      if (activeDep.raw?.status === "COMPLETED") {
+        const jobTable = inspMethod === "DIVING" ? "insp_dive_jobs" : "insp_rov_jobs";
+        const depJobId = Number(activeDep.raw?.dive_job_id || activeDep.raw?.rov_job_id || activeDep.raw?.id || activeDep.id);
+        await supabase.from(jobTable).update({ status: "IN_PROGRESS" }).eq(mvtCol, depJobId);
+        setActiveDep((prev: any) =>
+          prev ? { ...prev, raw: { ...prev.raw, status: "IN_PROGRESS" } } : prev
+        );
+        setDeployments((prev: any[]) =>
+          prev.map((d: any) =>
+            String(d.id) === String(activeDep?.id)
+              ? { ...d, raw: { ...d.raw, status: "IN_PROGRESS" } }
+              : d
+          )
+        );
+      }
       syncDeploymentState(); // triggers refresh
     }
   };
@@ -7971,7 +8041,16 @@ function V10PreviewLayout() {
               })
             : Object.keys(debouncedProps).filter((k) => {
                 const kClean = k.toLowerCase().replace(/[^a-z0-9]/g, "");
-                return targetFields.some((tf: string) => tf === kClean);
+                const fieldMeta = activeFormProps.find((p: any) => p?.name === k);
+                const labelClean = fieldMeta?.label
+                  ? String(fieldMeta.label).toLowerCase().replace(/[^a-z0-9]/g, "")
+                  : "";
+                return targetFields.some(
+                  (tf: string) =>
+                    tf === kClean ||
+                    (labelClean && tf === labelClean) ||
+                    (tf.length >= 4 && (kClean.includes(tf) || (labelClean && labelClean.includes(tf))))
+                );
               });
 
         for (const field of relevantFields) {
@@ -7994,14 +8073,17 @@ function V10PreviewLayout() {
             return isNaN(parsedRef) ? null : parsedRef;
           })();
 
-          if (isNumeric && rule.thresholdOperator && (resolvedFieldTarget !== null || (rule.thresholdValue !== undefined && rule.thresholdValue !== null))) {
-            const target = resolvedFieldTarget !== null ? resolvedFieldTarget : rule.thresholdValue;
-            if (rule.thresholdOperator === ">") isMatch = val > target;
-            else if (rule.thresholdOperator === "<") isMatch = val < target;
-            else if (rule.thresholdOperator === ">=") isMatch = val >= target;
-            else if (rule.thresholdOperator === "<=") isMatch = val <= target;
-            else if (rule.thresholdOperator === "==") isMatch = val === target;
-            else if (rule.thresholdOperator === "!=") isMatch = val !== target;
+          if (isNumeric && rule.thresholdOperator && (resolvedFieldTarget !== null || (rule.thresholdValue !== undefined && rule.thresholdValue !== null && String(rule.thresholdValue).trim() !== ""))) {
+            const parsedRuleTarget = parseFloat(String(rule.thresholdValue).replace(/[^\d.-]/g, ""));
+            const target = resolvedFieldTarget !== null ? resolvedFieldTarget : parsedRuleTarget;
+            if (!isNaN(target)) {
+              if (rule.thresholdOperator === ">") isMatch = val > target;
+              else if (rule.thresholdOperator === "<") isMatch = val < target;
+              else if (rule.thresholdOperator === ">=") isMatch = val >= target;
+              else if (rule.thresholdOperator === "<=") isMatch = val <= target;
+              else if (rule.thresholdOperator === "==") isMatch = val === target;
+              else if (rule.thresholdOperator === "!=") isMatch = val !== target;
+            }
           } else if (rule.thresholdText) {
             const actualText = String(rawVal).trim().toLowerCase();
             const targetText = String(rule.thresholdText).trim().toLowerCase();
@@ -8511,7 +8593,7 @@ function V10PreviewLayout() {
           return format(new Date(), "HH:mm:ss");
         })(),
         description: recordNotes,
-        status: findingType === "Incomplete" ? "INCOMPLETE" : "COMPLETED",
+        status: (isIncomplete || findingType === "Incomplete") ? "INCOMPLETE" : "COMPLETED",
         has_anomaly: findingType === "Anomaly" || findingType === "Finding",
         tape_id: (activeProps.tape_id !== undefined && activeProps.tape_id !== null && activeProps.tape_id !== "")
           ? Number(activeProps.tape_id)
@@ -8570,9 +8652,11 @@ function V10PreviewLayout() {
                 : vidTimer
             )
           ),
-          _meta_status: findingType,
+          _meta_status: (findingType === "Anomaly" || findingType === "Finding")
+            ? findingType
+            : ((isIncomplete || findingType === "Incomplete") ? "Incomplete" : "Complete"),
           _mgi_profile_id: activeMGIProfile?.id || null,
-          incomplete_reason: findingType === "Incomplete" ? incompleteReason : null,
+          incomplete_reason: (isIncomplete || findingType === "Incomplete") ? incompleteReason : null,
           chapter_no: (() => {
             if (activeProps.chapter_no !== undefined && activeProps.chapter_no !== null && activeProps.chapter_no !== "") {
               return Number(activeProps.chapter_no);
@@ -8867,7 +8951,7 @@ function V10PreviewLayout() {
         console.error("Anode history synchronization error:", anodeSyncErr);
       }
 
-      const newStatus = findingType === "Incomplete" ? "incomplete" : "completed";
+      const newStatus = (isIncomplete || findingType === "Incomplete") ? "incomplete" : "completed";
 
       // Robust SOW Status Synchronization
       if (sowId || (jobPackId && structureId)) {
@@ -9066,7 +9150,7 @@ function V10PreviewLayout() {
 
       // Optimistic UI update: refresh task status on component list & scope cards
       const taskCode = String(it?.code || activeSpec || "").trim().toUpperCase();
-      const uiStatus = findingType === "Anomaly" ? "anomaly" : (findingType === "Incomplete" ? "incomplete" : "completed");
+      const uiStatus = findingType === "Anomaly" ? "anomaly" : ((isIncomplete || findingType === "Incomplete") ? "incomplete" : "completed");
 
       const updateCompTaskStatuses = (comp: any) => {
         const existingStatuses: any[] = comp.taskStatuses || [];
@@ -9220,8 +9304,8 @@ function V10PreviewLayout() {
             component_id: selectedComp.id,
             component_qid: selectedComp.q_id || selectedComp.name,
             inspection_type_code: taskCode,
-            status: payload.status || (findingType === "Incomplete" ? "INCOMPLETE" : "COMPLETED"),
-            has_anomaly: findingType === "Anomaly",
+            status: payload.status || ((isIncomplete || findingType === "Incomplete") ? "INCOMPLETE" : "COMPLETED"),
+            has_anomaly: findingType === "Anomaly" || findingType === "Finding",
             tape_no: rTapeNo,
             chapter_no: rChapterNo,
             dive_no: rDiveNo,
@@ -9571,14 +9655,17 @@ function V10PreviewLayout() {
       initialAnomalyObj?.record_category === "FINDING" ||
       fullRecord.inspection_data?._meta_status === "Finding";
 
+    const recordIsIncomplete =
+      fullRecord.status === "INCOMPLETE" ||
+      fullRecord.inspection_data?._meta_status === "Incomplete";
+
+    setIsIncomplete(recordIsIncomplete);
     setFindingType(
       fullRecord.has_anomaly
         ? initialIsFinding
           ? "Finding"
           : "Anomaly"
-        : fullRecord.status === "INCOMPLETE"
-          ? "Incomplete"
-          : "Complete"
+        : "Complete"
     );
 
     setIncompleteReason(fullRecord.inspection_data?.incomplete_reason || "");
@@ -9739,6 +9826,12 @@ function V10PreviewLayout() {
             raw: freshRecord,
           }));
 
+          const freshIsIncomplete =
+            freshRecord.status === "INCOMPLETE" ||
+            freshRecord.inspection_data?._meta_status === "Incomplete";
+          setIsIncomplete(freshIsIncomplete);
+          setIncompleteReason(freshRecord.inspection_data?.incomplete_reason || "");
+
           const freshAnomalyObj = freshRecord.insp_anomalies?.[0] || freshRecord.anomaly_details;
           if (freshRecord.has_anomaly && freshAnomalyObj) {
             const isFinding =
@@ -9824,13 +9917,31 @@ function V10PreviewLayout() {
     })();
   };
 
-  const handleCompSpecSuccess = (updatedRaw: any) => {
+  const handleCompSpecSuccess = async (updatedRaw: any) => {
     if (!selectedComp) return;
 
+    // Fetch latest component record from DB to ensure all modified fields are fresh
+    let latestRaw = updatedRaw;
+    const compIdToFetch = updatedRaw?.id || selectedComp.id || selectedComp.raw?.id;
+    if (compIdToFetch) {
+      try {
+        const { data: freshComp } = await supabase
+          .from("structure_components")
+          .select("*")
+          .eq("id", compIdToFetch)
+          .single();
+        if (freshComp) {
+          latestRaw = freshComp;
+        }
+      } catch (err) {
+        console.warn("[handleCompSpecSuccess] Fallback to dialog payload:", err);
+      }
+    }
+
     const md =
-      (typeof updatedRaw.metadata === "string"
-        ? JSON.parse(updatedRaw.metadata)
-        : updatedRaw.metadata) || {};
+      (typeof latestRaw?.metadata === "string"
+        ? JSON.parse(latestRaw.metadata)
+        : latestRaw?.metadata) || {};
 
     // Re-derive derived fields to maintain consistency with list view
     const startElev = md.elv_1 || md.start_elevation || "-";
@@ -9851,8 +9962,23 @@ function V10PreviewLayout() {
       displayDepth = `${elv2Num}m`;
     }
 
+    const resolvedStructureGroup =
+      md.structure_group ||
+      md.comp_group ||
+      md.s_group ||
+      latestRaw?.structure_group ||
+      selectedComp.structureGroup ||
+      "Primary";
+
     const updatedComp = {
       ...selectedComp,
+      name: latestRaw?.q_id || md.q_id || selectedComp.name,
+      q_id: latestRaw?.q_id || md.q_id || selectedComp.q_id,
+      description: md.description || latestRaw?.description || selectedComp.description,
+      structureGroup: resolvedStructureGroup,
+      level: md.level || md.elv_1 || selectedComp.level,
+      nominalDia:
+        md.additionalInfo?.dia || md.dia || md.nominal_diameter || selectedComp.nominalDia,
       nominalThk:
         md.additionalInfo?.wall_thk || md.wall_thk || md.nominal_thickness || md.nominal_thk || "-",
       wallThickness: md.additionalInfo?.wall_thk || md.wall_thk || md.nominal_thk || "-",
@@ -9864,15 +9990,24 @@ function V10PreviewLayout() {
       endElev,
       lowestElev,
       depth: displayDepth,
-      raw: updatedRaw,
+      raw: latestRaw,
     };
 
     setSelectedComp(updatedComp);
 
+    // Keep dynamicProps.structure_group in sync with updated component spec
+    if (resolvedStructureGroup) {
+      setDynamicProps((prev) => ({
+        ...prev,
+        structure_group: resolvedStructureGroup,
+      }));
+    }
+
     // Update all local lists to reflect the change globally in the workspace
-    setAllComps((prev) => prev.map((c: any) => (c.id === updatedRaw.id ? updatedComp : c)));
-    setComponentsSow((prev) => prev.map((c: any) => (c.id === updatedRaw.id ? updatedComp : c)));
-    setComponentsNonSow((prev) => prev.map((c: any) => (c.id === updatedRaw.id ? updatedComp : c)));
+    const matchId = latestRaw?.id || updatedComp.id;
+    setAllComps((prev) => prev.map((c: any) => (c.id === matchId ? updatedComp : c)));
+    setComponentsSow((prev) => prev.map((c: any) => (c.id === matchId ? updatedComp : c)));
+    setComponentsNonSow((prev) => prev.map((c: any) => (c.id === matchId ? updatedComp : c)));
 
     // Real-time synchronization for Nominal/Wall Thickness
     if (activeSpec && activeFormProps.length > 0) {
@@ -10672,6 +10807,8 @@ function V10PreviewLayout() {
             activeFormProps={activeFormProps}
             findingType={findingType}
             setFindingType={setFindingType}
+            isIncomplete={isIncomplete}
+            setIsIncomplete={setIsIncomplete}
             renderInspectionField={renderInspectionField}
             dynamicProps={dynamicProps}
             handleDynamicPropChange={handleDynamicPropChange}
@@ -10943,7 +11080,7 @@ function V10PreviewLayout() {
     handleToggleStreamRecording, handlePopOutStream, pipWindow, showDrawingTools, setShowDrawingTools,
     currentTool, setCurrentTool, currentColor, setCurrentColor, lineWidth, setLineWidth, overlayManager,
     selectedComp, editingRecordId, activeSpec, resetForm, FORM_AREA_ID, setIsAddInspOpen,
-    activeMGIProfile, allInspectionTypes, activeFormProps, findingType, setFindingType,
+    activeMGIProfile, allInspectionTypes, activeFormProps, findingType, setFindingType, isIncomplete, setIsIncomplete,
     renderInspectionField, dynamicProps, handleDynamicPropChange, anomalyData, setAnomalyData,
     defectCodes, allDefectTypes, availableDefectTypes, priorities, manualOverride, setManualOverride,
     setLastAutoMatchedRuleId, handleCommitRecord, isCommitting, setCompSpecDialogOpen,
@@ -11145,9 +11282,16 @@ function V10PreviewLayout() {
           }
 
           if (parsed.finding_type) {
-            setFindingType(parsed.finding_type);
-            if (parsed.finding_type === 'Anomaly' || parsed.finding_type === 'Finding') {
-              setManualOverride(true);
+            if (parsed.finding_type === 'Incomplete') {
+              setIsIncomplete(true);
+            } else {
+              if (parsed.finding_type === 'Complete') {
+                setIsIncomplete(false);
+              }
+              setFindingType(parsed.finding_type);
+              if (parsed.finding_type === 'Anomaly' || parsed.finding_type === 'Finding') {
+                setManualOverride(true);
+              }
             }
           }
 
@@ -11265,8 +11409,9 @@ function V10PreviewLayout() {
           const isAtWorksite = [
             "Arrived Bottom",
             "Diver at Worksite",
-            "Bell at Working Depth",
             "Diver Locked Out",
+            "DIVER_EXITING_BELL",
+            "Diver Left Bell",
             "AT_WORKSITE",
             "At Worksite",
             "Rov at the Worksite",
@@ -11638,6 +11783,9 @@ function V10PreviewLayout() {
           rmgiPreviewOpen,
           fmdPreviewOpen,
           divingFmdPreviewOpen,
+          divingScourPreviewOpen,
+          divingScourSketchPreviewOpen,
+          divingScourSketchV2PreviewOpen,
           divingMeasuPreviewOpen,
           divingRrisiPreviewOpen,
           divingRrisiDetailPreviewOpen,
@@ -11760,6 +11908,9 @@ function V10PreviewLayout() {
           setRmgiPreviewOpen,
           setFmdPreviewOpen,
           setDivingFmdPreviewOpen,
+          setDivingScourPreviewOpen,
+          setDivingScourSketchPreviewOpen,
+          setDivingScourSketchV2PreviewOpen,
           setDivingMeasuPreviewOpen,
           setDivingRrisiPreviewOpen,
           setDivingRrisiDetailPreviewOpen,
@@ -11862,6 +12013,12 @@ function V10PreviewLayout() {
           generateFMDReportBlob,
           generateDivingFMDReport,
           generateDivingFMDReportBlob,
+          generateDivingScourReport,
+          generateDivingScourReportBlob,
+          generateDivingScourSketchReport,
+          generateDivingScourSketchReportBlob,
+          generateDivingScourSketchV2Report,
+          generateDivingScourSketchV2ReportBlob,
           generateDivingMEASUReport,
           generateDivingMEASUReportBlob,
           generateDivingRRISIReport,

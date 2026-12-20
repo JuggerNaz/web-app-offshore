@@ -67,10 +67,13 @@ export const generateROVRSCORReport = async (
             try { contractorLogo = await loadLogoWithTransparency(headerData.contractorLogoUrl); } catch (_) {}
         }
 
+        const isDivingMode = headerData?.inspMethod === 'DIVING' || (records.length > 0 && records.every(r => ['SCOUR', 'DSCOR', 'DSCOUR', 'DSCOU'].includes((r.inspection_type_code || r.inspection_type?.code || '').toUpperCase())));
+        const methodLabel = isDivingMode ? 'Diving' : 'ROV';
+
         const headerH = 25;
         const drawHeader = (d: jsPDF) => {
             draw3SectionHeader(d, {
-                reportTitle: "Scour Survey Sketch Report (ROV)",
+                reportTitle: `Scour Survey Sketch Report (${methodLabel})`,
                 reportNo: sowReportNo,
                 structureName: headerData?.platformName,
                 jobpackName: headerData?.jobpackName,
@@ -671,7 +674,7 @@ export const generateROVRSCORReport = async (
             autoTable(doc, {
                 startY: currentY,
                 margin: { left: margin, right: margin, top: margin + headerH + 6, bottom: config.showSignatures !== false ? 26 : 10 },
-                head: [['Component QID', 'Location', 'Scour Depth', 'Burial %', 'Exposed Pile', 'Findings / Remarks']],
+                head: [['Component QID', 'Location', 'Scour Depth', 'Burial %', 'Exposed Pile', 'CP Reading', 'Findings / Remarks']],
                 body: sortedTableRecords.length > 0 ? sortedTableRecords.map(r => {
                     const rd = r.inspection_data || {};
                     const qid = r.structure_components?.q_id || r.component?.q_id || r.qid || 'N/A';
@@ -716,16 +719,33 @@ export const generateROVRSCORReport = async (
                         ? (String(rawBurial).includes('%') ? String(rawBurial).trim() : `${rawBurial}%`)
                         : '—';
 
+                    const primaryCp = rd.cp_rdg ?? rd.cp_reading_mv ?? rd.cp ?? '';
+                    const rawAddCp: any[] = Array.isArray(rd.cp_rdg_additional)
+                        ? rd.cp_rdg_additional
+                        : (Array.isArray(rd.cp_additional) ? rd.cp_additional : (Array.isArray(rd.cp_readings) ? rd.cp_readings : []));
+                    const additionalCps = rawAddCp
+                        .map((a: any) => (typeof a === 'object' && a !== null ? (a.reading ?? a.cp_rdg ?? a.value ?? '') : a))
+                        .filter((val: any) => val !== '' && val !== null && val !== undefined && String(val).trim() !== '-' && String(val).trim() !== '—');
+                    const cpList = [primaryCp, ...additionalCps]
+                        .filter((val: any) => val !== '' && val !== null && val !== undefined && String(val).trim() !== '-' && String(val).trim() !== '—');
+                    const cpDisplay = cpList.length > 0
+                        ? cpList.map((val: any) => {
+                            const s = String(val).trim();
+                            return s.toLowerCase().includes('mv') ? s : `${s} mV`;
+                        }).join('\n')
+                        : '—';
+
                     return [
                         qid,
                         locationStr,
                         depthDisplay,
                         burialDisplay,
                         rd.Exposed_pile === 'Yes' || rd.Exposed_pile === true || rd.Exposed_pile === 1 ? 'Yes' : 'No',
+                        cpDisplay,
                         findings
                     ];
                 }) : [
-                    ["-", "-", "-", "-", "-", "No scour survey observations recorded for this scope."]
+                    ["-", "-", "-", "-", "-", "-", "No scour survey observations recorded for this scope."]
                 ],
                 theme: 'grid',
                 headStyles: {fillColor: config?.printFriendly ? [255,255,255] : colors.navy, 
@@ -740,7 +760,8 @@ export const generateROVRSCORReport = async (
                     2: { cellWidth: 22, halign: 'center' },
                     3: { cellWidth: 20, halign: 'center' },
                     4: { cellWidth: 22, halign: 'center' },
-                    5: { cellWidth: 141 },
+                    5: { cellWidth: 22, halign: 'center' },
+                    6: { cellWidth: 119 },
                 },
                 didDrawPage: (data) => {
                     if (data.pageNumber > 1) drawHeader(doc);

@@ -329,22 +329,21 @@ export const GET = withOptionalAuth(async (request: NextRequest, { user }: { use
 
   const pagination = createPaginationMeta(paginationParams, count || 0);
 
-  return withCacheHeaders(apiPaginated(data || [], pagination), 60);
+  return apiPaginated(data || [], pagination);
 });
 
-export const POST = withTenant(async (request: NextRequest, { user, companyId }: TenantContext) => {
+export const POST = withTenant(async (request: NextRequest, { companyId }: TenantContext) => {
   const supabase = createClient();
   const body = await request.json();
+  const { id: _id, company_id: _cid, created_at: _ca, ...safeBody } = body || {};
 
   serverJobpackCache.clear(); // Invalidate cache on new jobpack creation
-
-  // Always guarantee company_id is populated from active tenant context
-  body.company_id = body.company_id || companyId;
 
   const { data, error } = await (supabase as any)
     .from("jobpack")
     .insert({
-      ...body,
+      ...safeBody,
+      company_id: companyId,
       created_at: new Date().toISOString(),
       updated_at: new Date().toISOString(),
     })

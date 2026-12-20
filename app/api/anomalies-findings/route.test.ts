@@ -22,7 +22,7 @@ type DbResult = { data: Row[] | Row | null; error: any; count?: number };
  */
 function makeQuery(result: DbResult) {
   const query: any = {};
-  for (const method of ["select", "eq", "or", "in", "order", "range", "limit"]) {
+  for (const method of ["select", "eq", "or", "in", "is", "not", "order", "range", "limit"]) {
     query[method] = vi.fn().mockReturnValue(query);
   }
   query.maybeSingle = vi.fn().mockResolvedValue(result);
@@ -102,9 +102,9 @@ describe("GET /api/anomalies-findings (items mode)", () => {
     expect(query.range).toHaveBeenCalledWith(50, 99);
   });
 
-  it("filters findings to has_anomaly rows", async () => {
+  it("filters findings to registered FINDING / F-postfix rows in insp_anomalies", async () => {
     const supabase = setupSupabase({
-      insp_records: [{ data: FINDINGS, error: null, count: 60 }],
+      insp_anomalies: [{ data: FINDINGS, error: null, count: 60 }],
     });
 
     const response = await GET(
@@ -122,34 +122,72 @@ describe("GET /api/anomalies-findings (items mode)", () => {
       hasNextPage: true,
     });
 
-    const query = supabase.calls.find((c) => c.table === "insp_records")!.query;
-    expect(query.eq).toHaveBeenCalledWith("has_anomaly", true);
-    expect(query.or).not.toHaveBeenCalled();
-    expect(query.eq).toHaveBeenCalledWith("structure_id", 7);
-    expect(query.order).toHaveBeenCalledWith("insp_id", { ascending: false });
+    const query = supabase.calls.find((c) => c.table === "insp_anomalies")!.query;
+    expect(query.or).toHaveBeenCalledWith(
+      "record_category.eq.FINDING,anomaly_ref_no.ilike.%/ F-%,anomaly_ref_no.ilike.F-%"
+    );
+    expect(query.eq).toHaveBeenCalledWith("inspection.structure_id", 7);
+    expect(query.order).toHaveBeenCalledWith("anomaly_id", { ascending: false });
     expect(query.range).toHaveBeenCalledWith(0, 49);
   });
 
-  it("applies the ?q= server-side search across the view's searchable columns", async () => {
-    const supabase = setupSupabase({
-      insp_anomalies: [{ data: ANOMALIES, error: null, count: 2 }],
+  it("applies smart ?q= multi-column search across all columns including QID, SOW, priority, and status", async () => {
+    const richRows = [
+      {
+        anomaly_id: 1,
+        anomaly_ref_no: "2026 / BEP-A / A-001",
+        defect_description: "Fishing net entangled",
+        defect_type_code: "DEB",
+        defect_category_code: "Debris",
+        priority_code: "PRIORITY 2",
+        status: "OPEN",
+        is_rectified: false,
+        inspection: {
+          sow_report_no: "SOW-2026-01",
+          inspection_type_code: "GVI",
+          structure_components: { q_id: "HOM N34-N36", code: "MEMB-01" },
+        },
+      },
+      {
+        anomaly_id: 2,
+        anomaly_ref_no: "2026 / BEP-A / A-002R",
+        defect_description: "Anode depletion",
+        defect_type_code: "ANO",
+        defect_category_code: "Anode",
+        priority_code: "Observation",
+        status: "CLOSED",
+        is_rectified: true,
+        inspection: {
+          sow_report_no: "SOW-2026-09",
+          inspection_type_code: "CP",
+          structure_components: { q_id: "BAN001", code: "ANODE-05" },
+        },
+      },
+    ];
+
+    setupSupabase({
+      insp_anomalies: [{ data: richRows, error: null }],
     });
 
-    await GET(makeRequest("view=anomalies&structure_id=7&q=crack"), {
+    // Search by QID + status token
+    const res1 = await GET(makeRequest("view=anomalies&structure_id=7&q=HOM+open"), {
       params: Promise.resolve({}),
     });
+    const json1 = await res1.json();
+    expect(json1.data).toHaveLength(1);
+    expect(json1.data[0].anomaly_id).toBe(1);
 
-    const query = supabase.calls.find((c) => c.table === "insp_anomalies")!.query;
-    // The only .or() is the q search filter across the anomaly search columns.
-    expect(query.or).toHaveBeenCalledTimes(1);
-    expect(query.or).toHaveBeenCalledWith(
-      [
-        "anomaly_ref_no.ilike.%crack%",
-        "defect_description.ilike.%crack%",
-        "defect_type_code.ilike.%crack%",
-        "defect_category_code.ilike.%crack%",
-      ].join(",")
-    );
+    setupSupabase({
+      insp_anomalies: [{ data: richRows, error: null }],
+    });
+
+    // Search by SOW report no. + rectified status
+    const res2 = await GET(makeRequest("view=anomalies&structure_id=7&q=SOW-2026-09+rectified"), {
+      params: Promise.resolve({}),
+    });
+    const json2 = await res2.json();
+    expect(json2.data).toHaveLength(1);
+    expect(json2.data[0].anomaly_id).toBe(2);
   });
 
   it("rejects items requests without a structure_id", async () => {
@@ -178,27 +216,19 @@ describe("GET /api/anomalies-findings (items mode)", () => {
 });
 
 describe("GET /api/anomalies-findings?mode=counts", () => {
-  it("aggregates per-structure anomaly/finding counts", async () => {
+  it("aggregates per-structure anomaly/finding counts from insp_anomalies", async () => {
     const supabase = setupSupabase({
       insp_anomalies: [
         {
           data: [
-            // Every joined anomaly row counts for its structure.
-            { insp_records: { structure_id: 7 } },
-            { insp_records: { structure_id: 7 } },
-            { insp_records: { structure_id: 9 } },
+            { record_category: "ANOMALY", anomaly_ref_no: "2026 / BEP-A / A-001", insp_records: { structure_id: 7 } },
+            { record_category: "ANOMALY", anomaly_ref_no: "2026 / BEP-A / A-002", insp_records: { structure_id: 7 } },
+            { record_category: "FINDING", anomaly_ref_no: "2026 / BEP-A / F-001", insp_records: { structure_id: 7 } },
+            { record_category: null, anomaly_ref_no: "2026 / BEP-A / F-002", insp_records: { structure_id: 7 } },
+            { record_category: "ANOMALY", anomaly_ref_no: "2026 / BEP-B / A-001", insp_records: { structure_id: 9 } },
+            { record_category: "FINDING", anomaly_ref_no: "2026 / BEP-B / F-001", insp_records: { structure_id: 9 } },
             // Null structure -> ignored entirely.
-            { insp_records: { structure_id: null } },
-          ],
-          error: null,
-        },
-      ],
-      insp_records: [
-        {
-          data: [
-            { structure_id: 7 },
-            { structure_id: 7 },
-            { structure_id: 9 },
+            { record_category: "ANOMALY", anomaly_ref_no: "A-003", insp_records: { structure_id: null } },
           ],
           error: null,
         },
@@ -216,8 +246,47 @@ describe("GET /api/anomalies-findings?mode=counts", () => {
       { structure_id: 9, anomalies: 1, findings: 1 },
     ]);
 
-    // Counts are two slim aggregate queries, no pagination/windowing.
-    expect(supabase.calls.map((c) => c.table)).toEqual(["insp_anomalies", "insp_records"]);
+    expect(supabase.calls.map((c) => c.table)).toEqual(["insp_anomalies"]);
+  });
+});
+
+describe("GET /api/anomalies-findings?mode=summary", () => {
+  it("aggregates split total/open/rectified counts by structure and jobpack using record_category and F/A ref", async () => {
+    setupSupabase({
+      insp_anomalies: [
+        {
+          data: [
+            { anomaly_id: 1, status: "OPEN", is_rectified: false, record_category: "ANOMALY", anomaly_ref_no: "2026 / BEP-A / A-001", insp_records: { structure_id: 7, jobpack_id: 10 } },
+            { anomaly_id: 2, status: "CLOSED", is_rectified: true, record_category: "ANOMALY", anomaly_ref_no: "2026 / BEP-A / A-002R", insp_records: { structure_id: 7, jobpack_id: 10 } },
+            { anomaly_id: 3, status: "OPEN", is_rectified: false, record_category: null, anomaly_ref_no: "2026 / BEP-A / A-003", insp_records: { structure_id: 7, jobpack_id: null } },
+            { anomaly_id: 4, status: "OPEN", is_rectified: false, record_category: "FINDING", anomaly_ref_no: "2026 / BEP-A / F-001", insp_records: { structure_id: 7, jobpack_id: 10 } },
+            { anomaly_id: 5, status: "CLOSED", is_rectified: true, record_category: null, anomaly_ref_no: "2026 / BEP-A / F-002R", insp_records: { structure_id: 7, jobpack_id: 10 } },
+          ],
+          error: null,
+        },
+      ],
+    });
+
+    const response = await GET(makeRequest("mode=summary"), {
+      params: Promise.resolve({}),
+    });
+    const json = await response.json();
+
+    expect(json.success).toBe(true);
+    expect(json.data).toEqual([
+      {
+        structure_id: 7,
+        jobpack_id: 10,
+        anomalies: { total: 2, open: 1, rectified: 1 },
+        findings: { total: 2, open: 1, rectified: 1 },
+      },
+      {
+        structure_id: 7,
+        jobpack_id: null,
+        anomalies: { total: 1, open: 1, rectified: 0 },
+        findings: { total: 0, open: 0, rectified: 0 },
+      },
+    ]);
   });
 });
 

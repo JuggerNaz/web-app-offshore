@@ -7,13 +7,15 @@ import {
   UserRole,
   ROLE_HIERARCHY,
   hasMinimumRole,
+  resolveEffectiveRole,
+  isViewerRole,
   Profile,
   Company,
   CompanyMembership,
 } from "./role-auth-base";
 
 export type { UserRole, Profile, Company, CompanyMembership };
-export { ROLE_HIERARCHY, hasMinimumRole };
+export { ROLE_HIERARCHY, hasMinimumRole, resolveEffectiveRole, isViewerRole };
 
 // Companies columns needed by API consumers: id (tenant resolution), name
 // (sidebar fallback), slug/logo_url (tenant pickers), is_active (org
@@ -359,29 +361,13 @@ export function withRole(allowedRoles: UserRole[], handler: AuthenticatedRoleHan
       const { profile, membership, company, memberships, userRole } = result as any;
 
       // 4. Verify role authorization (hierarchy-aware)
-      const userRoleLower = (userRole?.role || "").toLowerCase().trim();
-      const isSuperAdmin = 
-        membership?.role === "super_admin" ||
-        (memberships || []).some((m: any) => m.role === "super_admin") ||
-        userRoleLower === "super admin" || 
-        userRoleLower === "super_admin" ||
-        userRoleLower === "superadmin";
-
-      const isCompanyAdmin =
-        isSuperAdmin ||
-        membership?.role === "company_admin" ||
-        (memberships || []).some((m: any) => m.role === "company_admin") ||
-        userRoleLower === "company admin" ||
-        userRoleLower === "company_admin" ||
-        userRoleLower === "companyadmin" ||
-        userRoleLower === "admin" ||
-        userRoleLower === "administrator";
-
-      const effectiveRole: UserRole = isSuperAdmin 
-        ? "super_admin" 
-        : isCompanyAdmin 
-          ? "company_admin" 
-          : (membership?.role || "viewer");
+      const effectiveRole: UserRole = resolveEffectiveRole(
+        membership?.role,
+        userRole?.role,
+        memberships
+      );
+      const isSuperAdmin = effectiveRole === "super_admin";
+      const isCompanyAdmin = isSuperAdmin || effectiveRole === "company_admin";
 
       const userRoleIndex = ROLE_HIERARCHY.indexOf(effectiveRole);
       const minRequiredIndex = Math.min(

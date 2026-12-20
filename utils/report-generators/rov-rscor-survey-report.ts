@@ -75,10 +75,13 @@ export const generateROVRSCORSurveyReport = async (
             try { contractorLogo = await loadLogoWithTransparency(headerData.contractorLogoUrl); } catch (_) {}
         }
 
+        const isDivingMode = headerData?.inspMethod === "DIVING" || (records.length > 0 && records.every(r => ["SCOUR", "DSCOR", "DSCOUR", "DSCOU"].includes((r.inspection_type_code || r.inspection_type?.code || "").toUpperCase())));
+        const methodLabel = isDivingMode ? "Diving" : "ROV";
+
         // ── Synchronous page header ─────────────────────────────────────────────
         const drawPageHeader = (d: jsPDF, extraTitleInfo?: string) => {
             draw3SectionHeader(d, {
-                reportTitle: extraTitleInfo ? `Scour Survey Report (ROV) - ${extraTitleInfo}` : "Scour Survey Report (ROV)",
+                reportTitle: extraTitleInfo ? `Scour Survey Report (${methodLabel}) - ${extraTitleInfo}` : `Scour Survey Report (${methodLabel})`,
                 reportNo: (config?.reportNoPrefix || headerData?.sowReportNo) || "N/A",
                 structureName: headerData.platformName ? `${headerData.platformName}${headerData.jobpackName ? ` - ${headerData.jobpackName}` : ''}` : headerData.jobpackName,
                 companySettings,
@@ -308,12 +311,29 @@ export const generateROVRSCORSurveyReport = async (
             const baseFinding = baseParts.join("\n");
             const findings = formatReportFindingText(r, baseFinding);
 
+            const primaryCp = rd.cp_rdg ?? rd.cp_reading_mv ?? rd.cp ?? "";
+            const rawAddCp: any[] = Array.isArray(rd.cp_rdg_additional)
+                ? rd.cp_rdg_additional
+                : (Array.isArray(rd.cp_additional) ? rd.cp_additional : (Array.isArray(rd.cp_readings) ? rd.cp_readings : []));
+            const additionalCps = rawAddCp
+                .map((a: any) => (typeof a === "object" && a !== null ? (a.reading ?? a.cp_rdg ?? a.value ?? "") : a))
+                .filter((val: any) => val !== "" && val !== null && val !== undefined && String(val).trim() !== "-" && String(val).trim() !== "—");
+            const cpList = [primaryCp, ...additionalCps]
+                .filter((val: any) => val !== "" && val !== null && val !== undefined && String(val).trim() !== "-" && String(val).trim() !== "—");
+            const cpDisplay = cpList.length > 0
+                ? cpList.map((val: any) => {
+                    const s = String(val).trim();
+                    return s.toLowerCase().includes("mv") ? s : `${s} mV`;
+                }).join("\n")
+                : "—";
+
             return [
                 String(idx),
                 qid,
                 elevationStr,
                 String(diveNo),
                 String(tapeNo),
+                cpDisplay,
                 findings,
             ];
         };
@@ -328,6 +348,7 @@ export const generateROVRSCORSurveyReport = async (
             // Render 14 blank rows with empty fields for field recording
             tableBody = Array.from({ length: 14 }, (_, i) => [
                 String(i + 1),
+                "",
                 "",
                 "",
                 "",
@@ -360,7 +381,7 @@ export const generateROVRSCORSurveyReport = async (
                 const groupHeaderRow: any = [
                     {
                         content: `${faceName.toUpperCase()}`,
-                        colSpan: 6,
+                        colSpan: 7,
                         styles: {fillColor: config?.printFriendly ? [240, 244, 248] : [225, 235, 245],
                             textColor: colors.navy,
                             fontStyle: "bold",
@@ -394,6 +415,7 @@ export const generateROVRSCORSurveyReport = async (
                 { content: "Elevation (m)",   styles: {halign: "center", valign: "middle", lineWidth: 0.1, lineColor: colors.border} },
                 { content: "Dive No.",        styles: {halign: "center", valign: "middle", lineWidth: 0.1, lineColor: colors.border} },
                 { content: "Tape No.",        styles: {halign: "center", valign: "middle", lineWidth: 0.1, lineColor: colors.border} },
+                { content: "CP Reading",      styles: {halign: "center", valign: "middle", lineWidth: 0.1, lineColor: colors.border} },
                 { content: "Findings",        styles: {halign: "center", valign: "middle", lineWidth: 0.1, lineColor: colors.border} },
             ]],
             body: tableBody,
@@ -427,7 +449,8 @@ export const generateROVRSCORSurveyReport = async (
                 2: { cellWidth: 22, halign: "center" },
                 3: { cellWidth: 22, halign: "center" },
                 4: { cellWidth: 22, halign: "center" },
-                5: { cellWidth: "auto" },
+                5: { cellWidth: 22, halign: "center" },
+                6: { cellWidth: "auto" },
             },
             didParseCell: (data) => {
                 if (isBlank || data.section !== "body") return;

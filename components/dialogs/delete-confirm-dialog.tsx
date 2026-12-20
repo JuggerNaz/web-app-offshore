@@ -9,7 +9,7 @@ import {
     DialogTitle,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
-import { AlertCircle, Trash2 } from "lucide-react";
+import { AlertCircle, ShieldAlert, Trash2 } from "lucide-react";
 
 interface DeleteConfirmDialogProps {
     open: boolean;
@@ -18,6 +18,8 @@ interface DeleteConfirmDialogProps {
     title?: string;
     description?: string;
     loading?: boolean;
+    error?: string | null;
+    errorDetail?: string | null;
 }
 
 export function DeleteConfirmDialog({
@@ -27,6 +29,8 @@ export function DeleteConfirmDialog({
     title = "Confirm Deletion",
     description = "Are you sure you want to permanently delete this item? This action cannot be undone.",
     loading = false,
+    error = null,
+    errorDetail = null,
 }: DeleteConfirmDialogProps) {
     return (
         <Dialog open={open} onOpenChange={onOpenChange}>
@@ -50,10 +54,31 @@ export function DeleteConfirmDialog({
                     </div>
                 </DialogHeader>
 
-                <div className="p-8">
+                <div className="p-8 space-y-4">
                     <p className="text-sm font-medium text-slate-600 dark:text-slate-400 leading-relaxed">
                         {description}
                     </p>
+                    {error && (
+                        <div className="p-4 rounded-2xl border border-amber-500/40 bg-amber-500/10 text-amber-900 dark:text-amber-200 flex items-start gap-3 animate-in fade-in duration-200">
+                            <ShieldAlert className="h-5 w-5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                            <div className="space-y-1.5 text-xs leading-relaxed min-w-0 flex-1">
+                                <p className="font-bold uppercase tracking-wider text-amber-700 dark:text-amber-300">
+                                    Unable to Delete
+                                </p>
+                                <p>{error}</p>
+                                {errorDetail && (
+                                    <details className="pt-1">
+                                        <summary className="cursor-pointer text-[11px] font-semibold text-amber-700/80 dark:text-amber-300/80 hover:underline select-none">
+                                            Technical Details (for Developer)
+                                        </summary>
+                                        <pre className="mt-1.5 p-2 rounded-lg bg-black/5 dark:bg-black/30 text-[10px] font-mono whitespace-pre-wrap break-all">
+                                            {errorDetail}
+                                        </pre>
+                                    </details>
+                                )}
+                            </div>
+                        </div>
+                    )}
                 </div>
 
                 <DialogFooter className="p-6 bg-slate-50/50 dark:bg-slate-900/50 border-t flex sm:justify-end gap-3">

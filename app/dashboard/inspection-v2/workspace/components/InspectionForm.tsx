@@ -63,6 +63,8 @@ interface InspectionFormProps {
     activeFormProps: any[];
     findingType: 'Complete' | 'Finding' | 'Anomaly' | 'Incomplete';
     setFindingType: (t: 'Complete' | 'Finding' | 'Anomaly' | 'Incomplete') => void;
+    isIncomplete?: boolean;
+    setIsIncomplete?: (b: boolean | ((prev: boolean) => boolean)) => void;
     renderInspectionField: (p: any, type: 'primary' | 'secondary') => React.ReactNode;
     anomalyData: any;
     setAnomalyData: (data: any | ((prev: any) => any)) => void;
@@ -127,6 +129,8 @@ export const InspectionForm: React.FC<InspectionFormProps> = ({
     activeFormProps,
     findingType,
     setFindingType,
+    isIncomplete = false,
+    setIsIncomplete,
     renderInspectionField,
     anomalyData,
     setAnomalyData,
@@ -768,7 +772,16 @@ export const InspectionForm: React.FC<InspectionFormProps> = ({
     const isDepActive = !!activeDep && activeDep.raw?.status !== 'COMPLETED';
     const isAtWorksite = React.useMemo(() => {
         const movement = String(currentMovement || '').toUpperCase();
-        return ["ARRIVED BOTTOM", "DIVER AT WORKSITE", "BELL AT WORKING DEPTH", "DIVER LOCKED OUT", "AT_WORKSITE", "AT WORKSITE", "ROV AT THE WORKSITE"].some(ws => movement.includes(ws));
+        return [
+            "ARRIVED BOTTOM",
+            "DIVER AT WORKSITE",
+            "DIVER LOCKED OUT",
+            "DIVER_EXITING_BELL",
+            "DIVER LEFT BELL",
+            "AT_WORKSITE",
+            "AT WORKSITE",
+            "ROV AT THE WORKSITE",
+        ].some(ws => movement.includes(ws));
     }, [currentMovement]);
     const hasTape = !!tapeId;
     const isRecording = vidState === 'RECORDING';
@@ -1133,6 +1146,48 @@ export const InspectionForm: React.FC<InspectionFormProps> = ({
             }
         }
     }, [dynamicProps?.ut_3_o_clock, dynamicProps?.ut_6_o_clock, dynamicProps?.ut_9_o_clock, dynamicProps?.ut_12_o_clock, dynamicProps?.nominal_thickness, dynamicProps?.min_reading, dynamicProps?.ut_readings_additional, activeSpec]);
+
+    // Auto-calculate Bolts Missing Percentage for Member and Brace in BSINS
+    React.useEffect(() => {
+        if (!handleDynamicPropChange) return;
+        const specStr = String(activeSpec || '').toUpperCase();
+        const isBSINS = specStr === 'BSINS' || specStr.includes('BOLTED SUPPORT');
+        if (!isBSINS) return;
+
+        const pairs = [
+            { presKey: 'no_bolts_pres_memb', missKey: 'no_bolts_miss_memb', pctKey: 'percentage_bolts_miss_memb' },
+            { presKey: 'no_bolts_pres_brace', missKey: 'no_bolts_miss_brace', pctKey: 'percentage_bolts_miss_brace' },
+        ];
+
+        for (const { presKey, missKey, pctKey } of pairs) {
+            const presRaw = dynamicProps?.[presKey];
+            const missRaw = dynamicProps?.[missKey];
+
+            const hasPres = presRaw !== undefined && presRaw !== null && String(presRaw).trim() !== '';
+            const hasMiss = missRaw !== undefined && missRaw !== null && String(missRaw).trim() !== '';
+
+            if (!hasPres && !hasMiss) {
+                if (dynamicProps?.[pctKey] !== undefined && dynamicProps?.[pctKey] !== '') {
+                    handleDynamicPropChange(pctKey, '');
+                }
+                continue;
+            }
+
+            const pres = hasPres ? parseFloat(String(presRaw)) : 0;
+            const miss = hasMiss ? parseFloat(String(missRaw)) : 0;
+            const safePres = isNaN(pres) || pres < 0 ? 0 : pres;
+            const safeMiss = isNaN(miss) || miss < 0 ? 0 : miss;
+            const total = safePres + safeMiss;
+
+            const fmtPct = total > 0 ? parseFloat(((safeMiss / total) * 100).toFixed(2)) : 0;
+            const currRaw = dynamicProps?.[pctKey];
+            const currNum = currRaw === undefined || currRaw === null || currRaw === '' ? NaN : parseFloat(String(currRaw));
+
+            if (currNum !== fmtPct) {
+                handleDynamicPropChange(pctKey, fmtPct);
+            }
+        }
+    }, [dynamicProps?.no_bolts_pres_memb, dynamicProps?.no_bolts_miss_memb, dynamicProps?.no_bolts_pres_brace, dynamicProps?.no_bolts_miss_brace, activeSpec]);
 
     React.useEffect(() => {
         const specStr = String(activeSpec || '').toUpperCase();
@@ -1744,11 +1799,23 @@ export const InspectionForm: React.FC<InspectionFormProps> = ({
             }
         }
 
-        // Update Finding / Anomaly State
-        if (setFindingType) {
-            setFindingType(computedFindingType);
-            if (computedFindingType === 'Anomaly' || computedFindingType === 'Finding') {
-                setIsManualOverride(true);
+        // Update Finding / Anomaly State (preserve independent Incomplete flag when auto-flagging Anomaly/Finding)
+        if (computedFindingType === 'Incomplete') {
+            if (setIsIncomplete) {
+                setIsIncomplete(true);
+            } else if (setFindingType) {
+                setFindingType('Incomplete');
+            }
+            setIsManualOverride(true);
+        } else {
+            if (computedFindingType === 'Complete' && setIsIncomplete) {
+                setIsIncomplete(false);
+            }
+            if (setFindingType) {
+                setFindingType(computedFindingType);
+                if (computedFindingType === 'Anomaly' || computedFindingType === 'Finding') {
+                    setIsManualOverride(true);
+                }
             }
         }
 
@@ -1815,6 +1882,7 @@ export const InspectionForm: React.FC<InspectionFormProps> = ({
                     toast.success("📷 Captured inspection photo via voice command!");
                 }
             } else if (action === "MARK_COMPLETE") {
+                if (setIsIncomplete) setIsIncomplete(false);
                 if (setFindingType) setFindingType("Complete");
                 toast.info("Marked inspection record as Complete.");
             } else if (action === "MARK_ANOMALY") {
@@ -2250,10 +2318,10 @@ export const InspectionForm: React.FC<InspectionFormProps> = ({
                                                 </div>
                                             </div>
 
-                                            {/* Card 4: Entered UT Status & Loss % */}
+                                            {/* Card 4: Calculated UT Status & Loss % */}
                                             <div className={`flex flex-col gap-1 p-2 rounded-lg ${utStatusInfo ? utStatusInfo.bgCard : 'bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800'} shadow-2xs transition-all`}>
                                                 <label className="text-[9px] font-extrabold uppercase flex items-center justify-between text-slate-600 dark:text-slate-400">
-                                                    <span>Entered UT Status</span>
+                                                    <span>Calculated UT Status</span>
                                                     {utStatusInfo && <span className={`px-1.5 py-0.2 text-[8px] rounded font-black uppercase shadow-2xs ${utStatusInfo.badgeColor}`}>{utStatusInfo.status}</span>}
                                                 </label>
                                                 <div className="flex items-center justify-between h-8 px-2 rounded-md bg-white/80 dark:bg-slate-900/80 border border-slate-200/60 dark:border-slate-800">
@@ -2901,15 +2969,16 @@ export const InspectionForm: React.FC<InspectionFormProps> = ({
                                                                         Bolt Counts (Qty)
                                                                     </div>
                                                                     
-                                                                    <div className="grid grid-cols-[80px_1fr_1fr_1fr] sm:grid-cols-[100px_1fr_1fr_1fr] gap-2 items-end pb-1 border-b border-slate-200/60 dark:border-slate-800">
+                                                                    <div className="grid grid-cols-[80px_1fr_1fr_1fr_1fr] sm:grid-cols-[100px_1fr_1fr_1fr_1fr] gap-2 items-end pb-1 border-b border-slate-200/60 dark:border-slate-800">
                                                                         <div className="text-[9px] font-black uppercase text-slate-400 dark:text-slate-500 pl-1">Target</div>
                                                                         <div className="text-center text-[9.5px] font-black uppercase text-slate-700 dark:text-slate-300">Bolts Present</div>
                                                                         <div className="text-center text-[9.5px] font-black uppercase text-amber-600 dark:text-amber-400">Bolts Loose</div>
                                                                         <div className="text-center text-[9.5px] font-black uppercase text-rose-600 dark:text-rose-400">Bolts Missing</div>
+                                                                        <div className="text-center text-[9.5px] font-black uppercase text-rose-600 dark:text-rose-400">Missing %</div>
                                                                     </div>
 
                                                                     {/* Member Row */}
-                                                                    <div className="grid grid-cols-[80px_1fr_1fr_1fr] sm:grid-cols-[100px_1fr_1fr_1fr] gap-2 items-center">
+                                                                    <div className="grid grid-cols-[80px_1fr_1fr_1fr_1fr] sm:grid-cols-[100px_1fr_1fr_1fr_1fr] gap-2 items-center">
                                                                         <div className="flex items-center gap-1.5 pl-1">
                                                                             <span className="w-2 h-2 rounded-full bg-blue-500 shrink-0"></span>
                                                                             <span className="text-[10px] font-black text-blue-700 dark:text-blue-400 uppercase tracking-wider">Member</span>
@@ -2917,10 +2986,11 @@ export const InspectionForm: React.FC<InspectionFormProps> = ({
                                                                         <div>{renderCell('no_bolts_pres_memb')}</div>
                                                                         <div>{renderCell('no_bolts_loose_memb')}</div>
                                                                         <div>{renderCell('no_bolts_miss_memb')}</div>
+                                                                        <div>{renderCell('percentage_bolts_miss_memb')}</div>
                                                                     </div>
 
                                                                     {/* Brace Row */}
-                                                                    <div className="grid grid-cols-[80px_1fr_1fr_1fr] sm:grid-cols-[100px_1fr_1fr_1fr] gap-2 items-center pt-1 border-t border-slate-200/40 dark:border-slate-800/60">
+                                                                    <div className="grid grid-cols-[80px_1fr_1fr_1fr_1fr] sm:grid-cols-[100px_1fr_1fr_1fr_1fr] gap-2 items-center pt-1 border-t border-slate-200/40 dark:border-slate-800/60">
                                                                         <div className="flex items-center gap-1.5 pl-1">
                                                                             <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0"></span>
                                                                             <span className="text-[10px] font-black text-emerald-700 dark:text-emerald-400 uppercase tracking-wider">Brace</span>
@@ -2928,6 +2998,7 @@ export const InspectionForm: React.FC<InspectionFormProps> = ({
                                                                         <div>{renderCell('no_bolts_pres_brace')}</div>
                                                                         <div>{renderCell('no_bolts_loose_brace')}</div>
                                                                         <div>{renderCell('no_bolts_miss_brace')}</div>
+                                                                        <div>{renderCell('percentage_bolts_miss_brace')}</div>
                                                                     </div>
                                                                 </div>
 
@@ -3235,12 +3306,19 @@ export const InspectionForm: React.FC<InspectionFormProps> = ({
                         </AnimatePresence>
 
                         <div className="space-y-1.5 p-2 border border-slate-200 dark:border-slate-800 rounded-lg bg-white dark:bg-slate-950 shadow-sm animate-in fade-in slide-in-from-top-1">
-                            <label className="text-[10px] font-black text-slate-900 dark:text-slate-100 uppercase tracking-widest block border-b border-slate-100 dark:border-slate-800 pb-1">Inspection Result</label>
+                            <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-1">
+                                <label className="text-[10px] font-black text-slate-900 dark:text-slate-100 uppercase tracking-widest block">Inspection Result</label>
+                                {(isIncomplete || findingType === 'Incomplete') && (findingType === 'Anomaly' || findingType === 'Finding') && (
+                                    <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-900/40 text-amber-800 dark:text-amber-300">
+                                        {findingType} + Incomplete
+                                    </span>
+                                )}
+                            </div>
                             <div className="grid grid-cols-4 gap-1.5">
-                                <Button variant={findingType === 'Complete' ? 'default' : 'outline'} onClick={() => { if (findingType === 'Anomaly' || findingType === 'Finding') { if (anomalyData.defectCode || anomalyData.description) { if (!confirm('Switching to Complete will clear the defect/finding details. Continue?')) return; } setAnomalyData({defectCode: '', priority: '', defectType: '', description: '', recommendedAction: '', rectify: false, rectifiedDate: '', rectifiedRemarks: '', severity: 'Minor', referenceNo: '' }); setLastAutoMatchedRuleId(null); setIsManualOverride(false); } setFindingType('Complete'); }} className={`h-8 text-[10px] font-bold transition-all ${findingType === 'Complete' ? 'bg-green-600 dark:bg-green-700 hover:bg-green-700 dark:hover:bg-green-800 text-white shadow-md' : 'text-slate-600 dark:text-slate-400 border-slate-300 dark:border-slate-700 hover:bg-green-50 dark:hover:bg-green-900/20'}`}><CheckCircle2 className="w-3.5 h-3.5 mr-1" /> Complete</Button>
+                                <Button variant={findingType === 'Complete' && !(isIncomplete || findingType === 'Incomplete') ? 'default' : 'outline'} onClick={() => { if (findingType === 'Anomaly' || findingType === 'Finding') { if (anomalyData.defectCode || anomalyData.description) { if (!confirm('Switching to Complete will clear the defect/finding details. Continue?')) return; } setAnomalyData({defectCode: '', priority: '', defectType: '', description: '', recommendedAction: '', rectify: false, rectifiedDate: '', rectifiedRemarks: '', severity: 'Minor', referenceNo: '' }); setLastAutoMatchedRuleId(null); setIsManualOverride(false); } if (setIsIncomplete) setIsIncomplete(false); setFindingType('Complete'); }} className={`h-8 text-[10px] font-bold transition-all ${findingType === 'Complete' && !(isIncomplete || findingType === 'Incomplete') ? 'bg-green-600 dark:bg-green-700 hover:bg-green-700 dark:hover:bg-green-800 text-white shadow-md' : 'text-slate-600 dark:text-slate-400 border-slate-300 dark:border-slate-700 hover:bg-green-50 dark:hover:bg-green-900/20'}`}><CheckCircle2 className="w-3.5 h-3.5 mr-1" /> Complete</Button>
                                 <Button variant={findingType === 'Finding' ? 'default' : 'outline'} onClick={() => { if (findingType !== 'Finding') setAnomalyData((prev: any) => ({ ...prev, referenceNo: '' })); setFindingType('Finding'); setIsManualOverride(true); }} className={`h-8 text-[10px] font-bold transition-all ${findingType === 'Finding' ? 'bg-blue-600 dark:bg-blue-700 hover:bg-blue-700 dark:hover:bg-blue-800 text-white shadow-md' : 'text-slate-600 dark:text-slate-400 border-slate-300 dark:border-slate-700 hover:bg-blue-50 dark:hover:bg-blue-900/20'}`}><FileText className="w-3.5 h-3.5 mr-1" /> Finding</Button>
                                 <Button variant={findingType === 'Anomaly' ? 'default' : 'outline'} onClick={() => { if (findingType !== 'Anomaly') setAnomalyData((prev: any) => ({ ...prev, referenceNo: '' })); setFindingType('Anomaly'); setIsManualOverride(true); }} className={`h-8 text-[10px] font-bold transition-all ${findingType === 'Anomaly' ? 'bg-red-600 dark:bg-red-700 hover:bg-red-700 dark:hover:bg-red-800 text-white shadow-md' : 'text-slate-600 dark:text-slate-400 border-slate-300 dark:border-slate-700 hover:bg-red-50 dark:hover:bg-red-900/20'}`}><AlertCircle className="w-3.5 h-3.5 mr-1" /> Anomaly</Button>
-                                <Button variant={findingType === 'Incomplete' ? 'default' : 'outline'} onClick={() => { if (findingType === 'Anomaly' || findingType === 'Finding') { if (anomalyData.defectCode || anomalyData.description) { if (!confirm('Switching to Incomplete will clear the defect/finding details. Continue?')) return; } setAnomalyData({defectCode: '', priority: '', defectType: '', description: '', recommendedAction: '', rectify: false, rectifiedDate: '', rectifiedRemarks: '', severity: 'Minor', referenceNo: '' }); } setFindingType('Incomplete'); setIsManualOverride(true); }} className={`h-8 text-[10px] font-bold transition-all ${findingType === 'Incomplete' ? 'bg-amber-500 dark:bg-amber-600 hover:bg-amber-600 dark:hover:bg-amber-700 text-white shadow-md' : 'text-slate-600 dark:text-slate-400 border-slate-300 dark:border-slate-700 hover:bg-amber-50 dark:hover:bg-amber-900/20'}`}><Clock className="w-3.5 h-3.5 mr-1" /> Incomplete</Button>
+                                <Button variant={(isIncomplete || findingType === 'Incomplete') ? 'default' : 'outline'} onClick={() => { const nextIncomplete = !(isIncomplete || findingType === 'Incomplete'); if (setIsIncomplete) { setIsIncomplete(nextIncomplete); if (!nextIncomplete && findingType === 'Incomplete') setFindingType('Complete'); } else { setFindingType(nextIncomplete ? 'Incomplete' : 'Complete'); } setIsManualOverride(true); }} className={`h-8 text-[10px] font-bold transition-all ${(isIncomplete || findingType === 'Incomplete') ? 'bg-amber-500 dark:bg-amber-600 hover:bg-amber-600 dark:hover:bg-amber-700 text-white shadow-md' : 'text-slate-600 dark:text-slate-400 border-slate-300 dark:border-slate-700 hover:bg-amber-50 dark:hover:bg-amber-900/20'}`}><Clock className="w-3.5 h-3.5 mr-1" /> Incomplete</Button>
                             </div>
                         </div>
 
@@ -3295,7 +3373,7 @@ export const InspectionForm: React.FC<InspectionFormProps> = ({
                             </div>
                         )}
 
-                        {findingType === 'Incomplete' && (
+                        {(isIncomplete || findingType === 'Incomplete') && (
                             <div className="pt-2 animate-in fade-in slide-in-from-top-2">
                                 <label className="text-[9px] font-bold text-amber-600 uppercase mb-1 block">Reason for Incomplete Task *</label>
                                 <textarea value={incompleteReason} onChange={(e) => setIncompleteReason(e.target.value)} placeholder="e.g. Obstacles cant inspect..." className="w-full min-h-[50px] rounded border border-amber-200 dark:border-amber-900/30 p-2 text-xs bg-amber-50/30 dark:bg-amber-900/10 dark:text-slate-200 focus:ring-amber-500 resize-none"></textarea>
