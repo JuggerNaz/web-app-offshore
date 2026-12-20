@@ -30,6 +30,7 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { Play, Box, Radio, Compass, RefreshCw, Maximize2, Search, ChevronRight, ChevronDown, Eye, SlidersHorizontal, Layers, Palette, Filter, History, AlertCircle, Activity, Loader2 } from "lucide-react";
 import { getEffectiveClockAngle, computeRiserOffsetEndpoints, generatePlatform3DCoordinates } from "@/utils/platform-3d-math";
+import { findClampBackMember } from "@/utils/platform-3d-clamp";
 import { getMainLegElementSets } from "../platform-legs-recognition";
 import {
     loadPlatform3DSession,
@@ -413,6 +414,8 @@ const ComponentMesh = ({
     } 
     
     let riserThickness = baseThickness;
+    // Back-clamp target (local frame of the clamp group) when a member is found behind the riser clamp
+    let clampBack: { center: [number, number, number]; axis: [number, number, number]; radius: number } | null = null;
     if (isClamp) {
         direction = new THREE.Vector3(0, 1, 0);
 
@@ -487,6 +490,35 @@ const ComponentMesh = ({
                 }
                 
                 riserThickness = targetRiser.thickness || targetRiser.component?.metadata?.thickness || baseThickness;
+
+                // Find the member (HM/HD/VM/VD) directly behind this clamp and aim the back clamp at it
+                try {
+                    const memberCandidates = allLayouts.filter((l: any) => l !== targetRiser).map((l: any) => ({
+                        code: l.code || l.component?.code,
+                        start: l.start || l.position,
+                        end: l.end || l.position,
+                        thickness: l.thickness,
+                    }));
+                    const outward = outwardDir ? outwardDir.clone() : new THREE.Vector3(0, 0, 1);
+                    const backMember = findClampBackMember(position, outward, memberCandidates);
+                    if (backMember) {
+                        // Snap the clamp along the riser to the member's attach elevation (no-op when the member spans it)
+                        if (Math.abs(backMember.point.y - position.y) > 1e-4 && Math.abs(offsetEnd.y - offsetStart.y) > 1e-6) {
+                            const t2 = Math.max(0, Math.min(1, (backMember.point.y - offsetStart.y) / (offsetEnd.y - offsetStart.y)));
+                            position = offsetStart.clone().lerp(offsetEnd, t2);
+                        }
+                        const invQ = quaternion.clone().invert();
+                        const c = backMember.point.clone().sub(position).applyQuaternion(invQ);
+                        const a = backMember.direction.clone().applyQuaternion(invQ);
+                        clampBack = {
+                            center: [c.x, c.y, c.z],
+                            axis: [a.x, a.y, a.z],
+                            radius: backMember.radius,
+                        };
+                    }
+                } catch (err) {
+                    clampBack = null;
+                }
             }
         }
     }
@@ -941,6 +973,9 @@ const ComponentMesh = ({
     }
 
     if (isClamp) {
+        const clampBackKey = clampBack
+            ? [...clampBack.center, ...clampBack.axis, clampBack.radius].map((v) => v.toFixed(4)).join(",")
+            : "";
         const riserClampGroup = useMemo(() => {
             let supportColor = "#facc15";
             if (isInspectionHighlighted) {
@@ -956,8 +991,9 @@ const ComponentMesh = ({
                 color: anomalyColor || supportColor,
                 isSelected,
                 isHovered: hovered,
+                backClamp: clampBack ?? undefined,
             });
-        }, [riserThickness, isSelected, hovered, isInspectionHighlighted, inspectionStatus, anomalyColor]);
+        }, [riserThickness, isSelected, hovered, isInspectionHighlighted, inspectionStatus, anomalyColor, clampBackKey]);
 
         return (
             <group

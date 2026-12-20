@@ -15,10 +15,10 @@ import {
     SketchHeaderMeta,
     SketchMember,
     Vec3,
+    chooseDebrisSketchView,
     chooseElevationAxis,
     drawElevationView,
     drawFlagLegend,
-    drawMemberDetail,
     drawPanelTitle,
     drawPlanView,
     findHostStructuralMember,
@@ -72,12 +72,38 @@ const clockLabel = (deg: number): string => {
 interface DebrisItem {
     record: any;
     flag: DebrisFlag;
+    isAnomaly: boolean;
+    anomalyRefNo: string;
+    priorityText: string;
+    priorityColor: string;
+    defectTypeText: string;
     typeText: string;
     materialText: string;
     elevText: string;
     positionLines: string[];
     findingsText: string;
 }
+
+const resolvePriorityFillColor = (priority: string, dbColor?: string): [number, number, number] | string | null => {
+    if (dbColor && typeof dbColor === "string") {
+        const trimmed = dbColor.trim();
+        if (trimmed.includes(",")) {
+            const parts = trimmed.split(",").map(Number);
+            if (parts.length === 3 && parts.every(n => Number.isFinite(n))) {
+                return [parts[0], parts[1], parts[2]];
+            }
+        } else if (trimmed.startsWith("#")) {
+            return trimmed;
+        }
+    }
+    const p = priority.trim().toLowerCase();
+    if (!p) return null;
+    if (p === "high" || p === "critical" || p === "h" || p.includes("priority 1") || p === "p1") return [254, 202, 202];
+    if (p === "medium" || p === "m" || p.includes("priority 2") || p === "p2") return [254, 240, 138];
+    if (p === "low" || p === "l" || p.includes("priority 3") || p === "p3") return [219, 234, 254];
+    if (p === "observation" || p === "o") return [254, 215, 170];
+    return null;
+};
 
 const fmtElev = (el: number | null | undefined): string => {
     if (el === null || el === undefined || !Number.isFinite(el)) return "N/A";
@@ -133,10 +159,15 @@ export const buildDebrisItems = (records: any[], member: SketchMember | null): D
             alongApprox = false; // the member is a single node
         }
 
-        const explicitRef = cleanText(record.display_ref_no || record.anomaly_ref_no || record.ref_no);
+        const anomalyRefNo = cleanText(record.display_ref_no || record.anomaly_ref_no || record.anomaly_ref);
+        const isAnomaly = Boolean(record.has_anomaly || anomalyRefNo);
+        const priorityText = cleanText(record.anomaly_priority || record.priority || record.priority_code);
+        const priorityColor = cleanText(record.anomaly_priority_color || record.priority_color);
+        const defectTypeText = cleanText(record.anomaly_defect_type || record.defect_type || record.defect_type_code);
         const qidShort = cleanText(member?.qid || record.component_qid);
-        const calloutLabel = explicitRef
-            || (records.length === 1 && qidShort ? qidShort : `D-${String(idx + 1).padStart(3, "0")}`);
+        const calloutLabel = (records.length === 1 && qidShort)
+            ? qidShort
+            : `D-${String(idx + 1).padStart(3, "0")}`;
 
         const flag: DebrisFlag = {
             n: idx + 1,
@@ -146,12 +177,18 @@ export const buildDebrisItems = (records: any[], member: SketchMember | null): D
             touching,
             hazardous,
             approx: alongApprox || clockApprox,
-            label: calloutLabel
+            label: calloutLabel,
+            isAnomaly
         };
 
         return {
             record,
             flag,
+            isAnomaly,
+            anomalyRefNo,
+            priorityText,
+            priorityColor,
+            defectTypeText,
             typeText: type || "Debris",
             materialText,
             elevText: fmtElev(elev),
@@ -382,9 +419,12 @@ export const generateDebrisLocationReport = async (
             console.error("Error fetching debris location data", e);
         }
 
+        // Keep only anomaly debris records (non-anomaly debris is excluded from this report)
+        records = records.filter(r => Boolean(r.has_anomaly || r.display_ref_no || r.anomaly_ref_no || r.anomaly_ref));
+
         if (records.length === 0) {
             if (typeof window !== "undefined" && !config.returnBlob) {
-                alert("No debris records found on structure members for the selected campaign.");
+                alert("No anomaly debris records found on structure members for the selected campaign.");
             }
             return null;
         }
@@ -420,9 +460,11 @@ export const generateDebrisLocationReport = async (
             }
         };
 
-        // Mark all components present in the campaign's debris records
+        // Mark components whose debris records are raised as anomalies
         records.forEach(r => {
-            markMemberAnomaly(r.component_id, r.component_qid, r.display_ref_no || r.anomaly_ref);
+            if (r.has_anomaly || r.display_ref_no || r.anomaly_ref_no || r.anomaly_ref) {
+                markMemberAnomaly(r.component_id, r.component_qid, r.display_ref_no || r.anomaly_ref_no || r.anomaly_ref);
+            }
         });
 
         // Also query open anomalies on this structure from v_anomaly_details
@@ -664,6 +706,7 @@ export const generateDebrisLocationReport = async (
         const itemsSummary = isBlank
             ? ""
             : `${items.length} item${items.length === 1 ? "" : "s"} (${metallicCount} metallic, ${nonMetallicCount} non-metallic)`;
+        const anomalyRefDisplay = isBlank ? "" : join(items.map(i => i.anomalyRefNo));
         const recording = join(group.records.map(r => {
             let t = String(r.tape_no || "");
             const ref = r.video_ref;
@@ -681,7 +724,7 @@ export const generateDebrisLocationReport = async (
             body: [
                 [
                     { content: "Jobpack:", styles: headStyles }, { content: jobPack?.name || "N/A" },
-                    { content: "Report No.:", styles: headStyles }, { content: String(reportNoDisplay) }
+                    { content: "Anomaly Ref. No.:", styles: headStyles }, { content: anomalyRefDisplay }
                 ],
                 [
                     { content: "Field:", styles: headStyles }, { content: structure?.field_name || "N/A" },
@@ -728,18 +771,13 @@ export const generateDebrisLocationReport = async (
 
         let lastY = (doc as any).lastAutoTable.finalY + 4;
 
-        // --- Sketch block (3D Face View + 3D Framing Plan + Member Detail) ------
+        // --- Sketch block (Single full-width 3D view: Face View OR Framing Plan) -
         const member = group.member;
         const flags = items.map(i => i.flag);
-        const panelH = 74;
-        const detailH = 38;
+        const panelH = 108;
 
         if (member || isBlank) {
-            const gap = 3;
-            const halfW = (contentWidth - gap) / 2;
-            const elevBox = { x: margin, y: lastY, w: halfW, h: panelH };
-            const planBox = { x: margin + halfW + gap, y: lastY, w: halfW, h: panelH };
-            const detailBox = { x: margin, y: lastY + panelH + gap, w: contentWidth, h: detailH };
+            const panelBox = { x: margin, y: lastY, w: contentWidth, h: panelH };
 
             const baseHeaderMeta: SketchHeaderMeta = {
                 region: regionDisplay || undefined,
@@ -748,46 +786,41 @@ export const generateDebrisLocationReport = async (
             };
 
             if (member) {
-                const axis = chooseElevationAxis(member, contextMembers);
+                const viewMode = chooseDebrisSketchView(member, allMembers);
                 const relevantElevs = resolveRelevantElevations(group.records, member, flags);
-                const faceSubtitle = resolveFaceSubtitle(member, contextMembers, axis, allMembers);
-                const planElevSubtitle = relevantElevs.length > 0
-                    ? `ELEVATION ${relevantElevs.map(e => formatElev3D(e)).join(", ")}`
-                    : `ELEVATION ${formatElev3D((member.start[1] + member.end[1]) / 2)}`;
 
-                drawPanelTitle(doc, elevBox, "DEBRIS LOCATION - 3D FACE VIEW", isPrintFriendly, {
-                    ...baseHeaderMeta,
-                    subtitle: faceSubtitle
-                });
-                drawElevationView(doc, elevBox, contextMembers, member, flags, axis, relevantElevs, allMembers);
+                if (viewMode === "face") {
+                    const axis = chooseElevationAxis(member, contextMembers);
+                    const faceSubtitle = resolveFaceSubtitle(member, contextMembers, axis, allMembers);
+                    drawPanelTitle(doc, panelBox, "DEBRIS LOCATION - 3D FACE VIEW", isPrintFriendly, {
+                        ...baseHeaderMeta,
+                        subtitle: faceSubtitle
+                    });
+                    drawElevationView(doc, panelBox, contextMembers, member, flags, axis, relevantElevs, allMembers);
+                } else {
+                    const planElevSubtitle = relevantElevs.length > 0
+                        ? `ELEVATION ${relevantElevs.map(e => formatElev3D(e)).join(", ")}`
+                        : `ELEVATION ${formatElev3D((member.start[1] + member.end[1]) / 2)}`;
 
-                drawPanelTitle(doc, planBox, "DEBRIS LOCATION - 3D FRAMING PLAN", isPrintFriendly, {
-                    ...baseHeaderMeta,
-                    subtitle: planElevSubtitle
-                });
-                drawPlanView(doc, planBox, contextMembers, member, flags, relevantElevs, allMembers);
+                    drawPanelTitle(doc, panelBox, "DEBRIS LOCATION - 3D FRAMING PLAN", isPrintFriendly, {
+                        ...baseHeaderMeta,
+                        subtitle: planElevSubtitle
+                    });
+                    drawPlanView(doc, panelBox, contextMembers, member, flags, relevantElevs, allMembers);
+                }
 
-                // Redraw outer panel borders so content never hides them
+                // Redraw outer panel border so content never hides it
                 doc.setDrawColor(200, 200, 200);
                 doc.setLineWidth(0.12);
-                doc.rect(elevBox.x, elevBox.y, elevBox.w, elevBox.h);
-                doc.rect(planBox.x, planBox.y, planBox.w, planBox.h);
-
-                drawPanelTitle(doc, detailBox, "MEMBER DETAIL - FLAG LOCATIONS ALONG MEMBER AND AROUND ITS CIRCUMFERENCE", isPrintFriendly);
-                drawMemberDetail(doc, detailBox, member, flags, allMembers);
+                doc.rect(panelBox.x, panelBox.y, panelBox.w, panelBox.h);
             } else {
-                drawPanelTitle(doc, elevBox, "DEBRIS LOCATION - 3D FACE VIEW", isPrintFriendly, {
-                    ...baseHeaderMeta,
-                    subtitle: "FACE VIEW"
-                });
-                drawPanelTitle(doc, planBox, "DEBRIS LOCATION - 3D FRAMING PLAN", isPrintFriendly, {
+                drawPanelTitle(doc, panelBox, "DEBRIS LOCATION - 3D FRAMING PLAN", isPrintFriendly, {
                     ...baseHeaderMeta,
                     subtitle: "FRAMING PLAN"
                 });
-                drawPanelTitle(doc, detailBox, "MEMBER DETAIL - FLAG LOCATIONS ALONG MEMBER AND AROUND ITS CIRCUMFERENCE", isPrintFriendly);
             }
-            drawFlagLegend(doc, margin, lastY + panelH + gap + detailH + 4.5);
-            lastY += panelH + gap + detailH + 8;
+            drawFlagLegend(doc, margin, lastY + panelH + 4.5, false);
+            lastY += panelH + 8;
         } else {
             // QID not present in the 3D model: keep the report complete without a sketch
             const noteH = 14;
@@ -810,14 +843,18 @@ export const generateDebrisLocationReport = async (
         const tableStartPage = doc.getNumberOfPages();
         const contBarText = `Debris Location  |  Structure: ${structure?.str_name || "N/A"}  |  Component: ${group.qid || "N/A"}`;
         const rows = isBlank
-            ? [["", "", "", "", ""]]
+            ? [["", "", "", "", "", "", ""]]
             : items.map(it => {
                 const f = it.flag;
-                const materialClass = f.material === "metallic" ? "Metallic" : f.material === "non-metallic" ? "Non-metallic" : "Unclassified";
-                const flagsText = [f.touching ? "In contact" : "Not in contact", f.hazardous ? "Hazardous" : ""].filter(Boolean).join(" | ");
+                const priorityDisplay = it.priorityText || "N/A";
+                const defectDisplay = it.defectTypeText
+                    ? (items.length > 1 && it.anomalyRefNo ? `${it.defectTypeText}\n(${it.anomalyRefNo})` : it.defectTypeText)
+                    : (items.length > 1 && it.anomalyRefNo ? it.anomalyRefNo : "N/A");
                 return [
                     String(f.n),
-                    `${it.typeText}${it.materialText ? `\n${it.materialText}` : ""}\n${materialClass} | ${flagsText}`,
+                    priorityDisplay,
+                    defectDisplay,
+                    `${it.typeText}${it.materialText ? `\n${it.materialText}` : ""}`,
                     it.elevText,
                     it.positionLines.join("\n"),
                     it.findingsText || "-"
@@ -826,7 +863,7 @@ export const generateDebrisLocationReport = async (
 
         autoTable(doc, {
             startY: lastY,
-            head: [["No.", "Debris Type / Material", "Elevation", "Assumed / Recorded Position", "Findings"]],
+            head: [["No.", "Priority", "Defect Type", "Debris Type / Material", "Elevation", "Assumed / Recorded Position", "Findings"]],
             body: rows,
             theme: "grid",
             showHead: "everyPage",
@@ -835,11 +872,24 @@ export const generateDebrisLocationReport = async (
                 : { fillColor: [7, 78, 136], textColor: [255, 255, 255], fontStyle: "bold", fontSize: 7.5 },
             styles: { fontSize: 7, cellPadding: 1.8, lineColor: [200, 200, 200], lineWidth: 0.1, textColor: [0, 0, 0], valign: "top" },
             columnStyles: {
-                0: { cellWidth: 9, halign: "center", fontStyle: "bold" },
-                1: { cellWidth: 48 },
-                2: { cellWidth: 20 },
-                3: { cellWidth: 52 },
-                4: { cellWidth: "auto" }
+                0: { cellWidth: 8, halign: "center", fontStyle: "bold" },
+                1: { cellWidth: 23, halign: "center", fontStyle: "bold" },
+                2: { cellWidth: 26 },
+                3: { cellWidth: 32 },
+                4: { cellWidth: 17 },
+                5: { cellWidth: 37 },
+                6: { cellWidth: "auto" }
+            },
+            didParseCell: (data: any) => {
+                if (isBlank || data.section !== "body") return;
+                const it = items[data.row.index];
+                if (!it) return;
+                if (data.column.index === 1 && !isPrintFriendly) {
+                    const pFill = resolvePriorityFillColor(it.priorityText, it.priorityColor);
+                    if (pFill) {
+                        data.cell.styles.fillColor = pFill;
+                    }
+                }
             },
             margin: { left: margin, right: margin, top: margin + headerH + 10, bottom: pageHeight - maxYForContent },
             didDrawPage: (data: any) => {

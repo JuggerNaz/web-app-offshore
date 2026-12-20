@@ -5,6 +5,7 @@ import { createClient, createAdminClient, isServiceRoleConfigured } from "@/util
 import { apiSuccess } from "@/utils/api-response";
 import { handleSupabaseError } from "@/utils/api-error-handler";
 import { withAuth } from "@/utils/with-auth";
+import { syncPlatformInventory } from "@/utils/platform-inventory";
 
 /**
  * GET /api/structure-components/[structure_id]
@@ -369,6 +370,8 @@ export const POST = withAuth(
     if (error) {
       return handleSupabaseError(error, "Failed to create structure component");
     }
+
+    await syncPlatformInventory(dbClient, structureIdNumber);
 
     return apiSuccess(data);
   }

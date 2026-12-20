@@ -50,6 +50,10 @@ import { createClient } from "@/utils/supabase/client";
 import { toLocalDateString, toLocalTimeString } from "@/utils/client-date";
 import { calculateInterpolatedMgiThreshold } from "@/utils/mgi-profile-helper";
 import inspectionSpecs from "@/utils/types/inspection-types.json";
+import { useSearchParams } from "next/navigation";
+import { PenTool } from "lucide-react";
+import { LineDrawingDialog } from "./LineDrawingDialog";
+import { DebrisLineDrawingPrepared, isDebrisLineDrawingEligible, prepareDebrisLineDrawing, prepareDebrisLineDrawingSync } from "@/utils/report-generators/debris-line-drawing";
 
 interface InspectionFormProps {
     inspMethod?: 'DIVING' | 'ROV';
@@ -179,6 +183,115 @@ export const InspectionForm: React.FC<InspectionFormProps> = ({
     calculateAutoCounter
 }) => {
     const currentDiveJobId = dynamicProps?.dive_job_id ?? dynamicProps?.rov_job_id ?? (isEditing ? (originalRecordContext?.dive_job_id ?? originalRecordContext?.rov_job_id) : activeDep?.id);
+
+    // ---- Line drawing (Debris Location sketch) -------------------------------------------------
+    // Same rules as the Debris Location report: debris record + component present in the structure's 3D model.
+    const lineDrawingSearchParams = useSearchParams();
+    const [lineDrawingOpen, setLineDrawingOpen] = React.useState(false);
+    const [lineDrawingAsyncState, setLineDrawingAsyncState] = React.useState<{ key: string; prepared: DebrisLineDrawingPrepared | null; loading: boolean }>({ key: "", prepared: null, loading: false });
+
+    const lineDrawingStructureId = React.useMemo(() => {
+        const toValidId = (val: any): string | null => {
+            if (val === undefined || val === null || val === "") return null;
+            const s = String(val).trim();
+            if (!isNaN(Number(s)) && Number(s) > 0) return String(Number(s));
+            if (s.includes("-")) {
+                const tail = s.split("-").pop() || "";
+                if (tail && !isNaN(Number(tail)) && Number(tail) > 0) return String(Number(tail));
+            }
+            return null;
+        };
+        return (
+            toValidId(lineDrawingSearchParams?.get("structure")) ||
+            toValidId(selectedComp?.raw?.structure_id) ||
+            toValidId(selectedComp?.raw?.str_id) ||
+            toValidId(selectedComp?.structure_id) ||
+            toValidId(originalRecordContext?.raw?.structure_id) ||
+            toValidId(originalRecordContext?.structure_id)
+        );
+    }, [lineDrawingSearchParams, selectedComp, originalRecordContext]);
+
+    const lineDrawingQid = String(selectedComp?.raw?.q_id || selectedComp?.raw?.qid || selectedComp?.q_id || selectedComp?.qid || selectedComp?.name || "").trim();
+    const lineDrawingCode = String(selectedComp?.raw?.code || selectedComp?.code || selectedComp?.type || "").trim();
+    const lineDrawingInput = React.useMemo(() => ({
+        structureId: lineDrawingStructureId,
+        componentId: selectedComp?.id,
+        componentQid: lineDrawingQid,
+        componentCode: lineDrawingCode,
+        inspectionTypeCode: activeSpec,
+        formData: dynamicProps || {},
+        findingsText: recordNotes,
+        isAnomaly: findingType === 'Anomaly',
+        anomalyRefNo: anomalyData?.referenceNo,
+        meta: { structure: headerData?.platformName && headerData.platformName !== 'N/A' ? String(headerData.platformName) : undefined }
+    }), [
+        lineDrawingStructureId, selectedComp?.id, lineDrawingQid, lineDrawingCode, activeSpec,
+        dynamicProps, recordNotes, findingType, anomalyData?.referenceNo, headerData?.platformName
+    ]);
+
+    const lineDrawingEligible = isDebrisLineDrawingEligible(lineDrawingInput);
+    const lineDrawingKey = JSON.stringify([
+        lineDrawingEligible, lineDrawingStructureId, selectedComp?.id, lineDrawingQid, lineDrawingCode,
+        dynamicProps?.debris, dynamicProps?.debris_material, dynamicProps?.debris_desc, dynamicProps?.elevation,
+        dynamicProps?.clock_position, dynamicProps?.clk_pos, dynamicProps?.clock_pos, dynamicProps?.o_clock, dynamicProps?.clock,
+        dynamicProps?.face, findingType, anomalyData?.referenceNo, recordNotes
+    ]);
+
+    // If 3D geometry is already in memory, prepare synchronously on the very first render (0ms delay)
+    const syncPrepared = React.useMemo(() => {
+        if (!lineDrawingEligible || !lineDrawingStructureId) return null;
+        return prepareDebrisLineDrawingSync(lineDrawingInput);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [lineDrawingKey]);
+
+    React.useEffect(() => {
+        let cancelled = false;
+        if (!lineDrawingEligible || !lineDrawingStructureId || syncPrepared !== undefined) {
+            return;
+        }
+        setLineDrawingAsyncState(prev => (prev.key === lineDrawingKey && prev.loading ? prev : { key: lineDrawingKey, prepared: null, loading: true }));
+        (async () => {
+            try {
+                const prepared = await prepareDebrisLineDrawing(lineDrawingInput);
+                if (!cancelled) {
+                    setLineDrawingAsyncState({ key: lineDrawingKey, prepared, loading: false });
+                }
+            } catch (e) {
+                console.warn('[LineDrawing] prepare failed', e);
+                if (!cancelled) {
+                    setLineDrawingAsyncState({ key: lineDrawingKey, prepared: null, loading: false });
+                }
+            }
+        })();
+        return () => { cancelled = true; };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [lineDrawingKey, syncPrepared]);
+
+    const lineDrawingPrepared = syncPrepared !== undefined
+        ? syncPrepared
+        : (lineDrawingAsyncState.key === lineDrawingKey ? lineDrawingAsyncState.prepared : null);
+    const lineDrawingLoading = Boolean(lineDrawingEligible && lineDrawingStructureId) && syncPrepared === undefined && (
+        lineDrawingAsyncState.key !== lineDrawingKey || lineDrawingAsyncState.loading
+    );
+
+    const handleUseLineDrawing = (file: File) => {
+        const isAnomaly = findingType === 'Anomaly';
+        const sortOrder = pendingAttachments.length + 1;
+        const att = {
+            id: Math.random().toString(36).substr(2, 9),
+            file,
+            name: file.name,
+            type: 'PHOTO' as const,
+            title: `Line Drawing${lineDrawingQid ? ` - ${lineDrawingQid}` : ''}${isAnomaly && anomalyData?.referenceNo ? ` (${anomalyData.referenceNo})` : ''}`,
+            description: 'Debris location sketch',
+            source: 'UPLOAD',
+            sort_order: sortOrder,
+            meta: { sort_order: sortOrder, line_drawing: true },
+            previewUrl: URL.createObjectURL(file)
+        };
+        setPendingAttachments((prev: any[]) => [...prev, att]);
+        toast.success('Line drawing added to attachments.');
+    };
 
     const displayDiveNo = (() => {
         if (dynamicProps?.dive_no) return String(dynamicProps.dive_no);
@@ -3225,6 +3338,28 @@ export const InspectionForm: React.FC<InspectionFormProps> = ({
                                             title="Reset attachments to default chronological order"
                                         >
                                             <RotateCcw className="w-3 h-3 mr-1 text-blue-500" /> Reset Order
+                                        </Button>
+                                    )}
+                                    {lineDrawingPrepared && (
+                                        <LineDrawingDialog
+                                            open={lineDrawingOpen}
+                                            onOpenChange={setLineDrawingOpen}
+                                            prepared={lineDrawingPrepared}
+                                            fileBaseName={`Debris_Location_Sketch_${lineDrawingQid || 'component'}`}
+                                            onUse={handleUseLineDrawing}
+                                        />
+                                    )}
+                                    {(lineDrawingPrepared || lineDrawingLoading) && (
+                                        <Button
+                                            variant="outline"
+                                            size="sm"
+                                            disabled={lineDrawingLoading || !lineDrawingPrepared}
+                                            className="h-7 text-[10px] font-bold border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
+                                            onClick={() => setLineDrawingOpen(true)}
+                                            title={lineDrawingLoading ? "Loading 3D sketch geometry..." : "Preview the Debris Location sketch and add it as an attachment"}
+                                        >
+                                            {lineDrawingLoading ? <Loader2 className="w-3.5 h-3.5 mr-1 animate-spin text-orange-500" /> : <PenTool className="w-3.5 h-3.5 mr-1 text-orange-500" />}
+                                            Line Drawing
                                         </Button>
                                     )}
                                     <Button variant="outline" size="sm" className="h-7 text-[10px] font-bold border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800" onClick={() => { const snaps = recordedFiles.filter(f => f.type === 'photo'); if (snaps.length > 0) setIsAttachmentManagerOpen(true); else toast.info("No screen captures available."); }}><Camera className="w-3.5 h-3.5 mr-1 text-blue-500" /> From Grabs</Button>
