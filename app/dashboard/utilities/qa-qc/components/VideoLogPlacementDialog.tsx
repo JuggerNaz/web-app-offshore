@@ -397,7 +397,7 @@ export function VideoLogPlacementDialog({
     }
 
     if (targetMs !== null && !isNaN(targetMs)) {
-      setCustomDateTime(formatLocalDDMMYYYYHHMMSS(new Date(targetMs)));
+      setCustomDateTime(formatLocalDDMMYYYYHHMMSS(String(targetMs)));
     }
   };
 

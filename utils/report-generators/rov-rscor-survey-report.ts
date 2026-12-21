@@ -311,10 +311,10 @@ export const generateROVRSCORSurveyReport = async (
             const baseFinding = baseParts.join("\n");
             const findings = formatReportFindingText(r, baseFinding);
 
-            const primaryCp = rd.cp_rdg ?? rd.cp_reading_mv ?? rd.cp ?? "";
-            const rawAddCp: any[] = Array.isArray(rd.cp_rdg_additional)
-                ? rd.cp_rdg_additional
-                : (Array.isArray(rd.cp_additional) ? rd.cp_additional : (Array.isArray(rd.cp_readings) ? rd.cp_readings : []));
+            const primaryCp = d.cp_rdg ?? d.cp_reading_mv ?? d.cp ?? "";
+            const rawAddCp: any[] = Array.isArray(d.cp_rdg_additional)
+                ? d.cp_rdg_additional
+                : (Array.isArray(d.cp_additional) ? d.cp_additional : (Array.isArray(d.cp_readings) ? d.cp_readings : []));
             const additionalCps = rawAddCp
                 .map((a: any) => (typeof a === "object" && a !== null ? (a.reading ?? a.cp_rdg ?? a.value ?? "") : a))
                 .filter((val: any) => val !== "" && val !== null && val !== undefined && String(val).trim() !== "-" && String(val).trim() !== "—");

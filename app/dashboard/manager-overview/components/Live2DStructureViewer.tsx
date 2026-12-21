@@ -125,6 +125,14 @@ export interface StructuralAnomaly {
     status: string;
     inspectionDate: string;
     jobpackName?: string;
+    // Raw DB-shaped rows may carry snake_case fields; kept optional for print fallbacks.
+    display_ref_no?: string;
+    anomaly_ref_no?: string;
+    component_qid?: string;
+    component_name?: string;
+    defect_description?: string;
+    recommended_action?: string;
+    mitigation_plan?: string;
 }
 
 interface Live2DStructureViewerProps {

@@ -205,8 +205,8 @@ export function VideoLogSequenceDialog({
           : Promise.resolve({ data: [] }),
       ]);
 
-      const diveMap = new Map((diveJobsRes.data || []).map((d: any) => [Number(d.dive_job_id), d]));
-      const rovMap = new Map((rovJobsRes.data || []).map((r: any) => [Number(r.rov_job_id), r]));
+      const diveMap = new Map<number, any>((diveJobsRes.data || []).map((d: any) => [Number(d.dive_job_id), d]));
+      const rovMap = new Map<number, any>((rovJobsRes.data || []).map((r: any) => [Number(r.rov_job_id), r]));
 
       const sortedTapes = [...tapeRows].sort((a, b) =>
         String(a.chapter_no || "").localeCompare(String(b.chapter_no || ""), undefined, { numeric: true })
