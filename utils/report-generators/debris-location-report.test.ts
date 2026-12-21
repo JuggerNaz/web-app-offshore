@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import { jsPDF } from "jspdf";
 import {
     SketchMember,
+    chooseDebrisSketchView,
     chooseElevationAxis,
     drawElevationView,
     drawFlagLegend,
@@ -17,6 +18,7 @@ import {
     isWeldMember,
     resolveFaceSubtitle,
     resolvePlatformNorthAngleRad,
+    resolveTargetVariant,
     synthesizeFallbackMember
 } from "./member-sketch";
 import { buildDebrisItems, resolveRelevantElevations } from "./debris-location-report";
@@ -272,6 +274,104 @@ describe("Debris Location Report 3D Face View & 3D Framing Plan", () => {
             { qid: "HOM N13-N14", code: "HM", start: [0, -31, -10], end: [8.66, -31, 5], sNode: "13", fNode: "14", sLeg: "A", fLeg: "C" }
         ];
         expect(findWeldNodeNearPoint([0, -31, -10], throughLegPileScenario, 2.2, "A")).toBe("13");
+    });
+
+    it("differentiates anomaly vs non-anomaly debris (metallic & non-metallic), preserves anomaly ref no., and reserves red for anomalies / blue for non-anomalies", () => {
+        const target = contextMembers.find(m => m.qid === "HM-A1-B1-25")!;
+        const mixedItems = buildDebrisItems(
+            [
+                { insp_id: 101, has_anomaly: true, display_ref_no: "BODP-A/2026/A-014", debris_type: "Scaffold Pipe", debris_material: "Metallic", debris_desc: "Touching member", elevation: -25, clock_raw: "12" },
+                { insp_id: 102, has_anomaly: true, anomaly_ref_no: "A-015", debris_type: "Fishing Net", debris_material: "Non-Metallic", debris_desc: "Entangled on member", elevation: -25, clock_raw: "6" },
+                { insp_id: 103, has_anomaly: false, debris_type: "Wire Rope", debris_material: "Metallic", debris_desc: "Not in contact", elevation: -25, clock_raw: "3" },
+                { insp_id: 104, has_anomaly: false, debris_type: "Rope", debris_material: "Non-Metallic", debris_desc: "Resting on member", elevation: -25, clock_raw: "9" }
+            ],
+            target
+        );
+
+        expect(mixedItems[0].isAnomaly).toBe(true);
+        expect(mixedItems[0].anomalyRefNo).toBe("BODP-A/2026/A-014");
+        expect(mixedItems[0].flag.isAnomaly).toBe(true);
+        expect(mixedItems[0].flag.material).toBe("metallic");
+        expect(mixedItems[0].flag.label).toBe("D-001");
+
+        // Single anomaly item keeps the component QID as its 3D sketch callout label (ref no. stays in header)
+        const singleAnom = buildDebrisItems(
+            [{ insp_id: 201, has_anomaly: true, display_ref_no: "2026 / BODP-A / A-069", anomaly_priority: "Priority 2", anomaly_defect_type: "Debris Metallic In Contact", debris_type: "Pipe", debris_material: "Metallic", elevation: -25 }],
+            target
+        );
+        expect(singleAnom[0].anomalyRefNo).toBe("2026 / BODP-A / A-069");
+        expect(singleAnom[0].priorityText).toBe("Priority 2");
+        expect(singleAnom[0].defectTypeText).toBe("Debris Metallic In Contact");
+        expect(singleAnom[0].flag.label).toBe("HM-A1-B1-25");
+
+        expect(mixedItems[1].isAnomaly).toBe(true);
+        expect(mixedItems[1].anomalyRefNo).toBe("A-015");
+        expect(mixedItems[1].flag.isAnomaly).toBe(true);
+        expect(mixedItems[1].flag.material).toBe("non-metallic");
+
+        expect(mixedItems[2].isAnomaly).toBe(false);
+        expect(mixedItems[2].anomalyRefNo).toBe("");
+        expect(mixedItems[2].flag.isAnomaly).toBe(false);
+        expect(mixedItems[2].flag.material).toBe("metallic");
+
+        expect(mixedItems[3].isAnomaly).toBe(false);
+        expect(mixedItems[3].flag.isAnomaly).toBe(false);
+        expect(mixedItems[3].flag.material).toBe("non-metallic");
+
+        // Mixed (contains anomaly) -> target highlight stays red; non-anomaly-only -> target highlight switches to blue
+        expect(resolveTargetVariant(mixedItems.map(i => i.flag))).toBe("red");
+        expect(resolveTargetVariant(mixedItems.slice(2).map(i => i.flag))).toBe("blue");
+
+        // Render both mixed (red target) and non-anomaly-only (blue target) sketches without errors
+        const doc = new jsPDF();
+        const elevBox = { x: 10, y: 80, w: 93.5, h: 74 };
+        const planBox = { x: 106.5, y: 80, w: 93.5, h: 74 };
+        const detailBox = { x: 10, y: 157, w: 190, h: 38 };
+        drawElevationView(doc, elevBox, contextMembers, target, mixedItems.slice(2).map(i => i.flag), "z", [-25], contextMembers);
+        drawPlanView(doc, planBox, contextMembers, target, mixedItems.slice(2).map(i => i.flag), [-25], contextMembers);
+        drawMemberDetail(doc, detailBox, target, mixedItems.map(i => i.flag), contextMembers);
+        drawFlagLegend(doc, 10, 199.5);
+        expect(doc.getNumberOfPages()).toBe(1);
+    });
+
+    it("selects strictly one sketch view per component: Face View for VEM/VDM/vertical face members and Elevation View (Framing Plan) for HOM/HDM/horizontal members, with AN/WN following their host", () => {
+        const pool: SketchMember[] = [
+            { qid: "VEM N1-N2", code: "VM", start: [15, -5, -10], end: [15, -25, -10], compId: 10 },
+            { qid: "VDM N2-N3", code: "VD", start: [15, -25, -10], end: [15, -5, 10], compId: 11 },
+            { qid: "LEG A1", code: "LG", start: [15, 3, -10], end: [15, -35, -10], compId: 12 },
+            { qid: "PILE LEG B2", code: "PL", start: [-15, -35, 10], end: [-15, -50, 10], compId: 13 },
+            { qid: "R1-SK231-WLP-A", code: "RS", start: [15, 2, 0], end: [15, -29, 0], compId: 14 },
+            { qid: "CL-R1-01", code: "CL", start: [15, -15, 0], end: [15, -15, 0], compId: 15 },
+            { qid: "SKIRT PG B2-1", code: "PG", start: [-15, -35, 10], end: [-15, -35, 10], compId: 16 },
+            { qid: "HOM N5-N6", code: "HM", start: [15, -15, -10], end: [15, -15, 10], compId: 20 },
+            { qid: "HDM N7-N8", code: "HD", start: [-15, -25, -10], end: [15, -25, 10], compId: 21 },
+            { qid: "CGF022-35M", code: "CF", start: [0, -35, 0], end: [2, -35, 0], compId: 22 },
+            // Anodes & Welds attached to VEM vs HOM
+            { qid: "BAN-VEM", code: "AN", start: [15, -15, -10], end: [15, -14.5, -10], associatedCompId: 10 },
+            { qid: "WN-VDM", code: "WN", start: [15, -15, 0], end: [15, -15, 0], associatedCompId: 11 },
+            { qid: "BAN-HOM", code: "AN", start: [15, -15, 0], end: [15, -15, 0.5], associatedCompId: 20 },
+            { qid: "WN-HDM", code: "WN", start: [0, -25, 0], end: [0, -25, 0], associatedCompId: 21 }
+        ];
+
+        // Vertical / face components -> "face"
+        expect(chooseDebrisSketchView(pool[0], pool)).toBe("face"); // VEM
+        expect(chooseDebrisSketchView(pool[1], pool)).toBe("face"); // VDM
+        expect(chooseDebrisSketchView(pool[2], pool)).toBe("face"); // LEG
+        expect(chooseDebrisSketchView(pool[3], pool)).toBe("face"); // PILE LEG
+        expect(chooseDebrisSketchView(pool[4], pool)).toBe("face"); // RISER
+        expect(chooseDebrisSketchView(pool[5], pool)).toBe("face"); // CLAMP
+        expect(chooseDebrisSketchView(pool[6], pool)).toBe("face"); // PILE GUIDE (PG)
+
+        // Horizontal / framing components -> "plan"
+        expect(chooseDebrisSketchView(pool[7], pool)).toBe("plan"); // HOM
+        expect(chooseDebrisSketchView(pool[8], pool)).toBe("plan"); // HDM
+        expect(chooseDebrisSketchView(pool[9], pool)).toBe("plan"); // CGF
+
+        // Anodes & Node Welds follow their host member
+        expect(chooseDebrisSketchView(pool[10], pool)).toBe("face"); // AN on VEM
+        expect(chooseDebrisSketchView(pool[11], pool)).toBe("face"); // WN on VDM
+        expect(chooseDebrisSketchView(pool[12], pool)).toBe("plan"); // AN on HOM
+        expect(chooseDebrisSketchView(pool[13], pool)).toBe("plan"); // WN on HDM
     });
 });
 

@@ -3,14 +3,15 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 import { Button } from "@/components/ui/button";
-import { Form } from "@/components/ui/form";
+import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
+import { Input } from "@/components/ui/input";
 import { PipelineSchema } from "@/utils/schemas/zod";
 import { FormFieldWrap } from "./form-field-wrap";
 import { fetcher } from "@/utils/utils";
 import useSWR, { mutate } from "swr";
 import { toast } from "sonner";
 import { useRouter, useParams } from "next/navigation";
-import { Save, Info, Settings, MapPin, Ruler, Layers, Package, Globe, Activity } from "lucide-react";
+import { Save, Info, Settings, MapPin, Ruler, Layers, Package, Globe, Activity, Calculator } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle, CardFooter } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
 import { Separator } from "@/components/ui/separator";
@@ -30,13 +31,15 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { getUnitOptions, getDefaultUnit } from "@/utils/unit-helpers";
-import { useEffect, useState } from "react";
+import { getAssetFieldLabel } from "@/utils/asset-audit";
+import { useEffect, useMemo, useState } from "react";
 
 type Props = {
   data?: any; //TODO: use real type rather than any
+  onDirtyChange?: (isDirty: boolean) => void;
 };
 
-export default function Spec1Pipeline({ data }: Props) {
+export default function Spec1Pipeline({ data, onDirtyChange }: Props) {
   const router = useRouter();
   const params = useParams();
   const structureId = params?.id !== "new" ? params?.id : null;
@@ -45,7 +48,7 @@ export default function Spec1Pipeline({ data }: Props) {
     data: libData,
     error: libError,
     isLoading: libLoading,
-  } = useSWR(`/api/library/${"OILFIELD"}`, fetcher);
+  } = useSWR(`/api/library/${"OILFIELD,PIPE_FUN"}`, fetcher);
 
   const {
     data: settingsData,
@@ -72,7 +75,16 @@ export default function Spec1Pipeline({ data }: Props) {
   };
 
   const initialData = data
-    ? { ...data, inst_date: normalizeDate((data as any).inst_date) }
+    ? {
+        ...data,
+        inst_date: normalizeDate((data as any).inst_date),
+        pipe_type: (data as any).pipe_type ?? undefined,
+        pipe_status: (data as any).pipe_status ?? undefined,
+        process: (data as any).process ?? undefined,
+        coord_system: (data as any).coord_system ?? "",
+        datum: (data as any).datum ?? "",
+        utm_zone: (data as any).utm_zone ?? "",
+      }
     : data;
 
   const form = useForm<z.infer<typeof PipelineSchema>>({
@@ -85,10 +97,54 @@ export default function Spec1Pipeline({ data }: Props) {
     if (data) {
       form.reset({
         ...data,
-        inst_date: normalizeDate((data as any).inst_date)
+        inst_date: normalizeDate((data as any).inst_date),
+        pipe_type: (data as any).pipe_type ?? undefined,
+        pipe_status: (data as any).pipe_status ?? undefined,
+        process: (data as any).process ?? undefined,
+        coord_system: (data as any).coord_system ?? "",
+        datum: (data as any).datum ?? "",
+        utm_zone: (data as any).utm_zone ?? "",
       });
     }
   }, [data, form]);
+
+  const currentProcessValue = form.watch("process");
+  const processOptions = useMemo(() => {
+    const excludedStatusCodes = new Set(["ABANDONED", "SHUTDOWN", "UNDER REPAIR"]);
+    const libOptions = (libData?.data || [])
+      .filter(
+        (x: any) =>
+          x.lib_code === "PIPE_FUN" &&
+          x.lib_id &&
+          !excludedStatusCodes.has(String(x.lib_id).trim().toUpperCase())
+      )
+      .map((x: any) => ({
+        label: x.lib_desc ? `${x.lib_desc} (${x.lib_id})` : x.lib_id,
+        value: String(x.lib_id),
+      }));
+
+    const baseOptions =
+      libOptions.length > 0
+        ? libOptions
+        : [
+            { label: "Flowline", value: "FLOWLINE" },
+            { label: "Export Pipeline", value: "EXPORT" },
+            { label: "Oil Gathering Line", value: "OIL GATHER" },
+            { label: "Gas Gathering Line", value: "GAS GATHER" },
+            { label: "Gas Lift Line", value: "GAS LIFT" },
+            { label: "Gas Injection Line", value: "GAS INJECT" },
+            { label: "Water Injection Line", value: "WATER INJECT" },
+            { label: "Test Flow Line", value: "TF" },
+            { label: "Vent Line", value: "VENT LINE" },
+            { label: "Effluent Line", value: "EFFLUENT" },
+          ];
+
+    const seen = new Set(baseOptions.map((o: { value: string }) => o.value));
+    if (currentProcessValue && !seen.has(currentProcessValue)) {
+      return [{ label: currentProcessValue, value: currentProcessValue }, ...baseOptions];
+    }
+    return baseOptions;
+  }, [libData, currentProcessValue]);
 
   const defUnit = form.watch("def_unit") || settingsData?.data?.def_unit || "METRIC";
   const isImperial = defUnit === "IMPERIAL";
@@ -124,6 +180,67 @@ export default function Spec1Pipeline({ data }: Props) {
     span_cons: "m",
     span_oper: "m"
   });
+
+  const watchedStartKp = form.watch("st_fp");
+  const watchedEndKp = form.watch("end_fp");
+  const [isManualLength, setIsManualLength] = useState<boolean>(false);
+
+  const kpCalculatedLength = useMemo(() => {
+    const hasStart = watchedStartKp !== null && watchedStartKp !== undefined && String(watchedStartKp).trim() !== "";
+    const hasEnd = watchedEndKp !== null && watchedEndKp !== undefined && String(watchedEndKp).trim() !== "";
+    if (!hasStart || !hasEnd) return null;
+
+    const startNum = Number(watchedStartKp);
+    const endNum = Number(watchedEndKp);
+    if (Number.isNaN(startNum) || Number.isNaN(endNum)) return null;
+
+    const toMeters = (val: number, unit: string) => {
+      switch (String(unit || "km").toLowerCase()) {
+        case "km": return val * 1000;
+        case "m": return val;
+        case "mi":
+        case "mile":
+        case "miles": return val * 1609.344;
+        case "nm": return val * 1852;
+        case "ft": return val * 0.3048;
+        default: return val * 1000;
+      }
+    };
+    const fromMeters = (meters: number, unit: string) => {
+      switch (String(unit || "km").toLowerCase()) {
+        case "km": return meters / 1000;
+        case "m": return meters;
+        case "mi":
+        case "mile":
+        case "miles": return meters / 1609.344;
+        case "nm": return meters / 1852;
+        case "ft": return meters / 0.3048;
+        default: return meters / 1000;
+      }
+    };
+
+    const diffMeters = Math.abs(toMeters(endNum, units.end_fp) - toMeters(startNum, units.st_fp));
+    const converted = fromMeters(diffMeters, units.plength);
+    return Number(converted.toFixed(3));
+  }, [watchedStartKp, watchedEndKp, units.st_fp, units.end_fp, units.plength]);
+
+  // If the user hasn't manually overridden length, auto-update plength when KP values change
+  useEffect(() => {
+    if (isManualLength || kpCalculatedLength === null) return;
+    const isKpDirty = Boolean(form.formState.dirtyFields.st_fp || form.formState.dirtyFields.end_fp);
+    const currentLen = form.getValues("plength");
+    const isLenEmpty = currentLen === null || currentLen === undefined || String(currentLen).trim() === "";
+    if ((isKpDirty || isLenEmpty) && Number(currentLen) !== kpCalculatedLength) {
+      form.setValue("plength", kpCalculatedLength, { shouldDirty: isKpDirty });
+    }
+  }, [kpCalculatedLength, isManualLength, form]);
+
+  const handleCalculateLengthFromKp = () => {
+    if (kpCalculatedLength === null) return;
+    setIsManualLength(false);
+    form.setValue("plength", kpCalculatedLength, { shouldDirty: true });
+    toast.success(`Pipeline length calculated from KP: ${kpCalculatedLength} ${units.plength}`);
+  };
 
   useEffect(() => {
     if (!settingsLoading && settingsData?.data) {
@@ -180,6 +297,31 @@ export default function Spec1Pipeline({ data }: Props) {
     );
   };
 
+  // Report dirty state to parent for unsaved changes guard
+  useEffect(() => {
+    onDirtyChange?.(form.formState.isDirty);
+  }, [form.formState.isDirty, onDirtyChange]);
+
+  useEffect(() => {
+    return () => {
+      onDirtyChange?.(false);
+    };
+  }, [onDirtyChange]);
+
+  const onInvalid = (errors: Record<string, any>) => {
+    const errorFields = Object.keys(errors).map((key) => getAssetFieldLabel("pipeline", key));
+    const firstKey = Object.keys(errors)[0];
+    const firstMsg = firstKey ? errors[firstKey]?.message : "";
+    toast.error(
+      `Please fix errors in: ${errorFields.join(", ")}${firstMsg ? ` (${firstMsg})` : ""}`
+    );
+    if (firstKey) {
+      const el = document.querySelector(`[name="${firstKey}"]`) as HTMLElement | null;
+      el?.scrollIntoView({ behavior: "smooth", block: "center" });
+      el?.focus?.();
+    }
+  };
+
   const onSubmit = async (values: z.infer<typeof PipelineSchema>) => {
     if (values.pipe_id === 0) {
       const res = await fetch("/api/pipeline", {
@@ -191,7 +333,9 @@ export default function Spec1Pipeline({ data }: Props) {
       });
       if (res.ok) {
         const data = await res.json();
-        toast.success("Pipeline created");
+        toast.success("Pipeline created successfully");
+        form.reset(values);
+        onDirtyChange?.(false);
         mutate(`/api/pipeline/${values.pipe_id}`);
         router.push(`/dashboard/field/pipeline/${data.data.pipe_id}`);
       } else {
@@ -208,8 +352,11 @@ export default function Spec1Pipeline({ data }: Props) {
         },
       });
       if (res.ok) {
-        toast.success("Pipeline updated");
+        toast.success("Pipeline updated successfully");
+        form.reset(values);
+        onDirtyChange?.(false);
         mutate(`/api/pipeline/${values.pipe_id}`);
+        mutate(`/api/asset-history/pipeline/${values.pipe_id}`);
       } else {
         const errData = await res.json().catch(() => null);
         const errMsg = errData?.error ? `: ${errData.error}` : "";
@@ -246,7 +393,7 @@ export default function Spec1Pipeline({ data }: Props) {
     <Form {...form}>
       <form
         id="asset-form"
-        onSubmit={form.handleSubmit(onSubmit)}
+        onSubmit={form.handleSubmit(onSubmit, onInvalid)}
         className="space-y-6 max-w-7xl mx-auto p-4 sm:p-6"
       >
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
@@ -257,7 +404,7 @@ export default function Spec1Pipeline({ data }: Props) {
                 <CardTitle className="text-lg">General Information</CardTitle>
               </CardHeader>
               <CardContent className="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-4 pt-2">
-                <FormFieldWrap label="Pipeline" name="title" form={form} placeholder="Enter pipeline title" />
+                <FormFieldWrap label="Pipeline Name / ID" name="title" form={form} placeholder="Enter pipeline name or ID" />
                 <FormFieldWrap label="Description" name="pdesc" form={form} placeholder="Detailed pipeline description" />
                 
                 <FormFieldWrap
@@ -271,12 +418,12 @@ export default function Spec1Pipeline({ data }: Props) {
                 />
                 <div className="flex items-end gap-2">
                   <div className="flex-1">
-                    <FormFieldWrap label="Depth" name="depth" form={form} type="number" />
+                    <FormFieldWrap label="Water Depth (m)" name="depth" form={form} type="number" />
                   </div>
                   {renderUnitSelect("depth", "LENGTH")}
                 </div>
 
-                <FormFieldWrap label="Medium" name="ptype" form={form} placeholder="Medium" />
+                <FormFieldWrap label="Transported Medium" name="ptype" form={form} placeholder="e.g. Crude Oil, Natural Gas, Water" />
                 <div className="flex items-end gap-2">
                   <div className="flex-1">
                     <FormFieldWrap label="Design Life" name="desg_life" form={form} type="number" />
@@ -285,12 +432,43 @@ export default function Spec1Pipeline({ data }: Props) {
                 </div>
 
                 <FormFieldWrap
-                  label="Inst. Date"
+                  label="Installation Date"
                   name="inst_date"
                   form={form}
                   type="date"
                 />
-                <FormFieldWrap label="Process" name="process" form={form} placeholder="Process" />
+                <FormFieldWrap
+                  label="Pipeline Type"
+                  name="pipe_type"
+                  options={[
+                    { label: "Oil", value: "Oil" },
+                    { label: "Gas", value: "Gas" },
+                    { label: "Water Injection", value: "Water Injection" },
+                    { label: "Multiphase", value: "Multiphase" },
+                  ]}
+                  form={form}
+                  ftype="select"
+                />
+
+                <FormFieldWrap
+                  label="Pipeline Status"
+                  name="pipe_status"
+                  options={[
+                    { label: "Operational", value: "Operational" },
+                    { label: "Shut Down", value: "Shut Down" },
+                    { label: "Abandoned", value: "Abandoned" },
+                    { label: "Decommissioned", value: "Decommissioned" },
+                  ]}
+                  form={form}
+                  ftype="select"
+                />
+                <FormFieldWrap
+                  label="Process / Service Function"
+                  name="process"
+                  options={processOptions}
+                  form={form}
+                  ftype="select"
+                />
               </CardContent>
             </Card>
 
@@ -301,8 +479,8 @@ export default function Spec1Pipeline({ data }: Props) {
               </CardHeader>
               <CardContent className="space-y-6 pt-2">
                 <div className="space-y-4">
-                  <h4 className="text-[10px] font-black uppercase tracking-widest text-slate-400">Starts At</h4>
-                  <div className="grid grid-cols-4 gap-3">
+                  <h4 className="text-[10px] font-black uppercase tracking-widest text-slate-400">Pipeline Start Point</h4>
+                  <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
                     <FormFieldWrap label="Location" name="st_loc" form={form} />
                     <div className="flex items-end gap-1">
                       <div className="flex-1">
@@ -326,8 +504,8 @@ export default function Spec1Pipeline({ data }: Props) {
                 </div>
                 <Separator />
                 <div className="space-y-4">
-                  <h4 className="text-[10px] font-black uppercase tracking-widest text-slate-400">Ends At</h4>
-                  <div className="grid grid-cols-4 gap-3">
+                  <h4 className="text-[10px] font-black uppercase tracking-widest text-slate-400">Pipeline End Point</h4>
+                  <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
                     <FormFieldWrap label="Location" name="end_loc" form={form} />
                     <div className="flex items-end gap-1">
                       <div className="flex-1">
@@ -349,6 +527,15 @@ export default function Spec1Pipeline({ data }: Props) {
                     </div>
                   </div>
                 </div>
+                <Separator />
+                <div className="space-y-4">
+                  <h4 className="text-[10px] font-black uppercase tracking-widest text-slate-400">Coordinate Reference System</h4>
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                    <FormFieldWrap label="Coordinate System" name="coord_system" form={form} placeholder="e.g. UTM, WGS 84, RSO" />
+                    <FormFieldWrap label="Datum" name="datum" form={form} placeholder="e.g. WGS 84, Timbalai 1948" />
+                    <FormFieldWrap label="UTM Zone" name="utm_zone" form={form} placeholder="e.g. 50N, 49N" />
+                  </div>
+                </div>
               </CardContent>
             </Card>
 
@@ -361,7 +548,44 @@ export default function Spec1Pipeline({ data }: Props) {
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-x-6 gap-y-4">
                   <div className="flex items-end gap-2">
                     <div className="flex-1">
-                      <FormFieldWrap label="Length" name="plength" form={form} type="number" />
+                      <FormField
+                        control={form.control}
+                        name="plength"
+                        render={({ field }) => (
+                          <FormItem>
+                            <FormLabel>Length</FormLabel>
+                            <div className="relative flex-1">
+                              <FormControl>
+                                <Input
+                                  placeholder="N/A"
+                                  {...field}
+                                  value={field.value ?? ""}
+                                  type="number"
+                                  onChange={(e) => {
+                                    setIsManualLength(true);
+                                    field.onChange(e);
+                                  }}
+                                  className={kpCalculatedLength !== null ? "pr-24" : ""}
+                                />
+                              </FormControl>
+                              {kpCalculatedLength !== null && (
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="sm"
+                                  onClick={handleCalculateLengthFromKp}
+                                  title={`Calculate from KP (Δ ${kpCalculatedLength} ${units.plength})`}
+                                  className="absolute right-1 top-1/2 -translate-y-1/2 h-7 px-2 text-xs font-medium text-blue-500 hover:text-blue-600"
+                                >
+                                  <Calculator className="h-3.5 w-3.5 mr-1" />
+                                  Calculate
+                                </Button>
+                              )}
+                            </div>
+                            <FormMessage />
+                          </FormItem>
+                        )}
+                      />
                     </div>
                     {renderUnitSelect("plength", "DISTANCE")}
                   </div>

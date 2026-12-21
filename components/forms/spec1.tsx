@@ -13,6 +13,7 @@ import { useRouter } from "next/navigation";
 import { Save, Info, Settings, MapPin, Ruler, Layers, Package } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle, CardFooter } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
+import { Input } from "@/components/ui/input";
 import { Separator } from "@/components/ui/separator";
 import { 
   Select, 
@@ -22,28 +23,39 @@ import {
   SelectValue 
 } from "@/components/ui/select";
 import { getUnitOptions, getDefaultUnit } from "@/utils/unit-helpers";
-import { useEffect, useState } from "react";
+import { computeStructureInventoryCounts } from "@/utils/platform-inventory";
+import { getAssetFieldLabel } from "@/utils/asset-audit";
+import { useEffect, useMemo, useState } from "react";
 
 type Props = {
   data?: any; //TODO: use real type rather than any
   onSaved?: (updatedPlatform: any) => void;
+  onDirtyChange?: (isDirty: boolean) => void;
 };
 
-export default function Spec1({ data, onSaved }: Props) {
+export default function Spec1({ data, onSaved, onDirtyChange }: Props) {
   const router = useRouter();
 
   const normalizeDate = (value: string | null | undefined) => {
     if (!value) return "";
-    if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return value;
+    if (typeof value === "string") {
+      const match = value.match(/^(\d{4}-\d{2}-\d{2})/);
+      if (match) return match[1];
+    }
     const d = new Date(value);
-    return isNaN(d.getTime()) ? "" : d.toISOString().slice(0, 10);
+    if (isNaN(d.getTime())) return "";
+    const yr = d.getFullYear();
+    const mo = String(d.getMonth() + 1).padStart(2, "0");
+    const da = String(d.getDate()).padStart(2, "0");
+    return `${yr}-${mo}-${da}`;
   };
 
   const initialData = data
     ? {
         ...data,
         cslot: data.cslot ?? (data as any).cslota ?? (data as any).slots ?? null,
-        inst_date: normalizeDate((data as any).inst_date)
+        inst_date: normalizeDate((data as any).inst_date),
+        plat_status: (data as any).plat_status ?? undefined,
       }
     : data;
 
@@ -59,6 +71,19 @@ export default function Spec1({ data, onSaved }: Props) {
     isLoading: settingsLoading,
   } = useSWR("/api/company-settings", fetcher);
 
+  const platId = data?.plat_id ? Number(data.plat_id) : 0;
+  const { data: componentsData } = useSWR(
+    platId > 0 ? `/api/structure-components/${platId}` : null,
+    fetcher,
+    { revalidateOnFocus: true, revalidateIfStale: true }
+  );
+
+  const hasLoadedComponents = platId > 0 && Array.isArray(componentsData?.data);
+  const inventoryCounts = useMemo(
+    () => computeStructureInventoryCounts(componentsData?.data),
+    [componentsData]
+  );
+
   const form = useForm<z.infer<typeof PlatformSchema>>({
     resolver: zodResolver(PlatformSchema),
     defaultValues: initialData,
@@ -70,10 +95,32 @@ export default function Spec1({ data, onSaved }: Props) {
       form.reset({
         ...data,
         cslot: data.cslot ?? (data as any).cslota ?? (data as any).slots ?? null,
-        inst_date: normalizeDate((data as any).inst_date)
+        inst_date: normalizeDate((data as any).inst_date),
+        plat_status: (data as any).plat_status ?? undefined,
       });
     }
   }, [data, form]);
+
+  // Automatically synchronize inventory counts from Components Module
+  useEffect(() => {
+    if (!hasLoadedComponents) return;
+    const syncedFields: Array<[keyof z.infer<typeof PlatformSchema>, number]> = [
+      ["conduct", inventoryCounts.conduct],
+      ["pileint", inventoryCounts.pileint],
+      ["pileskt", inventoryCounts.pileskt],
+      ["fender", inventoryCounts.fender],
+      ["riser", inventoryCounts.riser],
+      ["sump", inventoryCounts.sump],
+      ["caisson", inventoryCounts.caisson],
+      ["an_qty", inventoryCounts.an_qty],
+      ["crane", inventoryCounts.crane],
+    ];
+    for (const [field, val] of syncedFields) {
+      if (Number(form.getValues(field)) !== val) {
+        form.setValue(field, val, { shouldDirty: false });
+      }
+    }
+  }, [hasLoadedComponents, inventoryCounts, form]);
 
   const legsCountRaw = form.watch("plegs");
   const legsCount = Number(legsCountRaw) || 0;
@@ -187,6 +234,31 @@ export default function Spec1({ data, onSaved }: Props) {
     );
   };
 
+  // Report dirty state to parent for unsaved changes guard
+  useEffect(() => {
+    onDirtyChange?.(form.formState.isDirty);
+  }, [form.formState.isDirty, onDirtyChange]);
+
+  useEffect(() => {
+    return () => {
+      onDirtyChange?.(false);
+    };
+  }, [onDirtyChange]);
+
+  const onInvalid = (errors: Record<string, any>) => {
+    const errorFields = Object.keys(errors).map((key) => getAssetFieldLabel("platform", key));
+    const firstKey = Object.keys(errors)[0];
+    const firstMsg = firstKey ? errors[firstKey]?.message : "";
+    toast.error(
+      `Please fix errors in: ${errorFields.join(", ")}${firstMsg ? ` (${firstMsg})` : ""}`
+    );
+    if (firstKey) {
+      const el = document.querySelector(`[name="${firstKey}"]`) as HTMLElement | null;
+      el?.scrollIntoView({ behavior: "smooth", block: "center" });
+      el?.focus?.();
+    }
+  };
+
   const onSubmit = async (values: z.infer<typeof PlatformSchema>) => {
     if (values.plat_id == 0) {
       const res = await fetch(`/api/platform`, {
@@ -198,7 +270,9 @@ export default function Spec1({ data, onSaved }: Props) {
       });
       if (res.ok) {
         const data = await res.json();
-        toast.success("Platform created");
+        toast.success("Platform created successfully");
+        form.reset(values);
+        onDirtyChange?.(false);
         mutate(`/api/platform/${values.plat_id}`);
         router.push(`/dashboard/field/platform/${data.data.plat_id}`);
       } else {
@@ -216,8 +290,11 @@ export default function Spec1({ data, onSaved }: Props) {
       });
       if (res.ok) {
         const responseData = await res.json().catch(() => null);
-        toast.success("Platform updated");
+        toast.success("Platform updated successfully");
+        form.reset(values);
+        onDirtyChange?.(false);
         mutate(`/api/platform/${values.plat_id}`);
+        mutate(`/api/asset-history/platform/${values.plat_id}`);
         onSaved?.(responseData?.data || values);
       } else {
         const errData = await res.json().catch(() => null);
@@ -234,7 +311,7 @@ export default function Spec1({ data, onSaved }: Props) {
     <Form {...form}>
       <form
         id="asset-form"
-        onSubmit={form.handleSubmit(onSubmit)}
+        onSubmit={form.handleSubmit(onSubmit, onInvalid)}
         className="space-y-6 max-w-7xl mx-auto p-4 sm:p-6"
       >
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
@@ -248,7 +325,7 @@ export default function Spec1({ data, onSaved }: Props) {
               </CardHeader>
               <CardContent className="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-4 pt-2">
                 <div className="md:col-span-2">
-                  <FormFieldWrap label="Title" name="title" form={form} placeholder="Enter platform title" />
+                  <FormFieldWrap label="Platform / Structure Name" name="title" form={form} placeholder="Enter platform title" />
                 </div>
                 <div className="md:col-span-2">
                   <FormFieldWrap label="Description" name="pdesc" form={form} placeholder="Detailed platform description" />
@@ -263,14 +340,14 @@ export default function Spec1({ data, onSaved }: Props) {
                   ftype="select"
                 />
                 <FormFieldWrap
-                  label="Inst. Date"
+                  label="Installation Date"
                   name="inst_date"
                   form={form}
                   type="date"
                 />
                 <div className="flex items-end gap-2">
                   <div className="flex-1">
-                    <FormFieldWrap label="Depth" name="depth" form={form} placeholder="0" type="number" />
+                    <FormFieldWrap label="Water Depth (m)" name="depth" form={form} placeholder="0" type="number" />
                   </div>
                   {renderUnitSelect("depth", "LENGTH")}
                 </div>
@@ -280,6 +357,17 @@ export default function Spec1({ data, onSaved }: Props) {
                   </div>
                   {renderUnitSelect("desg_life", "TIME")}
                 </div>
+                <FormFieldWrap
+                  label="Platform Status"
+                  name="plat_status"
+                  options={[
+                    { label: "Active", value: "Active" },
+                    { label: "Inactive", value: "Inactive" },
+                    { label: "Decommissioned", value: "Decommissioned" },
+                  ]}
+                  form={form}
+                  ftype="select"
+                />
               </CardContent>
             </Card>
 
@@ -347,25 +435,46 @@ export default function Spec1({ data, onSaved }: Props) {
               </CardContent>
             </Card>
 
-            {/* Inventory & Counts */}
+            {/* Structure Inventory */}
             <Card className="shadow-sm">
               <CardHeader className="flex flex-row justify-between items-center py-4">
                 <div className="flex items-center gap-2">
                   <Layers className="h-5 w-5 text-purple-500" />
-                  <CardTitle className="text-lg">Inventory Statistics</CardTitle>
+                  <CardTitle className="text-lg">Structure Inventory</CardTitle>
                 </div>
+                {platId > 0 && (
+                  <span className="text-[11px] font-medium text-muted-foreground bg-muted/60 px-2.5 py-1 rounded-full">
+                    Auto-synced from Components
+                  </span>
+                )}
               </CardHeader>
               <CardContent className="grid grid-cols-2 md:grid-cols-5 gap-4 pt-2">
-                <FormFieldWrap label="Conductors" name="conduct" form={form} ftype="vertical" type="number" />
-                <FormFieldWrap label="Internal Piles" name="pileint" form={form} ftype="vertical" type="number" />
+                <FormFieldWrap label="Conductors" name="conduct" form={form} ftype="vertical" type="number" disabled={hasLoadedComponents} />
+                <FormFieldWrap label="Internal Piles" name="pileint" form={form} ftype="vertical" type="number" disabled={hasLoadedComponents} />
                 <FormFieldWrap label="Slots" name="cslot" form={form} ftype="vertical" type="number" />
-                <FormFieldWrap label="Boatlanding" name="fender" form={form} ftype="vertical" type="number" />
-                <FormFieldWrap label="Risers" name="riser" form={form} ftype="vertical" type="number" />
-                <FormFieldWrap label="Sumps" name="sump" form={form} ftype="vertical" type="number" />
-                <FormFieldWrap label="Skirt Piles" name="pileskt" form={form} ftype="vertical" type="number" />
-                <FormFieldWrap label="Caissons" name="caisson" form={form} ftype="vertical" type="number" />
-                <FormFieldWrap label="Anodes" name="an_qty" form={form} ftype="vertical" type="number" />
-                <FormFieldWrap label="Cranes" name="crane" form={form} ftype="vertical" type="number" />
+                <FormFieldWrap label="Boat Landing" name="fender" form={form} ftype="vertical" type="number" disabled={hasLoadedComponents} />
+                <FormFieldWrap label="Risers" name="riser" form={form} ftype="vertical" type="number" disabled={hasLoadedComponents} />
+                <FormFieldWrap label="Sumps" name="sump" form={form} ftype="vertical" type="number" disabled={hasLoadedComponents} />
+                <FormFieldWrap label="Skirt Piles" name="pileskt" form={form} ftype="vertical" type="number" disabled={hasLoadedComponents} />
+                <FormFieldWrap label="Caissons" name="caisson" form={form} ftype="vertical" type="number" disabled={hasLoadedComponents} />
+                <FormFieldWrap label="Anodes" name="an_qty" form={form} ftype="vertical" type="number" disabled={hasLoadedComponents} />
+                <FormFieldWrap label="Cranes" name="crane" form={form} ftype="vertical" type="number" disabled={hasLoadedComponents} />
+                <div className="flex flex-col space-y-2">
+                  <Label className="text-sm font-medium leading-none">Riser Guards</Label>
+                  <Input value={inventoryCounts.riser_guards} readOnly disabled type="number" />
+                </div>
+                <div className="flex flex-col space-y-2">
+                  <Label className="text-sm font-medium leading-none">Flood Valves</Label>
+                  <Input value={inventoryCounts.flood_valves} readOnly disabled type="number" />
+                </div>
+                <div className="flex flex-col space-y-2">
+                  <Label className="text-sm font-medium leading-none">Clamps / Supports</Label>
+                  <Input value={inventoryCounts.clamps_supports} readOnly disabled type="number" />
+                </div>
+                <div className="flex flex-col space-y-2 md:col-span-2">
+                  <Label className="text-sm font-medium leading-none">Conductor Guide Frames (CGF)</Label>
+                  <Input value={inventoryCounts.cgf} readOnly disabled type="number" />
+                </div>
               </CardContent>
             </Card>
           </div>

@@ -7,10 +7,17 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { Loader2, ImageIcon, Plus, FileVideo, ArrowUpDown, Search, CheckCircle2 } from "lucide-react";
+import { Loader2, ImageIcon, Plus, FileVideo, ArrowUpDown, Search, CheckCircle2, PenTool } from "lucide-react";
 import { toast } from "sonner";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { formatInspectionTypeName } from "@/utils/inspection-utils";
+import { LineDrawingDialog } from "@/app/dashboard/inspection-v2/workspace/components/LineDrawingDialog";
+import {
+  DebrisLineDrawingPrepared,
+  canBuildLineDrawingSync,
+  ensureLineDrawingGeometry,
+  prepareDebrisLineDrawing,
+} from "@/utils/report-generators/debris-line-drawing";
 import { cn } from "@/lib/utils";
 import { QaqcSectionProps } from "../qaqc-types";
 import { QaqcSectionShell } from "../components/QaqcSectionShell";
@@ -33,6 +40,18 @@ export default function AttachmentSection({
   });
   const REQUIRED_CODES = ["BB", "FD", "BL", "CL", "CG", "CU", "SG", "CF", "FV", "WP", "RG", "GP"];
   const supabase = createClient();
+
+  const [geometryReady, setGeometryReady] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    setGeometryReady(false);
+    if (!structureId) return;
+    ensureLineDrawingGeometry(structureId).then((ok) => {
+      if (!cancelled) setGeometryReady(ok);
+    });
+    return () => { cancelled = true; };
+  }, [structureId]);
 
   const [anomalyRecords, setAnomalyRecords] = useState<any[]>([]);
   const [findingRecords, setFindingRecords] = useState<any[]>([]);
@@ -134,6 +153,9 @@ export default function AttachmentSection({
             insp_id,
             rov_job_id,
             dive_job_id,
+            component_id,
+            elevation,
+            inspection_type_code,
             inspection_data,
             component:component_id (q_id, code)
           )
@@ -150,6 +172,9 @@ export default function AttachmentSection({
           insp_id,
           rov_job_id,
           dive_job_id,
+          component_id,
+          elevation,
+          inspection_type_code,
           inspection_data,
           inspection_type:inspection_type_id (name, code),
           component:component_id (q_id, code)
@@ -260,13 +285,13 @@ export default function AttachmentSection({
   const [uploading, setUploading] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [selectedAnomaly, setSelectedAnomaly] = useState<any>(null);
+  const [lineDrawingOpen, setLineDrawingOpen] = useState(false);
+  const [lineDrawingPrepared, setLineDrawingPrepared] = useState<DebrisLineDrawingPrepared | null>(null);
+  const [lineDrawingTarget, setLineDrawingTarget] = useState<{ rec: any; type: "anomaly" | "finding" | "other"; qid: string } | null>(null);
 
-  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file || !selectedAnomaly) return;
-
-    const recordId = selectedAnomaly.anomaly_id || selectedAnomaly.insp_id;
-    const sourceType = selectedAnomaly.anomaly_id ? "anomaly" : "inspection";
+  const uploadAttachmentFile = async (file: File, targetRec: any, customTitle?: string, customDescription?: string) => {
+    const recordId = targetRec.anomaly_id || targetRec.insp_id;
+    const sourceType = targetRec.anomaly_id ? "anomaly" : "inspection";
 
     setUploading(recordId);
     try {
@@ -275,8 +300,8 @@ export default function AttachmentSection({
       formData.append("name", file.name);
       formData.append("source_type", sourceType);
       formData.append("source_id", String(recordId));
-      formData.append("title", file.name);
-      formData.append("description", `QAQC Upload: ${selectedAnomaly.anomaly_ref_no || `REC #${selectedAnomaly.insp_id}`}`);
+      formData.append("title", customTitle || file.name);
+      formData.append("description", customDescription || `QAQC Upload: ${targetRec.anomaly_ref_no || `REC #${targetRec.insp_id}`}`);
 
       const res = await fetch("/api/attachment", {
         method: "POST",
@@ -288,7 +313,7 @@ export default function AttachmentSection({
         throw new Error(errorData.error || "Upload failed");
       }
 
-      toast.success("Attachment uploaded successfully");
+      toast.success(customTitle ? "Line drawing uploaded successfully" : "Attachment uploaded successfully");
       fetchMissingAttachments();
     } catch (error: any) {
       console.error("Upload error:", error);
@@ -300,9 +325,61 @@ export default function AttachmentSection({
     }
   };
 
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !selectedAnomaly) return;
+    await uploadAttachmentFile(file, selectedAnomaly);
+  };
+
   const triggerUpload = (anomaly: any) => {
     setSelectedAnomaly(anomaly);
     fileInputRef.current?.click();
+  };
+
+  const openLineDrawing = async (rec: any, rowType: "anomaly" | "finding" | "other") => {
+    const inspRec = rec.insp_records || rec;
+    const comp = rec.component || rec.insp_records?.component || {};
+    const compId = inspRec?.component_id ?? rec.component_id ?? null;
+    const qid = String(comp?.q_id || "").trim();
+    const code = String(comp?.code || "").trim();
+    const rawData = inspRec?.inspection_data;
+    const inspData =
+      typeof rawData === "string"
+        ? (() => { try { return JSON.parse(rawData); } catch { return {}; } })()
+        : (rawData || {});
+    const elev = inspRec?.elevation ?? rec.elevation ?? inspData?.elevation ?? null;
+    const findings = inspData?.findings || inspData?.finding || inspData?.observation || rec.defect_description || "";
+    const isAnomaly = rowType === "anomaly";
+
+    const prepared = await prepareDebrisLineDrawing({
+      structureId,
+      componentId: compId,
+      componentQid: qid,
+      componentCode: code,
+      inspectionTypeCode: inspRec?.inspection_type_code || rec.inspection_type_code || rec.inspection_type?.code || "",
+      formData: { ...inspData, ...(elev !== null && elev !== undefined ? { elevation: elev } : {}) },
+      findingsText: findings,
+      isAnomaly,
+      anomalyRefNo: isAnomaly ? (rec.anomaly_ref_no || "") : "",
+      skipDebrisFilter: true,
+    });
+
+    if (!prepared) {
+      toast.info("3D geometry is not available for this component.");
+      return;
+    }
+    setLineDrawingTarget({ rec, type: rowType, qid });
+    setLineDrawingPrepared(prepared);
+    setLineDrawingOpen(true);
+  };
+
+  const handleUseLineDrawing = async (file: File) => {
+    if (!lineDrawingTarget) return;
+    const { rec, type, qid } = lineDrawingTarget;
+    const title = `Line Drawing${qid ? ` - ${qid}` : ""}${type === "anomaly" && rec.anomaly_ref_no ? ` (${rec.anomaly_ref_no})` : ""}`;
+    const desc = `QAQC Line Drawing: ${rec.anomaly_ref_no || `REC #${rec.insp_id}`}`;
+    await uploadAttachmentFile(file, rec, title, desc);
+    setLineDrawingTarget(null);
   };
 
   const filteredAnomalies = useMemo(
@@ -390,6 +467,15 @@ export default function AttachmentSection({
       }
     >
       <input type="file" ref={fileInputRef} style={{ display: "none" }} onChange={handleFileChange} accept="image/*,video/*" />
+      {lineDrawingPrepared && (
+        <LineDrawingDialog
+          open={lineDrawingOpen}
+          onOpenChange={setLineDrawingOpen}
+          prepared={lineDrawingPrepared}
+          fileBaseName={`Line_Drawing_${lineDrawingTarget?.qid || "component"}`}
+          onUse={handleUseLineDrawing}
+        />
+      )}
 
       <div className="p-4 sm:p-5">
         <Tabs defaultValue="anomalies" className="w-full">
@@ -419,6 +505,9 @@ export default function AttachmentSection({
               records={filteredAnomalies}
               uploading={uploading}
               triggerUpload={triggerUpload}
+              openLineDrawing={openLineDrawing}
+              structureId={structureId}
+              geometryReady={geometryReady}
               requestSort={requestSort}
               sortConfig={sortConfig}
               type="anomaly"
@@ -430,6 +519,9 @@ export default function AttachmentSection({
               records={filteredFindings}
               uploading={uploading}
               triggerUpload={triggerUpload}
+              openLineDrawing={openLineDrawing}
+              structureId={structureId}
+              geometryReady={geometryReady}
               requestSort={requestSort}
               sortConfig={sortConfig}
               type="finding"
@@ -441,6 +533,9 @@ export default function AttachmentSection({
               records={filteredOthers}
               uploading={uploading}
               triggerUpload={triggerUpload}
+              openLineDrawing={openLineDrawing}
+              structureId={structureId}
+              geometryReady={geometryReady}
               requestSort={requestSort}
               sortConfig={sortConfig}
               type="other"
@@ -452,7 +547,7 @@ export default function AttachmentSection({
   );
 }
 
-function MissingRecordsTable({ records, uploading, triggerUpload, requestSort, sortConfig, type }: any) {
+function MissingRecordsTable({ records, uploading, triggerUpload, openLineDrawing, structureId, geometryReady, requestSort, sortConfig, type }: any) {
   if (records.length === 0) {
     return (
       <div className="flex flex-col items-center justify-center py-12 text-center border-2 border-dashed border-slate-200 dark:border-slate-800 rounded-xl bg-slate-50/50 dark:bg-slate-950/30">
@@ -574,6 +669,23 @@ function MissingRecordsTable({ records, uploading, triggerUpload, requestSort, s
                         </Button>
                       ) : (
                         <>
+                          {geometryReady && canBuildLineDrawingSync(
+                            structureId,
+                            rec.insp_records?.component_id ?? rec.component_id,
+                            rec.component?.q_id || rec.insp_records?.component?.q_id,
+                            rec.component?.code || rec.insp_records?.component?.code,
+                            rec.insp_records?.elevation ?? rec.elevation ?? rec.insp_records?.inspection_data?.elevation ?? rec.inspection_data?.elevation
+                          ) && (
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              className="h-7.5 px-2.5 gap-1 rounded-lg text-xs font-semibold border-orange-200 dark:border-orange-800 text-orange-600 dark:text-orange-300 hover:bg-orange-50 dark:hover:bg-orange-950/40"
+                              onClick={() => openLineDrawing(rec, type)}
+                              title="Preview line drawing sketch and attach as an image"
+                            >
+                              <PenTool className="h-3 w-3" /> Sketch
+                            </Button>
+                          )}
                           {rec.missingImage && (
                             <Button
                               variant="outline"

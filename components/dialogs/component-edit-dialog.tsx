@@ -944,8 +944,10 @@ export function ComponentEditDialog({ component, open, onOpenChange, listKey, ty
 
       if (listKey) {
         mutate(listKey);
-      } else if (structureId) {
+      }
+      if (structureId) {
         mutate(`/api/structure-components/${structureId}`);
+        mutate(`/api/platform/${structureId}`);
       }
       if (allComponentsKey) {
         mutate(allComponentsKey);

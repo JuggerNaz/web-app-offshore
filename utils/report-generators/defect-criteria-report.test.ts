@@ -519,7 +519,9 @@ describe("generateDefectCriteriaReport", () => {
             expect(resolveFieldNameLabel("CP RDG (MV)")).toBe("CP Rdg");
             expect(resolveFieldNameLabel("anode_depletion_percent")).toBe("Anode Depletion");
             expect(resolveFieldNameLabel("scour_depth")).toBe("Scour Depth");
-            expect(resolveFieldNameLabel("flooded")).toBe("Flooded");
+            expect(resolveFieldNameLabel("member_status")).toBe("Member Status");
+            // "Flooded" is no longer a field (merged into member_status options); unknown fields fall back to the raw name
+            expect(resolveFieldNameLabel("flooded")).toBe("flooded");
         });
 
         it("returns one common field label when multiple comma-separated fields are configured", () => {

@@ -3,6 +3,7 @@ import { createClient } from "@/utils/supabase/server";
 import { apiSuccess, apiCreated, apiPaginated } from "@/utils/api-response";
 import { handleSupabaseError } from "@/utils/api-error-handler";
 import { withAuth, withOptionalAuth } from "@/utils/with-auth";
+import { recordAssetChange } from "@/utils/asset-audit";
 import {
   getPaginationParams,
   createPaginationMeta,
@@ -176,6 +177,15 @@ export const POST = withAuth(async (request: NextRequest, { user }) => {
     await supabase.from("structure").delete().eq("str_id", candidateId);
     return handleSupabaseError(error, "Failed to create pipeline");
   }
+
+  await recordAssetChange(supabase, {
+    assetType: "pipeline",
+    assetId: candidateId,
+    action: "CREATE",
+    after: data,
+    user,
+    companyId: companyId || data?.company_id || null,
+  });
 
   return apiCreated(data);
 });

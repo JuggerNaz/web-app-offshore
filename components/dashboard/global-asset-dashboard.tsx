@@ -123,7 +123,7 @@ function getAllowedGroupBy(
 }
 
 export function GlobalAssetDashboard() {
-  const { user, activeCompanyId } = useUserProfile();
+  const { profile: user, activeCompanyId } = useUserProfile();
   const storageSuffix = `${user?.id || "anon"}_${activeCompanyId || "default"}`;
   const defaultScopeKey = `asset_analytics_default_${storageSuffix}`;
   const widgetsStorageKey = `asset_analytics_widgets_${storageSuffix}`;

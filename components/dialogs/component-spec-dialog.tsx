@@ -1250,8 +1250,10 @@ export function ComponentSpecDialog({
       // Refresh the components list
       if (listKey) {
         mutate(listKey);
-      } else {
+      }
+      if (structureId) {
         mutate(`/api/structure-components/${structureId}`);
+        mutate(`/api/platform/${structureId}`);
       }
       if (allComponentsKey) {
         mutate(allComponentsKey);
@@ -1395,8 +1397,10 @@ export function ComponentSpecDialog({
 
       if (listKey) {
         mutate(listKey);
-      } else {
+      }
+      if (structureId) {
         mutate(`/api/structure-components/${structureId}`);
+        mutate(`/api/platform/${structureId}`);
       }
       if (allComponentsKey) {
         mutate(allComponentsKey);

@@ -1064,7 +1064,7 @@ export default function JobpackForm({ id: propId }: { id?: string }) {
                       <PlannedModePanel
                         isClosed={isClosed}
                         tasktype={form.watch("tasktype") === "COMPONENT" ? "COMPONENT" : "STRUCTURE"}
-                        defaultStartDate={form.watch("istart")}
+                        defaultStartDate={form.watch("istart") ?? undefined}
                         selectedPlanIds={selectedPlanIds}
                         selectedPlanTasks={selectedPlanTasks}
                         onChangeSelection={(ids, tasks) => {

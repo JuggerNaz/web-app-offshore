@@ -634,12 +634,12 @@ export default function PlanningListPage() {
                           <Activity className="h-3.5 w-3.5" />
                           {tasks.length} {tasks.length === 1 ? "Task" : "Tasks"}
                         </span>
-                        {meta.taskGroupNames?.length > 0 && (
+                        {(meta.taskGroupNames?.length ?? 0) > 0 && (
                           <>
                             <span className="text-muted-foreground/40">•</span>
                             <span className="inline-flex items-center gap-1 text-teal-600 dark:text-teal-400 font-medium">
                               <BookOpen className="h-3.5 w-3.5" />
-                              {meta.taskGroupNames.join(", ")}
+                              {(meta.taskGroupNames ?? []).join(", ")}
                             </span>
                           </>
                         )}

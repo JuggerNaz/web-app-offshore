@@ -42,16 +42,20 @@ type CompiledJobpack = {
   diving_types_count: number;
 };
 
-export default function InspectionsTab() {
+export default function InspectionsTab({
+  assetType = "platform",
+}: {
+  assetType?: "platform" | "pipeline";
+} = {}) {
   const { id } = useParams();
   const router = useRouter();
-  const platformId = Number(id);
+  const structureId = Number(id);
 
   const [searchQuery, setSearchQuery] = useState("");
   const [viewMode, setViewMode] = useState<"card" | "list">("card");
 
   const { data, error, isLoading } = useSWR<{ data: CompiledJobpack[] }>(
-    platformId ? `/api/platform/${platformId}/inspections` : null,
+    structureId ? `/api/platform/${structureId}/inspections` : null,
     fetcher
   );
 
@@ -72,7 +76,7 @@ export default function InspectionsTab() {
 
   // Navigate to inspection workspace
   const handleDoubleClick = (jobpackId: number) => {
-    router.push(`/dashboard/inspection-v2?jobpack=${jobpackId}&structure=${platformId}`);
+    router.push(`/dashboard/inspection-v2?jobpack=${jobpackId}&structure=${structureId}`);
   };
 
   if (error) {
@@ -83,7 +87,7 @@ export default function InspectionsTab() {
         </div>
         <h3 className="font-bold text-slate-900 dark:text-white uppercase tracking-tight text-sm">Failed to Load Inspections</h3>
         <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 max-w-xs">
-          An error occurred while fetching the inspection data for this platform.
+          An error occurred while fetching the inspection data for this {assetType}.
         </p>
       </div>
     );
@@ -153,7 +157,7 @@ export default function InspectionsTab() {
           </div>
           <h3 className="font-bold text-slate-800 dark:text-white uppercase tracking-tight text-sm">No Jobpacks Found</h3>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 max-w-xs">
-            This platform is not involved in any jobpacks matching your criteria.
+            This {assetType} is not involved in any jobpacks matching your criteria.
           </p>
         </div>
       ) : viewMode === "card" ? (
