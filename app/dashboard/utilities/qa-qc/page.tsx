@@ -1,51 +1,248 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
-import { 
-  ClipboardCheck, 
-  Search, 
-  Filter, 
-  AlertCircle, 
-  CheckCircle2, 
-  Image as ImageIcon, 
-  Link as LinkIcon, 
-  Zap, 
-  FileText,
-  AlertTriangle,
+import React, { useState, useEffect, useMemo } from "react";
+import {
+  ClipboardCheck,
+  Search,
+  AlertCircle,
+  CheckCircle2,
+  Image as ImageIcon,
+  Link as LinkIcon,
+  Zap,
   Waves,
   SpellCheck,
-  ChevronRight,
   Database,
   Check,
   ChevronsUpDown,
   Building2,
-  Boxes
+  Boxes,
+  RefreshCw,
+  FileText,
+  Sparkles,
+  ClipboardList,
+  AlertTriangle,
+  CopyCheck,
+  Video,
+  Navigation,
 } from "lucide-react";
 import { useAtom } from "jotai";
 import { urlId, urlType } from "@/utils/client-state";
 import { createClient } from "@/utils/supabase/client";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { Input } from "@/components/ui/input";
-import { Separator } from "@/components/ui/separator";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 
-// --- Components for Sections ---
+import { QaqcPriority, QaqcSectionId } from "./qaqc-types";
+import { useQaqcSummary } from "./useQaqcSummary";
+
+// --- Section Components ---
 import SpellCheckSection from "./sections/SpellCheck";
 import AttachmentSection from "./sections/AttachmentMissing";
 import AssociationSection from "./sections/AssociationMissing";
 import CPReadingSection from "./sections/CPReading";
 import EmptyFindingsSection from "./sections/EmptyFindings";
+import MissingRequiredFieldsSection from "./sections/MissingRequiredFields";
+import AnomalyValidationSection from "./sections/AnomalyValidation";
+import DuplicateInconsistentSection from "./sections/DuplicateInconsistent";
+import VideoLogValidationSection from "./sections/VideoLogValidation";
+import DiveMovementValidationSection from "./sections/DiveMovementValidation";
+import SowValidationSection from "./sections/SowValidation";
 import SeabedSurveySection from "./sections/SeabedSurvey";
 import InventoryCheckingSection from "./sections/InventoryChecking";
 
+interface DashboardCardConfig {
+  id: QaqcSectionId;
+  label: string;
+  shortDesc: string;
+  priority: QaqcPriority;
+  icon: React.ComponentType<{ className?: string }>;
+  accentText: string;
+  accentBg: string;
+  activeRing: string;
+}
+
+const PRIORITY_STYLES: Record<
+  QaqcPriority,
+  {
+    badge: string;
+    dot: string;
+    pillActive: string;
+    pillIdle: string;
+    cardTint: string;
+  }
+> = {
+  Critical: {
+    badge:
+      "bg-rose-100 text-rose-700 border-rose-200 dark:bg-rose-950/70 dark:text-rose-300 dark:border-rose-800/80",
+    dot: "bg-rose-500",
+    pillActive:
+      "bg-rose-600 text-white border-rose-600 hover:bg-rose-700",
+    pillIdle:
+      "bg-rose-50/70 text-rose-700 border-rose-200 hover:bg-rose-100 dark:bg-rose-950/30 dark:text-rose-300 dark:border-rose-800/70 dark:hover:bg-rose-950/50",
+    cardTint: "border-rose-200/80 dark:border-rose-900/60",
+  },
+  Warning: {
+    badge:
+      "bg-amber-100 text-amber-800 border-amber-200 dark:bg-amber-950/70 dark:text-amber-300 dark:border-amber-800/80",
+    dot: "bg-amber-500",
+    pillActive:
+      "bg-amber-600 text-white border-amber-600 hover:bg-amber-700",
+    pillIdle:
+      "bg-amber-50/70 text-amber-800 border-amber-200 hover:bg-amber-100 dark:bg-amber-950/30 dark:text-amber-300 dark:border-amber-800/70 dark:hover:bg-amber-950/50",
+    cardTint: "border-amber-200/80 dark:border-amber-900/60",
+  },
+  Suggestion: {
+    badge:
+      "bg-blue-100 text-blue-700 border-blue-200 dark:bg-blue-950/70 dark:text-blue-300 dark:border-blue-800/80",
+    dot: "bg-blue-500",
+    pillActive:
+      "bg-blue-600 text-white border-blue-600 hover:bg-blue-700",
+    pillIdle:
+      "bg-blue-50/70 text-blue-700 border-blue-200 hover:bg-blue-100 dark:bg-blue-950/30 dark:text-blue-300 dark:border-blue-800/70 dark:hover:bg-blue-950/50",
+    cardTint: "border-blue-200/80 dark:border-blue-900/60",
+  },
+};
+
+const DASHBOARD_CARDS: DashboardCardConfig[] = [
+  {
+    id: "findings",
+    label: "Empty Findings",
+    shortDesc: "Missing observations",
+    priority: "Critical",
+    icon: AlertCircle,
+    accentText: "text-rose-600 dark:text-rose-400",
+    accentBg: "bg-rose-50 dark:bg-rose-950/60",
+    activeRing: "ring-2 ring-rose-500 border-rose-500 dark:border-rose-400 bg-rose-50/40 dark:bg-rose-950/30",
+  },
+  {
+    id: "required_fields",
+    label: "Missing Fields",
+    shortDesc: "Required task fields",
+    priority: "Critical",
+    icon: ClipboardList,
+    accentText: "text-rose-600 dark:text-rose-400",
+    accentBg: "bg-rose-50 dark:bg-rose-950/60",
+    activeRing: "ring-2 ring-rose-500 border-rose-500 dark:border-rose-400 bg-rose-50/40 dark:bg-rose-950/30",
+  },
+  {
+    id: "anomalies",
+    label: "Anomaly Check",
+    shortDesc: "Ref, priority & match",
+    priority: "Critical",
+    icon: AlertTriangle,
+    accentText: "text-rose-600 dark:text-rose-400",
+    accentBg: "bg-rose-50 dark:bg-rose-950/60",
+    activeRing: "ring-2 ring-rose-500 border-rose-500 dark:border-rose-400 bg-rose-50/40 dark:bg-rose-950/30",
+  },
+  {
+    id: "sow_validation",
+    label: "SOW & Tasks",
+    shortDesc: "SOW status & QID sync",
+    priority: "Critical",
+    icon: ClipboardCheck,
+    accentText: "text-rose-600 dark:text-rose-400",
+    accentBg: "bg-rose-50 dark:bg-rose-950/60",
+    activeRing: "ring-2 ring-rose-500 border-rose-500 dark:border-rose-400 bg-rose-50/40 dark:bg-rose-950/30",
+  },
+  {
+    id: "cp",
+    label: "CP Readings",
+    shortDesc: "Polarity & missing",
+    priority: "Critical",
+    icon: Zap,
+    accentText: "text-rose-600 dark:text-rose-400",
+    accentBg: "bg-rose-50 dark:bg-rose-950/60",
+    activeRing: "ring-2 ring-rose-500 border-rose-500 dark:border-rose-400 bg-rose-50/40 dark:bg-rose-950/30",
+  },
+  {
+    id: "attachments",
+    label: "Attachments",
+    shortDesc: "Photo & video media",
+    priority: "Critical",
+    icon: ImageIcon,
+    accentText: "text-purple-600 dark:text-purple-400",
+    accentBg: "bg-purple-50 dark:bg-purple-950/60",
+    activeRing: "ring-2 ring-purple-500 border-purple-500 dark:border-purple-400 bg-purple-50/40 dark:bg-purple-950/30",
+  },
+  {
+    id: "inventory",
+    label: "Inventory Check",
+    shortDesc: "Spec vs DB vs SOW",
+    priority: "Warning",
+    icon: Boxes,
+    accentText: "text-amber-600 dark:text-amber-400",
+    accentBg: "bg-amber-50 dark:bg-amber-950/60",
+    activeRing: "ring-2 ring-amber-500 border-amber-500 dark:border-amber-400 bg-amber-50/40 dark:bg-amber-950/30",
+  },
+  {
+    id: "association",
+    label: "QID Association",
+    shortDesc: "Secondary comp links",
+    priority: "Warning",
+    icon: LinkIcon,
+    accentText: "text-amber-600 dark:text-amber-400",
+    accentBg: "bg-amber-50 dark:bg-amber-950/60",
+    activeRing: "ring-2 ring-amber-500 border-amber-500 dark:border-amber-400 bg-amber-50/40 dark:bg-amber-950/30",
+  },
+  {
+    id: "duplicates",
+    label: "Duplicates & Conflicts",
+    shortDesc: "Repeats & mismatches",
+    priority: "Warning",
+    icon: CopyCheck,
+    accentText: "text-amber-600 dark:text-amber-400",
+    accentBg: "bg-amber-50 dark:bg-amber-950/60",
+    activeRing: "ring-2 ring-amber-500 border-amber-500 dark:border-amber-400 bg-amber-50/40 dark:bg-amber-950/30",
+  },
+  {
+    id: "video_logs",
+    label: "Video Logs",
+    shortDesc: "ROV & Diving timelines",
+    priority: "Warning",
+    icon: Video,
+    accentText: "text-amber-600 dark:text-amber-400",
+    accentBg: "bg-amber-50 dark:bg-amber-950/60",
+    activeRing: "ring-2 ring-amber-500 border-amber-500 dark:border-amber-400 bg-amber-50/40 dark:bg-amber-950/30",
+  },
+  {
+    id: "dive_movements",
+    label: "Dive Movements",
+    shortDesc: "ROV & Diver sequences",
+    priority: "Warning",
+    icon: Navigation,
+    accentText: "text-amber-600 dark:text-amber-400",
+    accentBg: "bg-amber-50 dark:bg-amber-950/60",
+    activeRing: "ring-2 ring-amber-500 border-amber-500 dark:border-amber-400 bg-amber-50/40 dark:bg-amber-950/30",
+  },
+  {
+    id: "seabed",
+    label: "Seabed Survey",
+    shortDesc: "Debris classification",
+    priority: "Warning",
+    icon: Waves,
+    accentText: "text-cyan-600 dark:text-cyan-400",
+    accentBg: "bg-cyan-50 dark:bg-cyan-950/60",
+    activeRing: "ring-2 ring-cyan-500 border-cyan-500 dark:border-cyan-400 bg-cyan-50/40 dark:bg-cyan-950/30",
+  },
+  {
+    id: "spellcheck",
+    label: "Spelling & Grammar",
+    shortDesc: "Sentence & typo check",
+    priority: "Suggestion",
+    icon: SpellCheck,
+    accentText: "text-blue-600 dark:text-blue-400",
+    accentBg: "bg-blue-50 dark:bg-blue-950/60",
+    activeRing: "ring-2 ring-blue-500 border-blue-500 dark:border-blue-400 bg-blue-50/40 dark:bg-blue-950/30",
+  },
+];
+
 export default function QAQCPage() {
   const [loading, setLoading] = useState(true);
+  const [activeSection, setActiveSection] = useState<QaqcSectionId>("findings");
+  const [priorityFilter, setPriorityFilter] = useState<"ALL" | QaqcPriority>("ALL");
 
   // Raw data from Supabase
   const [rawSows, setRawSows] = useState<any[]>([]);
@@ -55,7 +252,7 @@ export default function QAQCPage() {
   // Selection states
   const [selectedStructure, setSelectedStructure] = useState<string>("");
   const [selectedJobpack, setSelectedJobpack] = useState<string>("");
-  const [selectedReportId, setSelectedReportId] = useState<string>(""); // Format: sowId:reportNumber
+  const [selectedReportId, setSelectedReportId] = useState<string>("");
 
   // Search & Popover states
   const [structSearch, setStructSearch] = useState("");
@@ -81,25 +278,20 @@ export default function QAQCPage() {
   const fetchInitialData = async () => {
     setLoading(true);
     try {
-      // 1. Fetch SOWs
       const { data: sows, error: sowErr } = await supabase
         .from("u_sow")
         .select("id, jobpack_id, structure_id, structure_title, structure_type, report_numbers");
-
       if (sowErr) throw sowErr;
       setRawSows(sows || []);
 
-      // 2. Fetch Jobpacks
       const { data: jps, error: jpErr } = await supabase
         .from("jobpack")
         .select("id, name, metadata, created_at");
-
       if (jpErr) throw jpErr;
       setRawJobpacks(jps || []);
 
-      // 3. Extract unique structures
       const structMap = new Map<string, { id: string; name: string; type: string }>();
-      (sows || []).forEach(sow => {
+      (sows || []).forEach((sow) => {
         if (sow.structure_id) {
           const idStr = sow.structure_id.toString();
           if (!structMap.has(idStr)) {
@@ -108,14 +300,13 @@ export default function QAQCPage() {
             structMap.set(idStr, {
               id: idStr,
               name: sow.structure_title || `Structure ${idStr}`,
-              type: typeNorm
+              type: typeNorm,
             });
           }
         }
       });
 
-      const list = Array.from(structMap.values());
-      setAllStructures(list);
+      setAllStructures(Array.from(structMap.values()));
     } catch (err: any) {
       toast.error("Failed to load QA-QC data");
     } finally {
@@ -123,36 +314,28 @@ export default function QAQCPage() {
     }
   };
 
-  // 1. Grouped & Sorted Structures (Grouped by Type, Sorted Name Alphabetically Ascending)
-  const filteredStructures = allStructures.filter(s =>
-    s.name.toLowerCase().includes(structSearch.toLowerCase()) ||
-    s.type.toLowerCase().includes(structSearch.toLowerCase())
+  // 1. Grouped & Sorted Structures
+  const filteredStructures = allStructures.filter(
+    (s) =>
+      s.name.toLowerCase().includes(structSearch.toLowerCase()) ||
+      s.type.toLowerCase().includes(structSearch.toLowerCase())
   );
 
-  const groupedStructureTypes = React.useMemo(() => {
+  const groupedStructureTypes = useMemo(() => {
     const map = new Map<string, typeof allStructures>();
-
-    filteredStructures.forEach(s => {
+    filteredStructures.forEach((s) => {
       const t = s.type || "Platform";
       if (!map.has(t)) map.set(t, []);
       map.get(t)!.push(s);
     });
-
-    // Sort structure names inside each group alphabetically ascending
-    map.forEach(items => {
+    map.forEach((items) => {
       items.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base", numeric: true }));
     });
-
-    // Sort group type keys alphabetically
     const sortedTypes = Array.from(map.keys()).sort((a, b) => a.localeCompare(b));
-
-    return sortedTypes.map(type => ({
-      type,
-      items: map.get(type)!
-    }));
+    return sortedTypes.map((type) => ({ type, items: map.get(type)! }));
   }, [filteredStructures]);
 
-  const selectedStructureName = allStructures.find(s => s.id === selectedStructure)?.name || "Select Structure";
+  const selectedStructureName = allStructures.find((s) => s.id === selectedStructure)?.name || "Select Structure";
 
   // 2. When Structure is selected -> populate assigned jobpacks
   useEffect(() => {
@@ -161,17 +344,16 @@ export default function QAQCPage() {
       setSelectedReportId("");
       setGlobalStructureId(parseInt(selectedStructure));
 
-      const struct = allStructures.find(s => s.id === selectedStructure);
+      const struct = allStructures.find((s) => s.id === selectedStructure);
       if (struct) {
         setGlobalStructureType(struct.type || "platform");
       }
 
-      // Filter assigned SOWs for selectedStructure
-      const assignedSows = rawSows.filter(s => s.structure_id?.toString() === selectedStructure);
-      const assignedJpIds = new Set(assignedSows.map(s => s.jobpack_id?.toString()).filter(Boolean));
+      const assignedSows = rawSows.filter((s) => s.structure_id?.toString() === selectedStructure);
+      const assignedJpIds = new Set(assignedSows.map((s) => s.jobpack_id?.toString()).filter(Boolean));
 
       const assignedJps = rawJobpacks
-        .filter(jp => assignedJpIds.has(jp.id.toString()))
+        .filter((jp) => assignedJpIds.has(jp.id.toString()))
         .map((jp: any) => {
           const meta = jp.metadata || {};
           const start_date = meta.istart || meta.start_date || jp.start_date;
@@ -189,25 +371,15 @@ export default function QAQCPage() {
             const match = String(jp.created_at).match(/^(\d{4})/);
             if (match) year = match[1];
           }
-
-          return {
-            ...jp,
-            year,
-            rawDate: start_date || jp.created_at || ""
-          };
+          return { ...jp, year, rawDate: start_date || jp.created_at || "" };
         });
 
-      // Sort jobpacks descending (latest date/id first)
       assignedJps.sort((a: any, b: any) => {
-        if (a.rawDate && b.rawDate) {
-          return b.rawDate.localeCompare(a.rawDate);
-        }
+        if (a.rawDate && b.rawDate) return b.rawDate.localeCompare(a.rawDate);
         return Number(b.id) - Number(a.id);
       });
 
       setJobpacks(assignedJps);
-
-      // Auto-select single jobpack if only 1 exists
       if (assignedJps.length === 1) {
         setSelectedJobpack(assignedJps[0].id.toString());
       }
@@ -220,62 +392,55 @@ export default function QAQCPage() {
     }
   }, [selectedStructure, rawSows, rawJobpacks, allStructures]);
 
-  // 3. Grouped & Sorted Jobpacks (Grouped by Year, Latest Year & Latest Jobpack First)
-  const filteredJobpacks = jobpacks.filter(jp =>
-    jp.name.toLowerCase().includes(jpSearch.toLowerCase()) ||
-    jp.year.toLowerCase().includes(jpSearch.toLowerCase())
+  // 3. Grouped & Sorted Jobpacks
+  const filteredJobpacks = jobpacks.filter(
+    (jp) =>
+      jp.name.toLowerCase().includes(jpSearch.toLowerCase()) ||
+      jp.year.toLowerCase().includes(jpSearch.toLowerCase())
   );
 
-  const groupedYears = React.useMemo(() => {
+  const groupedYears = useMemo(() => {
     const map = new Map<string, any[]>();
-
-    filteredJobpacks.forEach(jp => {
+    filteredJobpacks.forEach((jp) => {
       const y = jp.year || "Unknown Year";
       if (!map.has(y)) map.set(y, []);
       map.get(y)!.push(jp);
     });
-
-    // Sort years descending
     const sortedYears = Array.from(map.keys()).sort((a, b) => {
       if (a === "Unknown Year") return 1;
       if (b === "Unknown Year") return -1;
       return b.localeCompare(a, undefined, { numeric: true });
     });
-
-    return sortedYears.map(year => ({
-      year,
-      items: map.get(year)!
-    }));
+    return sortedYears.map((year) => ({ year, items: map.get(year)! }));
   }, [filteredJobpacks]);
 
-  const selectedJobpackName = jobpacks.find(jp => jp.id.toString() === selectedJobpack)?.name || "Select Jobpack";
+  const selectedJobpackName = jobpacks.find((jp) => jp.id.toString() === selectedJobpack)?.name || "Select Jobpack";
 
   // 4. When Jobpack is selected -> populate SOW report numbers
   useEffect(() => {
     if (selectedStructure && selectedJobpack) {
       setSelectedReportId("");
-
       const matchedSows = rawSows.filter(
-        s => s.structure_id?.toString() === selectedStructure && s.jobpack_id?.toString() === selectedJobpack
+        (s) => s.structure_id?.toString() === selectedStructure && s.jobpack_id?.toString() === selectedJobpack
       );
 
       const exploded: any[] = [];
-      matchedSows.forEach(sow => {
+      matchedSows.forEach((sow) => {
         if (Array.isArray(sow.report_numbers)) {
           sow.report_numbers.forEach((r: any) => {
             exploded.push({
               sowId: sow.id,
               reportNumber: r.number || r.date,
               label: r.number || r.date,
-              fullId: `${sow.id}:${r.number || r.date}`
+              fullId: `${sow.id}:${r.number || r.date}`,
             });
           });
-        } else if (typeof sow.report_numbers === 'string' && sow.report_numbers) {
+        } else if (typeof sow.report_numbers === "string" && sow.report_numbers) {
           exploded.push({
             sowId: sow.id,
             reportNumber: sow.report_numbers,
             label: sow.report_numbers,
-            fullId: `${sow.id}:${sow.report_numbers}`
+            fullId: `${sow.id}:${sow.report_numbers}`,
           });
         }
       });
@@ -290,44 +455,101 @@ export default function QAQCPage() {
     }
   }, [selectedStructure, selectedJobpack, rawSows]);
 
-  // Extract SOW and Report parts for sections
-  const [currentSowId, currentReportNo] = selectedReportId ? selectedReportId.split(':') : ["", ""];
+  const [currentSowId, currentReportNo] = selectedReportId ? selectedReportId.split(":") : ["", ""];
+  const hasContext = Boolean(selectedStructure && selectedJobpack && selectedReportId);
+
+  // Live summary counts for the top dashboard
+  const { counts, loadingCounts, updateCount, refreshSummary } = useQaqcSummary(
+    selectedJobpack,
+    selectedStructure,
+    currentSowId,
+    currentReportNo
+  );
+
+  const summaryStats = useMemo(() => {
+    const values = Object.values(counts);
+    const loadedValues = values.filter((v): v is number => v !== null);
+    const totalIssues = loadedValues.reduce((acc, v) => acc + v, 0);
+    const cleanCategories = loadedValues.filter((v) => v === 0).length;
+    const progressPct =
+      loadedValues.length > 0 ? Math.round((cleanCategories / DASHBOARD_CARDS.length) * 100) : 0;
+
+    const byPriority: Record<QaqcPriority, number> = {
+      Critical: 0,
+      Warning: 0,
+      Suggestion: 0,
+    };
+    DASHBOARD_CARDS.forEach((card) => {
+      const c = counts[card.id];
+      if (typeof c === "number") {
+        byPriority[card.priority] += c;
+      }
+    });
+
+    return {
+      totalIssues,
+      cleanCategories,
+      progressPct,
+      isReady: loadedValues.length === DASHBOARD_CARDS.length,
+      byPriority,
+    };
+  }, [counts]);
+
+  const visibleDashboardCards = useMemo(() => {
+    if (priorityFilter === "ALL") return DASHBOARD_CARDS;
+    return DASHBOARD_CARDS.filter((c) => c.priority === priorityFilter);
+  }, [priorityFilter]);
 
   return (
-    <div className="flex flex-col h-full overflow-y-auto bg-slate-50/50 dark:bg-slate-950/50">
-      {/* Header */}
-      <header className="sticky top-0 z-30 w-full border-b bg-white/80 dark:bg-slate-900/80 backdrop-blur-md px-6 py-4">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
-            <div className="p-2 bg-blue-600 rounded-lg shadow-lg shadow-blue-600/20">
-              <ClipboardCheck className="h-6 w-6 text-white" />
-            </div>
-            <div>
-              <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white">QA-QC Tool</h1>
-              <p className="text-sm text-slate-500 dark:text-slate-400 font-medium">Quality Testing & Data Integrity Validation</p>
+    <div className="flex flex-col h-full overflow-y-auto bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
+      {/* Top Bar */}
+      <header className="sticky top-0 z-30 w-full border-b border-slate-200/80 dark:border-slate-800/80 bg-white/90 dark:bg-slate-900/90 backdrop-blur-md px-6 py-3.5">
+        <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3.5">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-3">
+              <div className="p-2.5 bg-gradient-to-br from-blue-600 to-indigo-600 rounded-xl shadow-md shadow-blue-600/20">
+                <ClipboardCheck className="h-5 w-5 text-white" />
+              </div>
+              <div>
+                <div className="flex items-center gap-2">
+                  <h1 className="text-xl font-bold tracking-tight text-slate-900 dark:text-white">
+                    QA-QC Workbench
+                  </h1>
+                  <Badge
+                    variant="outline"
+                    className="hidden sm:inline-flex text-[10px] font-bold uppercase tracking-wider bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-950/60 dark:text-blue-300 dark:border-blue-800"
+                  >
+                    Data Integrity
+                  </Badge>
+                </div>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Inspection Data Validation, Grammar Review & Inventory Audit
+                </p>
+              </div>
             </div>
           </div>
 
-          {/* Context Selectors in Sequence: Structure -> Jobpack -> SOW Report No */}
-          <div className="flex flex-wrap items-center gap-3">
-            {/* 1. Structure Popover (Grouped by Structure Type, Sorted Alphabetically) */}
+          {/* Context Selectors */}
+          <div className="flex flex-wrap items-center gap-2.5">
+            {/* 1. Structure Popover */}
             <Popover open={structOpen} onOpenChange={setStructOpen}>
               <PopoverTrigger asChild>
                 <Button
                   variant="outline"
                   role="combobox"
                   aria-expanded={structOpen}
-                  className="w-[260px] justify-between bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 font-medium text-slate-800 dark:text-slate-200"
+                  disabled={loading}
+                  className="w-[230px] justify-between h-9 bg-white dark:bg-slate-800/90 border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-100 rounded-xl"
                 >
                   <span className="truncate flex items-center gap-2">
                     <Building2 className="h-3.5 w-3.5 text-blue-500 shrink-0" />
-                    <span>{selectedStructureName}</span>
+                    <span className="truncate">{selectedStructureName}</span>
                   </span>
-                  <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
+                  <ChevronsUpDown className="ml-2 h-3.5 w-3.5 shrink-0 opacity-50" />
                 </Button>
               </PopoverTrigger>
               <PopoverContent className="w-[300px] p-0" align="start">
-                <div className="flex items-center border-b px-3 py-2 bg-slate-50 dark:bg-slate-900">
+                <div className="flex items-center border-b border-slate-200 dark:border-slate-800 px-3 py-2 bg-slate-50 dark:bg-slate-900">
                   <Search className="mr-2 h-4 w-4 shrink-0 opacity-50 text-slate-500" />
                   <input
                     placeholder="Search structure..."
@@ -336,7 +558,7 @@ export default function QAQCPage() {
                     onChange={(e) => setStructSearch(e.target.value)}
                   />
                   {structSearch && (
-                    <button 
+                    <button
                       onClick={() => setStructSearch("")}
                       className="text-xs text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 font-semibold px-1"
                     >
@@ -390,7 +612,7 @@ export default function QAQCPage() {
               </PopoverContent>
             </Popover>
 
-            {/* 2. Jobpack Popover (Grouped by Year, Latest First, Filtered by Structure) */}
+            {/* 2. Jobpack Popover */}
             <Popover open={jpOpen} onOpenChange={setJpOpen}>
               <PopoverTrigger asChild>
                 <Button
@@ -398,14 +620,14 @@ export default function QAQCPage() {
                   role="combobox"
                   aria-expanded={jpOpen}
                   disabled={!selectedStructure}
-                  className="w-[260px] justify-between bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 font-medium text-slate-800 dark:text-slate-200 disabled:opacity-50"
+                  className="w-[230px] justify-between h-9 bg-white dark:bg-slate-800/90 border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-100 rounded-xl disabled:opacity-50"
                 >
                   <span className="truncate">{selectedJobpackName}</span>
-                  <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
+                  <ChevronsUpDown className="ml-2 h-3.5 w-3.5 shrink-0 opacity-50" />
                 </Button>
               </PopoverTrigger>
               <PopoverContent className="w-[300px] p-0" align="start">
-                <div className="flex items-center border-b px-3 py-2 bg-slate-50 dark:bg-slate-900">
+                <div className="flex items-center border-b border-slate-200 dark:border-slate-800 px-3 py-2 bg-slate-50 dark:bg-slate-900">
                   <Search className="mr-2 h-4 w-4 shrink-0 opacity-50 text-slate-500" />
                   <input
                     placeholder="Search jobpack or year..."
@@ -414,7 +636,7 @@ export default function QAQCPage() {
                     onChange={(e) => setJpSearch(e.target.value)}
                   />
                   {jpSearch && (
-                    <button 
+                    <button
                       onClick={() => setJpSearch("")}
                       className="text-xs text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 font-semibold px-1"
                     >
@@ -473,15 +695,14 @@ export default function QAQCPage() {
               </PopoverContent>
             </Popover>
 
-            {/* 3. SOW Report No Select (Filtered by Structure + Jobpack) */}
-            <div className="w-[200px]">
-              <Select 
-                value={selectedReportId} 
-                onValueChange={setSelectedReportId}
-                disabled={!selectedJobpack}
-              >
-                <SelectTrigger className="bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 disabled:opacity-50">
-                  <SelectValue placeholder="Select Report No" />
+            {/* 3. Report No Select */}
+            <div className="w-[185px]">
+              <Select value={selectedReportId} onValueChange={setSelectedReportId} disabled={!selectedJobpack}>
+                <SelectTrigger className="h-9 rounded-xl bg-white dark:bg-slate-800/90 border-slate-200 dark:border-slate-700 text-xs font-semibold disabled:opacity-50">
+                  <div className="flex items-center gap-1.5 truncate">
+                    <FileText className="h-3.5 w-3.5 text-slate-400 shrink-0" />
+                    <SelectValue placeholder="Select Report No" />
+                  </div>
                 </SelectTrigger>
                 <SelectContent>
                   {reportItems.map((item) => (
@@ -496,70 +717,323 @@ export default function QAQCPage() {
         </div>
       </header>
 
-      <main className="flex-1 p-6 space-y-6">
-        {!selectedStructure || !selectedJobpack || !selectedReportId ? (
-          <div className="flex flex-col items-center justify-center py-24 text-center space-y-4">
-            <div className="p-6 bg-slate-100 dark:bg-slate-800 rounded-full animate-pulse">
-              <Database className="h-12 w-12 text-slate-400 dark:text-slate-500" />
+      {/* Main Content */}
+      <main className="flex-1 p-4 sm:p-6 max-w-[1600px] w-full mx-auto space-y-5">
+        {!hasContext ? (
+          <div className="flex flex-col items-center justify-center py-24 text-center space-y-4 rounded-2xl border border-dashed border-slate-300 dark:border-slate-800 bg-white/60 dark:bg-slate-900/40">
+            <div className="p-5 bg-blue-50 dark:bg-blue-950/50 rounded-2xl border border-blue-100 dark:border-blue-900/60">
+              <Database className="h-10 w-10 text-blue-600 dark:text-blue-400" />
             </div>
-            <div className="max-w-md">
-              <h3 className="text-xl font-semibold text-slate-900 dark:text-white">Awaiting Context Selection</h3>
-              <p className="text-slate-500 dark:text-slate-400 mt-2">
-                Please select a Structure, Jobpack, and specific Report No to begin quality assurance testing.
+            <div className="max-w-md px-4">
+              <h3 className="text-lg font-bold text-slate-900 dark:text-white">
+                Select Inspection Context
+              </h3>
+              <p className="text-sm text-slate-500 dark:text-slate-400 mt-1.5">
+                Choose a <span className="font-semibold text-slate-700 dark:text-slate-300">Structure</span>,{" "}
+                <span className="font-semibold text-slate-700 dark:text-slate-300">Jobpack</span>, and{" "}
+                <span className="font-semibold text-slate-700 dark:text-slate-300">Report No</span> above to load the QA-QC summary dashboard and run validation checks.
               </p>
             </div>
           </div>
         ) : (
-          <Tabs defaultValue="spellcheck" className="w-full space-y-6">
-            <div className="overflow-x-auto pb-2">
-              <TabsList className="bg-white/50 dark:bg-slate-900/50 p-1 border border-slate-200 dark:border-slate-800 inline-flex min-w-full lg:min-w-0">
-                <TabsTrigger value="spellcheck" className="gap-2">
-                  <SpellCheck className="h-4 w-4" /> Spell Check
-                </TabsTrigger>
-                <TabsTrigger value="inventory" className="gap-2">
-                  <Boxes className="h-4 w-4" /> Inventory Checking
-                </TabsTrigger>
-                <TabsTrigger value="attachments" className="gap-2">
-                  <ImageIcon className="h-4 w-4" /> Attachments
-                </TabsTrigger>
-                <TabsTrigger value="association" className="gap-2">
-                  <LinkIcon className="h-4 w-4" /> Component Association
-                </TabsTrigger>
-                <TabsTrigger value="cp" className="gap-2">
-                  <Zap className="h-4 w-4" /> CP Readings
-                </TabsTrigger>
-                <TabsTrigger value="findings" className="gap-2">
-                  <AlertCircle className="h-4 w-4" /> Empty Findings
-                </TabsTrigger>
-                <TabsTrigger value="seabed" className="gap-2">
-                  <Waves className="h-4 w-4" /> Seabed Survey
-                </TabsTrigger>
-              </TabsList>
-            </div>
+          <>
+            {/* Top QA-QC Summary Dashboard */}
+            <section className="rounded-2xl border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm p-4 sm:p-5 space-y-4">
+              <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <div className="p-2 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200/70 dark:border-emerald-800/60">
+                    <Sparkles className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+                  </div>
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2 className="text-sm font-bold text-slate-900 dark:text-white">
+                        QA-QC Summary Dashboard
+                      </h2>
+                      <Badge variant="secondary" className="text-[11px] font-semibold">
+                        {selectedStructureName} • {currentReportNo}
+                      </Badge>
+                    </div>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      {summaryStats.isReady
+                        ? summaryStats.totalIssues === 0
+                          ? "All 7 validation checks passed with zero open issues."
+                          : `${summaryStats.totalIssues} total issue${summaryStats.totalIssues === 1 ? "" : "s"} detected across ${DASHBOARD_CARDS.length - summaryStats.cleanCategories} check${DASHBOARD_CARDS.length - summaryStats.cleanCategories === 1 ? "" : "s"}. Select a card below to review and fix.`
+                        : "Scanning inspection records and calculating issue counts..."}
+                    </p>
+                  </div>
+                </div>
 
-            {/* Sections Content */}
-            <TabsContent value="spellcheck">
-              <SpellCheckSection jobpackId={selectedJobpack} structureId={selectedStructure} sowId={currentSowId} reportNo={currentReportNo} />
-            </TabsContent>
-            <TabsContent value="inventory">
-              <InventoryCheckingSection jobpackId={selectedJobpack} structureId={selectedStructure} sowId={currentSowId} reportNo={currentReportNo} />
-            </TabsContent>
-            <TabsContent value="attachments">
-              <AttachmentSection jobpackId={selectedJobpack} structureId={selectedStructure} sowId={currentSowId} reportNo={currentReportNo} />
-            </TabsContent>
-            <TabsContent value="association">
-              <AssociationSection jobpackId={selectedJobpack} structureId={selectedStructure} sowId={currentSowId} reportNo={currentReportNo} />
-            </TabsContent>
-            <TabsContent value="cp">
-              <CPReadingSection jobpackId={selectedJobpack} structureId={selectedStructure} sowId={currentSowId} reportNo={currentReportNo} />
-            </TabsContent>
-            <TabsContent value="findings">
-              <EmptyFindingsSection jobpackId={selectedJobpack} structureId={selectedStructure} sowId={currentSowId} reportNo={currentReportNo} />
-            </TabsContent>
-            <TabsContent value="seabed">
-              <SeabedSurveySection jobpackId={selectedJobpack} structureId={selectedStructure} sowId={currentSowId} reportNo={currentReportNo} />
-            </TabsContent>
-          </Tabs>
+                {/* Progress Bar + Refresh */}
+                <div className="flex items-center gap-3">
+                  <div className="flex items-center gap-2.5 min-w-[180px]">
+                    <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                      Clean Checks
+                    </span>
+                    <div className="flex-1 h-2 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
+                      <div
+                        className="h-full bg-emerald-500 dark:bg-emerald-400 transition-all duration-500 rounded-full"
+                        style={{ width: `${summaryStats.progressPct}%` }}
+                      />
+                    </div>
+                    <span className="text-xs font-bold font-mono text-emerald-600 dark:text-emerald-400">
+                      {summaryStats.cleanCategories}/{DASHBOARD_CARDS.length}
+                    </span>
+                  </div>
+
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={refreshSummary}
+                    disabled={loadingCounts}
+                    className="h-8 rounded-lg text-xs font-semibold gap-1.5 border-slate-200 dark:border-slate-700"
+                  >
+                    <RefreshCw className={cn("h-3.5 w-3.5", loadingCounts && "animate-spin")} />
+                    <span className="hidden sm:inline">Recalculate</span>
+                  </Button>
+                </div>
+              </div>
+
+              {/* Priority Classification Filter Bar */}
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-100 dark:border-slate-800/80">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 mr-1">
+                    Priority:
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setPriorityFilter("ALL")}
+                    className={cn(
+                      "px-2.5 py-1 rounded-lg text-xs font-semibold border transition-colors",
+                      priorityFilter === "ALL"
+                        ? "bg-slate-900 text-white border-slate-900 dark:bg-slate-100 dark:text-slate-900 dark:border-slate-100"
+                        : "bg-white dark:bg-slate-950 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800"
+                    )}
+                  >
+                    All ({summaryStats.totalIssues})
+                  </button>
+                  {(["Critical", "Warning", "Suggestion"] as QaqcPriority[]).map((prio) => {
+                    const st = PRIORITY_STYLES[prio];
+                    const isSelected = priorityFilter === prio;
+                    return (
+                      <button
+                        key={prio}
+                        type="button"
+                        onClick={() => {
+                          setPriorityFilter(prio);
+                          const firstMatching = DASHBOARD_CARDS.find((c) => c.priority === prio);
+                          if (firstMatching && DASHBOARD_CARDS.find((c) => c.id === activeSection)?.priority !== prio) {
+                            setActiveSection(firstMatching.id);
+                          }
+                        }}
+                        className={cn(
+                          "inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold border transition-colors",
+                          isSelected ? st.pillActive : st.pillIdle
+                        )}
+                      >
+                        <span className={cn("h-2 w-2 rounded-full", isSelected ? "bg-white" : st.dot)} />
+                        <span>{prio}</span>
+                        <span className="font-mono font-bold">({summaryStats.byPriority[prio]})</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Interactive KPI Cards */}
+              <div className={cn(
+                "grid gap-2.5",
+                visibleDashboardCards.length <= 4
+                  ? "grid-cols-2 sm:grid-cols-4"
+                  : "grid-cols-2 sm:grid-cols-4 lg:grid-cols-6"
+              )}>
+                {visibleDashboardCards.map((card) => {
+                  const Icon = card.icon;
+                  const count = counts[card.id];
+                  const isActive = activeSection === card.id;
+                  const isClean = count === 0;
+                  const prioStyle = PRIORITY_STYLES[card.priority];
+
+                  return (
+                    <button
+                      key={card.id}
+                      type="button"
+                      onClick={() => setActiveSection(card.id)}
+                      className={cn(
+                        "group text-left rounded-xl border p-3 transition-all duration-150 focus:outline-none",
+                        isActive
+                          ? card.activeRing
+                          : cn(
+                              "bg-slate-50/60 dark:bg-slate-950/40 hover:bg-white dark:hover:bg-slate-800/70",
+                              !isClean && count !== null
+                                ? prioStyle.cardTint
+                                : "border-slate-200/80 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700"
+                            )
+                      )}
+                    >
+                      <div className="flex items-center justify-between gap-2 mb-2">
+                        <span className={cn("p-1.5 rounded-lg", card.accentBg)}>
+                          <Icon className={cn("h-4 w-4", card.accentText)} />
+                        </span>
+                        {count === null ? (
+                          <span className="h-5 w-7 rounded-md bg-slate-200 dark:bg-slate-800 animate-pulse" />
+                        ) : isClean ? (
+                          <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/60 px-1.5 py-0.5 rounded-md">
+                            <CheckCircle2 className="h-3 w-3" /> 0
+                          </span>
+                        ) : (
+                          <span className="text-lg font-extrabold font-mono leading-none text-slate-900 dark:text-white">
+                            {count}
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex items-center justify-between gap-1.5">
+                        <span className="font-bold text-xs text-slate-900 dark:text-slate-100 truncate">
+                          {card.label}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between gap-1.5 mt-1">
+                        <span className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                          {card.shortDesc}
+                        </span>
+                        <Badge
+                          variant="outline"
+                          className={cn(
+                            "text-[9px] px-1.5 py-0 h-4 font-bold shrink-0",
+                            isClean
+                              ? "bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800"
+                              : prioStyle.badge
+                          )}
+                        >
+                          {isClean ? "Clean" : card.priority}
+                        </Badge>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+
+            {/* Active Section Content */}
+            <section>
+              {activeSection === "spellcheck" && (
+                <SpellCheckSection
+                  jobpackId={selectedJobpack}
+                  structureId={selectedStructure}
+                  sowId={currentSowId}
+                  reportNo={currentReportNo}
+                  onCountChange={updateCount}
+                />
+              )}
+              {activeSection === "inventory" && (
+                <InventoryCheckingSection
+                  jobpackId={selectedJobpack}
+                  structureId={selectedStructure}
+                  sowId={currentSowId}
+                  reportNo={currentReportNo}
+                  onCountChange={updateCount}
+                />
+              )}
+              {activeSection === "attachments" && (
+                <AttachmentSection
+                  jobpackId={selectedJobpack}
+                  structureId={selectedStructure}
+                  sowId={currentSowId}
+                  reportNo={currentReportNo}
+                  onCountChange={updateCount}
+                />
+              )}
+              {activeSection === "association" && (
+                <AssociationSection
+                  jobpackId={selectedJobpack}
+                  structureId={selectedStructure}
+                  sowId={currentSowId}
+                  reportNo={currentReportNo}
+                  onCountChange={updateCount}
+                />
+              )}
+              {activeSection === "cp" && (
+                <CPReadingSection
+                  jobpackId={selectedJobpack}
+                  structureId={selectedStructure}
+                  sowId={currentSowId}
+                  reportNo={currentReportNo}
+                  onCountChange={updateCount}
+                />
+              )}
+              {activeSection === "findings" && (
+                <EmptyFindingsSection
+                  jobpackId={selectedJobpack}
+                  structureId={selectedStructure}
+                  sowId={currentSowId}
+                  reportNo={currentReportNo}
+                  onCountChange={updateCount}
+                />
+              )}
+              {activeSection === "required_fields" && (
+                <MissingRequiredFieldsSection
+                  jobpackId={selectedJobpack}
+                  structureId={selectedStructure}
+                  sowId={currentSowId}
+                  reportNo={currentReportNo}
+                  onCountChange={updateCount}
+                />
+              )}
+              {activeSection === "anomalies" && (
+                <AnomalyValidationSection
+                  jobpackId={selectedJobpack}
+                  structureId={selectedStructure}
+                  sowId={currentSowId}
+                  reportNo={currentReportNo}
+                  onCountChange={updateCount}
+                />
+              )}
+              {activeSection === "duplicates" && (
+                <DuplicateInconsistentSection
+                  jobpackId={selectedJobpack}
+                  structureId={selectedStructure}
+                  sowId={currentSowId}
+                  reportNo={currentReportNo}
+                  onCountChange={updateCount}
+                />
+              )}
+              {activeSection === "video_logs" && (
+                <VideoLogValidationSection
+                  jobpackId={selectedJobpack}
+                  structureId={selectedStructure}
+                  sowId={currentSowId}
+                  reportNo={currentReportNo}
+                  onCountChange={updateCount}
+                />
+              )}
+              {activeSection === "dive_movements" && (
+                <DiveMovementValidationSection
+                  jobpackId={selectedJobpack}
+                  structureId={selectedStructure}
+                  sowId={currentSowId}
+                  reportNo={currentReportNo}
+                  onCountChange={updateCount}
+                />
+              )}
+              {activeSection === "sow_validation" && (
+                <SowValidationSection
+                  jobpackId={selectedJobpack}
+                  structureId={selectedStructure}
+                  sowId={currentSowId}
+                  reportNo={currentReportNo}
+                  onCountChange={updateCount}
+                />
+              )}
+              {activeSection === "seabed" && (
+                <SeabedSurveySection
+                  jobpackId={selectedJobpack}
+                  structureId={selectedStructure}
+                  sowId={currentSowId}
+                  reportNo={currentReportNo}
+                  onCountChange={updateCount}
+                />
+              )}
+            </section>
+          </>
         )}
       </main>
     </div>

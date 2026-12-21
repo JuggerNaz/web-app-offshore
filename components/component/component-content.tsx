@@ -561,6 +561,10 @@ export default function ComponentContent() {
       });
 
       if (apiUrl) mutate(apiUrl);
+      if (comp.structure_id) {
+        mutate(`/api/structure-components/${comp.structure_id}`);
+        mutate(`/api/platform/${comp.structure_id}`);
+      }
       setCurrentPage(1);
       toast.success("Component duplicated successfully");
     } catch (error) {
@@ -577,6 +581,10 @@ export default function ComponentContent() {
         method: "DELETE",
       });
       if (apiUrl) mutate(apiUrl);
+      if (structureId) {
+        mutate(`/api/structure-components/${structureId}`);
+        mutate(`/api/platform/${structureId}`);
+      }
       setDeleteId(null);
     } catch (error) {
       console.error("Delete failed", error);
@@ -1483,6 +1491,10 @@ export default function ComponentContent() {
                                     body: JSON.stringify({ is_deleted: !comp.is_deleted }),
                                   });
                                   if (apiUrl) mutate(apiUrl);
+                                  if (structureId) {
+                                    mutate(`/api/structure-components/${structureId}`);
+                                    mutate(`/api/platform/${structureId}`);
+                                  }
                                 } catch (error) {
                                   console.error("Action failed", error);
                                 }
@@ -1624,6 +1636,10 @@ export default function ComponentContent() {
               body: JSON.stringify({ is_deleted: !comp.is_deleted }),
             });
             if (apiUrl) mutate(apiUrl);
+            if (structureId) {
+              mutate(`/api/structure-components/${structureId}`);
+              mutate(`/api/platform/${structureId}`);
+            }
             toast.success(comp.is_deleted ? "Component restored" : "Component archived");
           } catch (error) {
             console.error("Action failed", error);

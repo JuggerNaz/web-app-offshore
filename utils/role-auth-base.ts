@@ -17,6 +17,69 @@ export function hasMinimumRole(userRole: UserRole, requiredRole: UserRole): bool
   return userIndex >= reqIndex;
 }
 
+/**
+ * Resolves the effective UserRole from both `company_memberships.role` and
+ * `user_roles.role` (system role). Ensures that an explicit "Viewer" role in
+ * either source is respected and cannot be escalated by a stale membership role.
+ */
+export function resolveEffectiveRole(
+  membershipRole?: string | null,
+  systemRole?: string | null,
+  memberships?: Array<{ role?: string | null }>
+): UserRole {
+  const sysLower = (systemRole || "").toLowerCase().trim();
+  const memLower = (membershipRole || "").toLowerCase().trim();
+
+  const isSuperAdmin =
+    memLower === "super_admin" ||
+    (memberships || []).some((m) => (m.role || "").toLowerCase().trim() === "super_admin") ||
+    sysLower === "super admin" ||
+    sysLower === "super_admin" ||
+    sysLower === "superadmin";
+
+  if (isSuperAdmin) return "super_admin";
+
+  const isCompanyAdmin =
+    memLower === "company_admin" ||
+    (memberships || []).some((m) => (m.role || "").toLowerCase().trim() === "company_admin") ||
+    sysLower === "company admin" ||
+    sysLower === "company_admin" ||
+    sysLower === "companyadmin" ||
+    sysLower === "admin" ||
+    sysLower === "administrator";
+
+  if (isCompanyAdmin) return "company_admin";
+
+  if (sysLower === "viewer" || memLower === "viewer") {
+    return "viewer";
+  }
+
+  if (sysLower === "manager" || memLower === "manager") {
+    return "manager";
+  }
+
+  if (sysLower === "operator" || sysLower === "inspector" || memLower === "inspector") {
+    return "inspector";
+  }
+
+  if (ROLE_HIERARCHY.includes(memLower as UserRole)) {
+    return memLower as UserRole;
+  }
+
+  return "viewer";
+}
+
+/**
+ * Returns true when the user's effective role is "viewer" (read-only).
+ */
+export function isViewerRole(
+  membershipRole?: string | null,
+  systemRole?: string | null,
+  memberships?: Array<{ role?: string | null }>
+): boolean {
+  return resolveEffectiveRole(membershipRole, systemRole, memberships) === "viewer";
+}
+
 export interface Profile {
   id: string;
   email: string;

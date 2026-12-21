@@ -3,11 +3,17 @@ import { useParams, useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import SpecHead from "@/components/forms/spec1";
-import { useEffect, useState, Suspense } from "react";
+import { useCallback, useEffect, useState, Suspense } from "react";
 import Comments from "@/components/comment/comments";
 import Attachments from "@/components/attachment/attachments";
 import Components from "@/components/component/components";
 import StructureImage from "@/components/structure-image/structure-image";
+import InspectionsTab from "@/components/platform/inspections-tab";
+import ChangeHistoryTab from "@/components/asset-history/change-history-tab";
+import {
+  UnsavedChangesDialog,
+  useUnsavedChangesGuard,
+} from "@/components/forms/unsaved-changes-dialog";
 import useSWR from "swr";
 import { fetcher } from "@/utils/utils";
 import { useAtom } from "jotai";
@@ -27,11 +33,13 @@ import {
   Boxes,
   Database,
   Activity,
+  History,
   Save,
   ChevronRight,
   ArrowLeft,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { navigateBackWithFallback } from "@/components/navigation-history-tracker";
 
 export default function DetailPage() {
   const { id } = useParams();
@@ -41,6 +49,33 @@ export default function DetailPage() {
   const [pageId, setPageId] = useAtom(urlId);
   const [pageType, setPageType] = useAtom(urlType);
   const [activeTab, setActiveTab] = useState("spec1");
+  const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
+  const [showUnsavedDialog, setShowUnsavedDialog] = useState(false);
+  const [pendingAction, setPendingAction] = useState<(() => void) | null>(null);
+
+  const requestLeave = useCallback(
+    (action: () => void) => {
+      if (hasUnsavedChanges) {
+        setPendingAction(() => action);
+        setShowUnsavedDialog(true);
+      } else {
+        action();
+      }
+    },
+    [hasUnsavedChanges]
+  );
+
+  useUnsavedChangesGuard(hasUnsavedChanges, (href) => {
+    requestLeave(() => router.push(href));
+  });
+
+  const handleTabChange = (nextTab: string) => {
+    if (nextTab === activeTab) return;
+    requestLeave(() => {
+      setHasUnsavedChanges(false);
+      setActiveTab(nextTab);
+    });
+  };
 
   //avoid calling api when id is new
   const { data, error, isLoading } = useSWR(id === "new" ? null : `/api/${type}/${id}`, fetcher);
@@ -65,20 +100,24 @@ export default function DetailPage() {
   // Handle back navigation intelligently
   const handleBackNavigation = () => {
     const from = searchParams.get("from");
-    const fieldId = data?.data?.pfield;
+    const fieldId = data?.data?.pfield || searchParams.get("field");
 
-    // If we have a 'from' parameter, use it
+    let fallbackUrl = `/dashboard/field/${type}`;
     if (from === "list") {
-      router.push(`/dashboard/field/${type}`);
+      fallbackUrl = fieldId ? `/dashboard/field/${type}?field=${fieldId}` : `/dashboard/field/${type}`;
     } else if (from === "structures" && fieldId) {
-      router.push(`/dashboard/field/structures?field=${fieldId}`);
+      fallbackUrl = `/dashboard/field/structures?field=${fieldId}`;
     } else if (fieldId) {
-      // Default: if we have a field ID, go to structures page
-      router.push(`/dashboard/field/structures?field=${fieldId}`);
-    } else {
-      // Fallback: go to the type list page
-      router.push(`/dashboard/field/${type}`);
+      fallbackUrl = `/dashboard/field/structures?field=${fieldId}`;
     }
+
+    requestLeave(() =>
+      navigateBackWithFallback({
+        router,
+        searchParams,
+        fallbackUrl,
+      })
+    );
   };
 
   if (error)
@@ -118,8 +157,8 @@ export default function DetailPage() {
   return (
     <div className="flex-1 w-full flex flex-col animate-in fade-in duration-700 h-full overflow-hidden">
       <Tabs
-        defaultValue="spec1"
-        onValueChange={setActiveTab}
+        value={activeTab}
+        onValueChange={handleTabChange}
         className="w-full h-full flex flex-col"
       >
         {/* Fixed Top Header Section */}
@@ -193,14 +232,21 @@ export default function DetailPage() {
               </Button>
 
               {activeTab === "spec1" && (
-                <Button
-                  form="asset-form"
-                  type="submit"
-                  className="rounded-xl h-11 px-6 font-bold bg-blue-600 hover:bg-blue-700 text-white shadow-lg shadow-blue-500/20 transition-all gap-2"
-                >
-                  <Save className="h-4 w-4" />
-                  Save Changes
-                </Button>
+                <>
+                  {hasUnsavedChanges && (
+                    <span className="hidden md:inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold bg-amber-500/15 text-amber-600 dark:text-amber-400">
+                      Unsaved changes
+                    </span>
+                  )}
+                  <Button
+                    form="asset-form"
+                    type="submit"
+                    className="rounded-xl h-11 px-6 font-bold bg-blue-600 hover:bg-blue-700 text-white shadow-lg shadow-blue-500/20 transition-all gap-2"
+                  >
+                    <Save className="h-4 w-4" />
+                    Save Changes
+                  </Button>
+                </>
               )}
             </div>
           </div>
@@ -247,6 +293,18 @@ export default function DetailPage() {
               label="Components"
               disabled={isNew}
             />
+            <TabTrigger
+              value="inspections"
+              icon={<Activity className="h-4 w-4" />}
+              label="Inspections"
+              disabled={isNew}
+            />
+            <TabTrigger
+              value="history"
+              icon={<History className="h-4 w-4" />}
+              label="Change History"
+              disabled={isNew}
+            />
           </TabsList>
         </div>
 
@@ -256,9 +314,15 @@ export default function DetailPage() {
             <TabsContent value="spec1" className="focus-visible:outline-none m-0">
               <Suspense fallback={<Loading />}>
                 {type === "platform" ? (
-                  <SpecHead data={isNew ? defaults : data?.data} />
+                  <SpecHead
+                    data={isNew ? defaults : data?.data}
+                    onDirtyChange={setHasUnsavedChanges}
+                  />
                 ) : (
-                  <Spec1Pipeline data={isNew ? pipelineDefaults : data?.data} />
+                  <Spec1Pipeline
+                    data={isNew ? pipelineDefaults : data?.data}
+                    onDirtyChange={setHasUnsavedChanges}
+                  />
                 )}
               </Suspense>
             </TabsContent>
@@ -281,9 +345,29 @@ export default function DetailPage() {
             <TabsContent value="components" className="focus-visible:outline-none m-0">
               <Components />
             </TabsContent>
+            <TabsContent value="inspections" className="focus-visible:outline-none m-0">
+              <InspectionsTab assetType="pipeline" />
+            </TabsContent>
+            <TabsContent value="history" className="focus-visible:outline-none m-0">
+              <ChangeHistoryTab assetType="pipeline" assetId={id as string} />
+            </TabsContent>
           </div>
         </div>
       </Tabs>
+      <UnsavedChangesDialog
+        open={showUnsavedDialog}
+        onStay={() => {
+          setShowUnsavedDialog(false);
+          setPendingAction(null);
+        }}
+        onDiscard={() => {
+          setShowUnsavedDialog(false);
+          setHasUnsavedChanges(false);
+          const action = pendingAction;
+          setPendingAction(null);
+          action?.();
+        }}
+      />
     </div>
   );
 }

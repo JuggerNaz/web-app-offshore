@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@/utils/supabase/server";
+import { rejectViewerWrite } from "@/utils/tenant-auth";
 
 /**
  * POST /api/library/field
@@ -14,6 +15,8 @@ import { createClient } from "@/utils/supabase/server";
  */
 export async function POST(request: NextRequest) {
     try {
+        const denied = await rejectViewerWrite(request);
+        if (denied) return denied;
         const supabase = createClient();
         const body = await request.json();
         const { fieldId, fieldDesc, confirmEnable } = body;

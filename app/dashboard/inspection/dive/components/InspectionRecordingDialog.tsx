@@ -730,11 +730,18 @@ export default function InspectionRecordingDialog({
                     m.activity === 'AT_WORKSITE' || 
                     m.activity === 'Arrived Bottom' || 
                     m.activity === 'Diver at Worksite' || 
-                    m.activity === 'Bell at Working Depth'
+                    m.activity === 'Diver Locked Out' ||
+                    m.activity === 'DIVER_EXITING_BELL' ||
+                    m.activity === 'Diver Left Bell'
                 );
                 const leavingWorksite = movements.find(m => 
                     m.activity === 'LEAVING_WORKSITE' || 
                     m.activity === 'Diver Left Worksite' || 
+                    m.activity === 'Diver Locked In' ||
+                    m.activity === 'DIVER_RETURNING_TO_BELL' ||
+                    m.activity === 'Diver Return Bell' ||
+                    m.activity === 'Bell Left Bottom' ||
+                    m.activity === 'BELL_ASCENDING' ||
                     m.activity === 'Left Bottom'
                 );
 

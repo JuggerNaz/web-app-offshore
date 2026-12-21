@@ -956,6 +956,15 @@
                     "required": true
                 },
                 {
+                    "name": "percentage_bolts_miss_memb",
+                    "label": "Bolts Missing Percentage",
+                    "type": "number",
+                    "unitCategory": "PERCENTAGE",
+                    "readOnly": true,
+                    "group": "Member",
+                    "required": false
+                },
+                {
                     "name": "max_gap_top_member",
                     "label": "Max Gap Top",
                     "type": "number",
@@ -1025,6 +1034,15 @@
                     "type": "number",
                     "group": "Brace",
                     "required": true
+                },
+                {
+                    "name": "percentage_bolts_miss_brace",
+                    "label": "Bolts Missing Percentage",
+                    "type": "number",
+                    "unitCategory": "PERCENTAGE",
+                    "readOnly": true,
+                    "group": "Brace",
+                    "required": false
                 },
                 {
                     "name": "max_gap_top_brace",
@@ -1708,6 +1726,19 @@
                     "type": "number",
                     "unitCategory": "PERCENTAGE",
                     "required": false
+                },
+                {
+                    "name": "platform_face",
+                    "label": "Platform Face",
+                    "type": "combo",
+                    "optionsSource": "platform_faces",
+                    "required": false
+                },
+                {
+                    "$ref": "cp_rdg"
+                },
+                {
+                    "$ref": "cp_rdg_additional"
                 }
             ]
         },
@@ -1719,15 +1750,17 @@
             ],
             "fields": [
                 {
-                    "name": "flooded",
-                    "label": "Flooded",
-                    "type": "boolean",
-                    "required": true
-                },
-                {
-                    "name": "grout",
-                    "label": "Grouted",
-                    "type": "boolean",
+                    "name": "member_status",
+                    "label": "Member Status",
+                    "type": "select",
+                    "options": [
+                        "Flooded",
+                        "Dry",
+                        "Grouted",
+                        "Inconclusive",
+                        "Unable to Take Reading"
+                    ],
+                    "default": "Dry",
                     "required": true
                 }
             ]
@@ -1955,6 +1988,18 @@
                     "type": "number",
                     "unitCategory": "PERCENTAGE",
                     "required": false
+                },
+                {
+                    "$ref": "marine_growth_soft"
+                },
+                {
+                    "$ref": "marine_growth_hard"
+                },
+                {
+                    "$ref": "component_condition"
+                },
+                {
+                    "$ref": "coating_condition"
                 },
                 {
                     "$ref": "cp_rdg_additional"
@@ -2784,6 +2829,12 @@
                     "type": "combo",
                     "optionsSource": "platform_faces",
                     "required": false
+                },
+                {
+                    "$ref": "cp_rdg"
+                },
+                {
+                    "$ref": "cp_rdg_additional"
                 }
             ]
         },

@@ -32,19 +32,16 @@ import {
   ExternalLink,
   ShieldCheck,
   Layers,
-  Info
+  Info,
+  Trash2,
 } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { PlatformSpecsDialog } from "@/components/dialogs/platform-specs-dialog";
 import { CommentDialog } from "@/components/dialogs/comment-dialog";
 
-interface InventoryCheckingProps {
-  jobpackId: string;
-  structureId: string;
-  sowId: string;
-  reportNo: string;
-}
+import { QaqcSectionProps } from "../qaqc-types";
+import { SortableTableHead, SortState, toggleSortState, compareValues } from "../components/SortableTableHead";
 
 // Helper to extract start and end nodes from metadata or id_no string
 const getComponentNodes = (c: any): { sNode: string; fNode: string } => {
@@ -131,7 +128,8 @@ export default function InventoryCheckingSection({
   structureId,
   sowId,
   reportNo,
-}: InventoryCheckingProps) {
+  onCountChange,
+}: QaqcSectionProps) {
   const cleanJobpackId = useMemo(() => String(jobpackId || "").replace(/^(jobpack)-/, "").trim(), [jobpackId]);
   const cleanStructId = useMemo(() => String(structureId || "").replace(/^(platform|pipeline)-/, "").trim(), [structureId]);
   const cleanReportNo = useMemo(() => String(reportNo || "").trim(), [reportNo]);
@@ -157,6 +155,11 @@ export default function InventoryCheckingSection({
   // Filtering & search
   const [searchTerm, setSearchTerm] = useState("");
   const [filterMode, setFilterMode] = useState<"all" | "mismatch" | "matched">("all");
+  const [sortConfig, setSortConfig] = useState<SortState<"name" | "spec" | "registered" | "inspected" | "status"> | null>(null);
+
+  // Archive (Recycle Bin) dialog
+  const [archivingComp, setArchivingComp] = useState<any>(null);
+  const [isArchiving, setIsArchiving] = useState(false);
 
   const supabase = createClient();
 
@@ -1040,9 +1043,9 @@ export default function InventoryCheckingSection({
     });
   }, [platformData, registeredComponents, inspectedQIdMap, inspectedCompIdMap, activeSowItems]);
 
-  // Filtered Categories
+  // Filtered & Sorted Categories
   const filteredCategories = useMemo(() => {
-    return categoryAnalysis.filter((cat) => {
+    const list = categoryAnalysis.filter((cat) => {
       // Search term
       const matchesSearch =
         cat.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
@@ -1057,7 +1060,20 @@ export default function InventoryCheckingSection({
 
       return true;
     });
-  }, [categoryAnalysis, searchTerm, filterMode]);
+
+    if (!sortConfig) return list;
+    return [...list].sort((a, b) => {
+      if (sortConfig.key === "name") return compareValues(a.name, b.name, sortConfig.direction);
+      if (sortConfig.key === "spec") {
+        const sA = a.specCount === "N/A" ? -1 : Number(a.specCount);
+        const sB = b.specCount === "N/A" ? -1 : Number(b.specCount);
+        return compareValues(sA, sB, sortConfig.direction);
+      }
+      if (sortConfig.key === "registered") return compareValues(a.registeredCount, b.registeredCount, sortConfig.direction);
+      if (sortConfig.key === "inspected") return compareValues(a.inspectedCount, b.inspectedCount, sortConfig.direction);
+      return compareValues(a.isSpecMatch ? 1 : 0, b.isSpecMatch ? 1 : 0, sortConfig.direction);
+    });
+  }, [categoryAnalysis, searchTerm, filterMode, sortConfig]);
 
   // Toggle category breakdown accordion
   const toggleCategory = (catId: string) => {
@@ -1112,6 +1128,48 @@ export default function InventoryCheckingSection({
     }
   };
 
+  const handleConfirmArchive = async () => {
+    if (!archivingComp) return;
+    const compId = archivingComp.id ?? archivingComp.comp_id;
+    if (!compId) {
+      toast.error("Component ID not found");
+      return;
+    }
+
+    setIsArchiving(true);
+    try {
+      const res = await fetch(`/api/structure-components/item/${compId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ is_deleted: true }),
+      });
+
+      if (!res.ok) {
+        const errJson = await res.json().catch(() => null);
+        throw new Error(errJson?.error || "Failed to archive component");
+      }
+
+      toast.success(`Moved ${archivingComp.q_id || `ID #${compId}`} to Recycle Bin`);
+      setRegisteredComponents((prev) =>
+        prev.filter((c) => (c.id ?? c.comp_id) !== compId)
+      );
+      setArchivingComp(null);
+    } catch (err: any) {
+      console.error("Archive component error:", err);
+      toast.error(err.message || "Failed to move component to Recycle Bin");
+    } finally {
+      setIsArchiving(false);
+    }
+  };
+
+  const mismatchCount = categoryAnalysis.filter((c) => !c.isSpecMatch).length;
+
+  useEffect(() => {
+    if (!loading) {
+      onCountChange?.("inventory", mismatchCount);
+    }
+  }, [loading, mismatchCount, onCountChange]);
+
   if (loading) {
     return (
       <Card className="border-slate-200 dark:border-slate-800 shadow-sm">
@@ -1122,8 +1180,6 @@ export default function InventoryCheckingSection({
       </Card>
     );
   }
-
-  const mismatchCount = categoryAnalysis.filter((c) => !c.isSpecMatch).length;
 
   return (
     <div className="space-y-6 pb-12">
@@ -1237,7 +1293,9 @@ export default function InventoryCheckingSection({
             </CardDescription>
           </div>
           <Badge variant="secondary" className="font-mono text-xs">
-            {filteredCategories.length} Categories Listed
+            {filteredCategories.length !== categoryAnalysis.length
+              ? `Showing ${filteredCategories.length} of ${categoryAnalysis.length} Categories`
+              : `${categoryAnalysis.length} Categories Listed`}
           </Badge>
         </CardHeader>
 
@@ -1246,22 +1304,44 @@ export default function InventoryCheckingSection({
             <TableHeader className="bg-slate-50 dark:bg-slate-800/60">
               <TableRow>
                 <TableHead className="w-[40px]"></TableHead>
-                <TableHead className="font-bold text-xs">Category & Counting Rule</TableHead>
-                <TableHead className="font-bold text-xs text-center w-[160px]">
-                  1. Spec Inventory Count
-                </TableHead>
-                <TableHead className="font-bold text-xs text-center w-[160px]">
-                  2. Registered Count
-                </TableHead>
-                <TableHead className="font-bold text-xs text-center w-[180px]">
-                  <div className="flex flex-col items-center">
-                    <span>3. Total Inspected</span>
-                    <span className="text-[10px] text-slate-400 font-normal">Unique QIDs (SOW)</span>
-                  </div>
-                </TableHead>
-                <TableHead className="font-bold text-xs text-center w-[190px]">
-                  Validation Status
-                </TableHead>
+                <SortableTableHead
+                  label="Category & Counting Rule"
+                  sortKey="name"
+                  sortConfig={sortConfig}
+                  onSort={(k) => setSortConfig((prev) => toggleSortState(prev, k))}
+                />
+                <SortableTableHead
+                  label="1. Spec Inventory Count"
+                  sortKey="spec"
+                  sortConfig={sortConfig}
+                  onSort={(k) => setSortConfig((prev) => toggleSortState(prev, k))}
+                  align="center"
+                  className="w-[160px]"
+                />
+                <SortableTableHead
+                  label="2. Registered Count"
+                  sortKey="registered"
+                  sortConfig={sortConfig}
+                  onSort={(k) => setSortConfig((prev) => toggleSortState(prev, k))}
+                  align="center"
+                  className="w-[160px]"
+                />
+                <SortableTableHead
+                  label="3. Total Inspected (Unique QIDs)"
+                  sortKey="inspected"
+                  sortConfig={sortConfig}
+                  onSort={(k) => setSortConfig((prev) => toggleSortState(prev, k))}
+                  align="center"
+                  className="w-[180px]"
+                />
+                <SortableTableHead
+                  label="Validation Status"
+                  sortKey="status"
+                  sortConfig={sortConfig}
+                  onSort={(k) => setSortConfig((prev) => toggleSortState(prev, k))}
+                  align="center"
+                  className="w-[190px]"
+                />
                 <TableHead className="font-bold text-xs text-right w-[150px]">
                   Actions
                 </TableHead>
@@ -1484,6 +1564,7 @@ export default function InventoryCheckingSection({
                                         <TableHead className="font-bold py-2">Code</TableHead>
                                         <TableHead className="font-bold py-2">SOW Status</TableHead>
                                         <TableHead className="font-bold py-2">Inspection Types</TableHead>
+                                        <TableHead className="font-bold py-2 text-right">Action</TableHead>
                                       </TableRow>
                                     </TableHeader>
                                     <TableBody className="text-xs">
@@ -1554,6 +1635,18 @@ export default function InventoryCheckingSection({
                                               ) : (
                                                 <span className="text-slate-400 text-[11px] italic">—</span>
                                               )}
+                                            </TableCell>
+                                            <TableCell className="py-2 text-right">
+                                              <Button
+                                                variant="ghost"
+                                                size="sm"
+                                                onClick={() => setArchivingComp(comp)}
+                                                title="Delete / Move to Recycle Bin (Archive)"
+                                                className="h-7 px-2 text-[11px] font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 gap-1"
+                                              >
+                                                <Trash2 className="h-3.5 w-3.5" />
+                                                <span>Archive</span>
+                                              </Button>
                                             </TableCell>
                                           </TableRow>
                                         );
@@ -1702,6 +1795,55 @@ export default function InventoryCheckingSection({
             >
               {isSavingCount ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}
               <span>Save to Platform Spec</span>
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* 7. Archive / Recycle Bin Confirmation Dialog */}
+      <Dialog open={!!archivingComp} onOpenChange={(open) => !open && setArchivingComp(null)}>
+        <DialogContent className="sm:max-w-[420px] rounded-2xl">
+          <DialogHeader>
+            <DialogTitle className="text-lg font-bold flex items-center gap-2 text-rose-600 dark:text-rose-400">
+              <Trash2 className="h-4 w-4" />
+              <span>Move Component to Recycle Bin?</span>
+            </DialogTitle>
+            <DialogDescription className="text-xs">
+              This will archive <span className="font-mono font-bold text-slate-900 dark:text-slate-100">{archivingComp?.q_id || `ID #${archivingComp?.id}`}</span> to the Recycle Bin and immediately reduce the registered inventory count.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-1 text-xs">
+            <div className="flex justify-between">
+              <span className="text-slate-500">Q-ID / Tag:</span>
+              <span className="font-mono font-bold">{archivingComp?.q_id || "—"}</span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-slate-500">ID No:</span>
+              <span className="font-mono">{archivingComp?.id_no || "—"}</span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-slate-500">Code:</span>
+              <span className="font-mono font-bold">{archivingComp?.code || "—"}</span>
+            </div>
+          </div>
+
+          <DialogFooter className="gap-2 sm:gap-0">
+            <Button
+              variant="outline"
+              onClick={() => setArchivingComp(null)}
+              disabled={isArchiving}
+              className="rounded-xl text-xs font-bold"
+            >
+              Cancel
+            </Button>
+            <Button
+              onClick={handleConfirmArchive}
+              disabled={isArchiving}
+              className="rounded-xl text-xs font-bold bg-rose-600 hover:bg-rose-700 text-white gap-1.5"
+            >
+              {isArchiving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}
+              <span>Move to Recycle Bin</span>
             </Button>
           </DialogFooter>
         </DialogContent>

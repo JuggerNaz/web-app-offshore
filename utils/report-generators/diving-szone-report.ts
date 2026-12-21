@@ -27,7 +27,7 @@ interface ReportConfig {
 
 /**
  * Diving Splash Zone Inspection Summary Report (Landscape)
- * Columns: No. | QID | CP Reading (-mV) | Wall Thickness 3, 6, 9, 12 | Nominal Thk | Dive No. | Findings
+ * Columns: No. | QID | CP Reading (-mV) | Wall Thickness 3, 6, 9, 12 | Nominal Thk | Dive No. | Coating Cov. (%) | Component Condition | Coating Condition | Marine Growth (Hard, Soft) | Findings
  */
 export const generateDivingSZONEReport = async (
     records: any[],
@@ -141,6 +141,29 @@ export const generateDivingSZONEReport = async (
                 r.insp_dive_jobs?.dive_no || r.insp_dive_jobs?.job_no || r.insp_dive_jobs?.name ||
                 r.dive_job_id || "—";
 
+            const covRaw = d.coating_coverage_percent;
+            const coatingCovDisplay = covRaw !== undefined && covRaw !== null && String(covRaw).trim() !== ""
+                ? (String(covRaw).includes("%") ? String(covRaw).trim() : `${covRaw}%`)
+                : "—";
+
+            const compCondDisplay = d.component_condition !== undefined && d.component_condition !== null && String(d.component_condition).trim() !== ""
+                ? String(d.component_condition).trim()
+                : "—";
+
+            const coatCondDisplay = d.coating_condition !== undefined && d.coating_condition !== null && String(d.coating_condition).trim() !== ""
+                ? String(d.coating_condition).trim()
+                : "—";
+
+            const mgHardRaw = d.marine_growth_hard ?? d.hard_mg;
+            const mgHardDisplay = mgHardRaw !== undefined && mgHardRaw !== null && String(mgHardRaw).trim() !== ""
+                ? String(mgHardRaw).trim()
+                : "—";
+
+            const mgSoftRaw = d.marine_growth_soft ?? d.soft_mg;
+            const mgSoftDisplay = mgSoftRaw !== undefined && mgSoftRaw !== null && String(mgSoftRaw).trim() !== ""
+                ? String(mgSoftRaw).trim()
+                : "—";
+
             const baseFinding = r.description?.trim() || "";
             const findingDisplay = formatReportFindingText(r, baseFinding);
 
@@ -154,6 +177,11 @@ export const generateDivingSZONEReport = async (
                 String(ut12),
                 String(nt),
                 String(diveNo),
+                coatingCovDisplay,
+                compCondDisplay,
+                coatCondDisplay,
+                mgHardDisplay,
+                mgSoftDisplay,
                 findingDisplay,
             ];
         };
@@ -173,6 +201,10 @@ export const generateDivingSZONEReport = async (
                     { content: "Wall Thickness (mm) (o'clock)", colSpan: 4, styles: {halign: "center", valign: "middle", lineWidth: 0.1, lineColor: colors.border} },
                     { content: "Nominal\nThk (mm)", rowSpan: 2, styles: {halign: "center", valign: "middle", lineWidth: 0.1, lineColor: colors.border} },
                     { content: "Dive No.", rowSpan: 2, styles: {halign: "center", valign: "middle", lineWidth: 0.1, lineColor: colors.border} },
+                    { content: "Coating\nCov. (%)", rowSpan: 2, styles: {halign: "center", valign: "middle", lineWidth: 0.1, lineColor: colors.border} },
+                    { content: "Component\nCondition", rowSpan: 2, styles: {halign: "center", valign: "middle", lineWidth: 0.1, lineColor: colors.border} },
+                    { content: "Coating\nCondition", rowSpan: 2, styles: {halign: "center", valign: "middle", lineWidth: 0.1, lineColor: colors.border} },
+                    { content: "Marine Growth", colSpan: 2, styles: {halign: "center", valign: "middle", lineWidth: 0.1, lineColor: colors.border} },
                     { content: "Findings", rowSpan: 2, styles: {halign: "center", valign: "middle", lineWidth: 0.1, lineColor: colors.border} },
                 ],
                 [
@@ -180,6 +212,8 @@ export const generateDivingSZONEReport = async (
                     { content: "6", styles: {halign: "center", lineWidth: 0.1, lineColor: colors.border} },
                     { content: "9", styles: {halign: "center", lineWidth: 0.1, lineColor: colors.border} },
                     { content: "12", styles: {halign: "center", lineWidth: 0.1, lineColor: colors.border} },
+                    { content: "Hard", styles: {halign: "center", lineWidth: 0.1, lineColor: colors.border} },
+                    { content: "Soft", styles: {halign: "center", lineWidth: 0.1, lineColor: colors.border} },
                 ]
             ],
             body: sorted.map(buildRow),
@@ -196,16 +230,21 @@ export const generateDivingSZONEReport = async (
                 lineColor: colors.border,
                 overflow: "linebreak", lineWidth: 0.1,},
             columnStyles: {
-                0: { cellWidth: 10, halign: "center" },
-                1: { cellWidth: 28 },
-                2: { cellWidth: 20, halign: "center" },
-                3: { cellWidth: 15, halign: "center" },
-                4: { cellWidth: 15, halign: "center" },
-                5: { cellWidth: 15, halign: "center" },
-                6: { cellWidth: 15, halign: "center" },
-                7: { cellWidth: 20, halign: "center" },
-                8: { cellWidth: 20, halign: "center" },
-                9: { cellWidth: "auto" },
+                0: { cellWidth: 9, halign: "center" },
+                1: { cellWidth: 23 },
+                2: { cellWidth: 17, halign: "center" },
+                3: { cellWidth: 12, halign: "center" },
+                4: { cellWidth: 12, halign: "center" },
+                5: { cellWidth: 12, halign: "center" },
+                6: { cellWidth: 12, halign: "center" },
+                7: { cellWidth: 16, halign: "center" },
+                8: { cellWidth: 15, halign: "center" },
+                9: { cellWidth: 16, halign: "center" },
+                10: { cellWidth: 20, halign: "center" },
+                11: { cellWidth: 20, halign: "center" },
+                12: { cellWidth: 14, halign: "center" },
+                13: { cellWidth: 14, halign: "center" },
+                14: { cellWidth: "auto" },
             },
             didParseCell: (data) => {
                 if (data.section !== "body") return;

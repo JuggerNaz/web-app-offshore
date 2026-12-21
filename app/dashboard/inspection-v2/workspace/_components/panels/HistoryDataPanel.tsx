@@ -212,14 +212,23 @@ export function HistoryDataPanel({
                       </span>
                     </div>
 
-                    <span className={cn(
-                      "px-2 py-0.5 rounded text-[8.5px] font-black uppercase tracking-wider border shrink-0",
-                      isAnomaly ? "bg-rose-500/20 text-rose-300 border-rose-500/40" :
-                      r.status === "COMPLETED" ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/40" :
-                      "bg-amber-500/20 text-amber-300 border-amber-500/40"
-                    )}>
-                      {isAnomaly ? "Anomaly" : r.status === "COMPLETED" ? "Completed" : "Incomplete"}
-                    </span>
+                    <div className="flex items-center gap-1 shrink-0">
+                      {isAnomaly && (
+                        <span className="px-2 py-0.5 rounded text-[8.5px] font-black uppercase tracking-wider border bg-rose-500/20 text-rose-300 border-rose-500/40">
+                          Anomaly
+                        </span>
+                      )}
+                      {r.status !== "COMPLETED" && (
+                        <span className="px-2 py-0.5 rounded text-[8.5px] font-black uppercase tracking-wider border bg-amber-500/20 text-amber-300 border-amber-500/40">
+                          Incomplete
+                        </span>
+                      )}
+                      {!isAnomaly && r.status === "COMPLETED" && (
+                        <span className="px-2 py-0.5 rounded text-[8.5px] font-black uppercase tracking-wider border bg-emerald-500/20 text-emerald-300 border-emerald-500/40">
+                          Completed
+                        </span>
+                      )}
+                    </div>
                   </div>
 
                   {/* TASK NAME & METHOD */}

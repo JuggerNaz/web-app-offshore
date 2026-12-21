@@ -6,8 +6,11 @@ import {
     Plus, 
     Search, 
     Trash2, 
-    X 
+    X,
+    AlertTriangle,
 } from "lucide-react";
+import { toast } from "sonner";
+import { isReplacedAnodeDepletionInvalid } from "@/utils/qaqc-required-fields";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -171,7 +174,7 @@ const InspectionField = ({
             options = Array.from(new Set([...options, ...MARINE_GROWTH_LIST]));
         } else if (isCoating) {
             options = Array.from(new Set([...options, ...COATING_CONDITION_LIST]));
-        } else if (isCompCondition) {
+        } else if (isCompCondition && options.length === 0) {
             options = Array.from(new Set([...options, ...COMPONENT_CONDITION_LIST]));
         } else if (isDebris) {
             options = Array.from(new Set([...options, ...DEBRIS_LIST]));
@@ -206,7 +209,11 @@ const InspectionField = ({
                                 placeholder={`Select or enter ${p.label || p.name}`}
                                 className={`h-8 text-sm bg-white dark:bg-slate-900 pr-16 ${type === 'secondary' ? 'border-amber-200 dark:border-amber-900/50' : 'border-slate-200 dark:border-slate-800'} dark:text-slate-200`}
                                 value={currentValue}
-                                onChange={(e) => !readOnly && handler(p.name || p.label, e.target.value)}
+                                onChange={(e) => {
+                                    if (readOnly) return;
+                                    const val = e.target.value;
+                                    handler(p.name || p.label, val);
+                                }}
                                 onBlur={(e) => {
                                     if (readOnly) return;
                                     let val = e.target.value;
@@ -300,6 +307,9 @@ const InspectionField = ({
                                                 key={opt}
                                                 className="w-full text-left px-2 py-1.5 text-xs hover:bg-slate-50 dark:hover:bg-slate-800 rounded transition-colors font-medium flex items-center justify-between group dark:text-slate-300"
                                                 onClick={() => {
+                                                    if (isAnodeDep && isReplacedAnodeDepletionInvalid(opt, dynamicProps)) {
+                                                        toast.warning("Replaced Anode Alert: A newly replaced anode should not have depletion of 50% or above (typically 0 - 25%). Please verify.");
+                                                    }
                                                     handler(p.name || p.label, opt);
                                                     if (type === 'primary') {
                                                         setDebouncedProps((prev: any) => ({ ...prev, [p.name || p.label]: opt }));
@@ -345,6 +355,14 @@ const InspectionField = ({
                         </div>
                     </PopoverContent>
                 </Popover>
+                {isAnodeDep && isReplacedAnodeDepletionInvalid(currentValue, dynamicProps) && (
+                    <div className="mt-1.5 flex items-start gap-1.5 rounded-lg border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 px-2.5 py-1.5 text-[11px] text-amber-800 dark:text-amber-300 font-medium">
+                        <AlertTriangle className="h-3.5 w-3.5 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+                        <span>
+                            <strong>Replaced Anode Logic Alert:</strong> This anode is marked as Replaced (new anode). Depletion after replacement should not be 50% or above — please verify (typically 0 - 25%).
+                        </span>
+                    </div>
+                )}
             </div>
         );
     }

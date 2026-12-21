@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import JSZip from "jszip";
 import zlib from "zlib";
 import { EXECUTIVE_SUMMARY_TOC } from "@/app/dashboard/reports/executive-summary/constants";
+import { rejectViewerWrite } from "@/utils/tenant-auth";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // TYPES
@@ -798,6 +799,8 @@ function segmentStrictlyByHeadings(blocks: ExtractedBlock[]): {
 // ─────────────────────────────────────────────────────────────────────────────
 export async function POST(request: NextRequest) {
     try {
+        const denied = await rejectViewerWrite(request);
+        if (denied) return denied;
         const formData = await request.formData();
         const file = formData.get("file") as File | null;
 

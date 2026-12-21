@@ -9,6 +9,12 @@ export interface RiserClampOptions {
     isSelected?: boolean;
     isHovered?: boolean;
     rodLength?: number;
+    /**
+     * Optional back-clamp target in the clamp group's local frame (local Y = riser axis, local +Z = outward).
+     * When given, the back clamp is centred on `center`, its bore follows `axis`, and the rod connects
+     * the front clamp to it. Otherwise the legacy horizontal back clamp is built.
+     */
+    backClamp?: { center: [number, number, number]; axis: [number, number, number]; radius: number };
 }
 
 export class RiserClamp extends THREE.Group {
@@ -45,7 +51,7 @@ export class RiserClamp extends THREE.Group {
         });
 
         // Helper function to create a single clamp assembly
-        const createClampAssembly = () => {
+        const createClampAssembly = (outerRadius: number) => {
             const clampGroup = new THREE.Group();
 
             // 1. Central Sleeve (Full cylinder)
@@ -108,30 +114,58 @@ export class RiserClamp extends THREE.Group {
         };
 
         // A. Front Clamp (Vertical)
-        const frontClamp = createClampAssembly();
+        const frontClamp = createClampAssembly(outerRadius);
         this.add(frontClamp);
 
-        // B. Connecting Tube (Matching clamp body material & yellow color, bigger radius)
         const rodRadius = 0.085;
+        const target = options.backClamp;
+
+        if (target) {
+            // ---- Back clamp wraps the real member behind the riser ----
+            const centre = new THREE.Vector3(...target.center);
+            const axis = new THREE.Vector3(...target.axis);
+            const backRadius = Math.max(target.radius, 0.03);
+            const dist = centre.length();
+
+            if (axis.lengthSq() > 1e-9 && dist > 1e-6) {
+                axis.normalize();
+                const u = centre.clone().divideScalar(dist); // front clamp -> back clamp direction
+
+                // Basis: Y' = member axis (bore), Z' = outward (bolt direction) made perpendicular to the bore
+                let zAxis = new THREE.Vector3(0, 0, 1).sub(axis.clone().multiplyScalar(axis.z));
+                if (zAxis.lengthSq() < 0.04) {
+                    zAxis = u.clone().negate().sub(axis.clone().multiplyScalar(-u.dot(axis)));
+                }
+                zAxis.normalize();
+                const xAxis = new THREE.Vector3().crossVectors(axis, zAxis).normalize();
+
+                const backClamp = createClampAssembly(backRadius + 0.06);
+                backClamp.position.copy(centre);
+                backClamp.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(xAxis, axis, zAxis));
+                this.add(backClamp);
+
+                // Rod: from front clamp surface to back clamp surface along the line between the centres
+                const rodLen = Math.max(dist - outerRadius - (backRadius + 0.06), 0.02);
+                const rodGeom = new THREE.CylinderGeometry(rodRadius, rodRadius, rodLen, 32);
+                const rodMesh = new THREE.Mesh(rodGeom, bodyMaterial);
+                rodMesh.position.copy(u.clone().multiplyScalar(outerRadius + rodLen / 2));
+                rodMesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), u);
+                this.add(rodMesh);
+                return;
+            }
+        }
+
+        // ---- Legacy fallback: horizontal back clamp at a fixed distance ----
         const rodGeom = new THREE.CylinderGeometry(rodRadius, rodRadius, rodLength, 32);
         rodGeom.rotateX(Math.PI / 2); // Align with Z axis
-        
         const rodMesh = new THREE.Mesh(rodGeom, bodyMaterial);
-        // The rod starts at the back surface of the front clamp (z = -outerRadius)
-        // and extends by rodLength towards negative Z.
-        const rodCenterZ = -(outerRadius + rodLength / 2);
-        rodMesh.position.set(0, 0, rodCenterZ);
+        rodMesh.position.set(0, 0, -(outerRadius + rodLength / 2));
         this.add(rodMesh);
 
-        // C. Back Clamp (Horizontal)
-        const backClamp = createClampAssembly();
-        // The back clamp is at the end of the rod.
-        const backClampCenterZ = -(outerRadius + rodLength + outerRadius);
-        backClamp.position.set(0, 0, backClampCenterZ);
-        
-        // Rotate back clamp 90 degrees around Z axis so it clamps a horizontal member (along X axis)
+        const backClamp = createClampAssembly(outerRadius);
+        backClamp.position.set(0, 0, -(outerRadius + rodLength + outerRadius));
+        // Rotate 90 degrees around Z so it clamps a horizontal member (along X axis)
         backClamp.rotation.z = Math.PI / 2;
-
         this.add(backClamp);
     }
 }

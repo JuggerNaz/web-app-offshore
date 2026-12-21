@@ -1,741 +1,1281 @@
 "use client";
-import { useState, useMemo, useEffect } from "react";
+
+import { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
+import useSWR from "swr";
+import { addDays, format, startOfToday } from "date-fns";
+import { toast } from "sonner";
+import {
+  Activity,
+  Anchor,
+  BookOpen,
+  Calendar as CalendarIcon,
+  Check,
+  ChevronLeft,
+  FileText,
+  Layers,
+  Lock,
+  Package,
+  Plus,
+  Repeat,
+  Search,
+  ShieldCheck,
+  Sparkles,
+  Trash2,
+  Waves,
+  X,
+  Zap,
+} from "lucide-react";
+
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
-import { Checkbox } from "@/components/ui/checkbox";
-import {
-    Select,
-    SelectContent,
-    SelectItem,
-    SelectTrigger,
-    SelectValue,
-} from "@/components/ui/select";
+import { Badge } from "@/components/ui/badge";
 import { Calendar } from "@/components/ui/calendar";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { format } from "date-fns";
-import {
-    CalendarIcon,
-    Calendar as CalendarIconLucide,
-    Package,
-    Target,
-    Layers2,
-    Activity,
-    Plus,
-    Trash2,
-    Search,
-    Navigation,
-    ShieldCheck,
-    Zap,
-    Waves,
-    FileText,
-    ChevronLeft,
-    ChevronDown
-} from "lucide-react";
-import { cn } from "@/lib/utils";
-import { toast } from "sonner";
-import { Separator } from "@/components/ui/separator";
-import { useSearchParams, useRouter } from "next/navigation";
-import Link from "next/link";
-
-import useSWR from "swr";
-import { fetcher } from "@/utils/utils";
+import { DeleteConfirmDialog } from "@/components/dialogs/delete-confirm-dialog";
+import { TaskGroupLibraryDialog } from "@/components/planning/task-group-library-dialog";
+import { ScrollSentinel } from "@/components/data-table/scroll-sentinel";
 import { useInfiniteList } from "@/hooks/use-infinite-list";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
-import { ScrollSentinel } from "@/components/data-table/scroll-sentinel";
-
-// Define types for the structure data
-interface Structure {
-    title: string;
-    fieldName: string;
-    structureType: string;
-}
-
-// Define type for the server response
-interface PlanningRecord {
-    id: number;
-    name: string;
-    metadata: any;
-}
-
-// Define the planning data type
-interface PlanningData {
-    name: string;
-    action: string;
-    type: string;
-    scope: {
-        topside: boolean;
-        subsea: boolean;
-    };
-    inspectionProgram: string;
-    frequency: number;
-    inspectionDate: Date;
-    selectedStructures: Structure[];
-    inspectionMode: "ROV" | "DIVING";
-}
+import {
+  FREQUENCY_PRESETS,
+  InspectionMode,
+  PlanLinkedJobpack,
+  PlanStatus,
+  PlanTaskType,
+  PlannedStructure,
+  PlannedTask,
+  TaskGroupRecord,
+  computeNextCycleDate,
+  formatFrequencyDays,
+  isDivingTask,
+  isFuturePlanDate,
+  isInspectionTaskActive,
+  isInspectionTaskForStructureType,
+  isInspectionTaskInScope,
+  isRovTask,
+  parsePlanDate,
+} from "@/utils/planning-types";
+import { fetcher } from "@/utils/utils";
+import { cn } from "@/lib/utils";
 
 export default function PlanningFormPage() {
-    const searchParams = useSearchParams();
-    const router = useRouter();
-    const planIdParam = searchParams.get("id");
-    const [planId, setPlanId] = useState<number | null>(planIdParam ? parseInt(planIdParam) : null);
+  const searchParams = useSearchParams();
+  const router = useRouter();
+  const planIdParam = searchParams.get("id");
+  const [planId, setPlanId] = useState<number | null>(
+    planIdParam ? parseInt(planIdParam, 10) : null
+  );
 
-    const [searchQuery, setSearchQuery] = useState("");
-    const [isSaving, setIsSaving] = useState(false);
+  // Core plan fields
+  const [name, setName] = useState("");
+  const [description, setDescription] = useState("");
+  const [status, setStatus] = useState<PlanStatus>("DRAFT");
+  const [linkedJobpack, setLinkedJobpack] = useState<PlanLinkedJobpack | null>(null);
+  const [tasktype, setTasktype] = useState<PlanTaskType>("STRUCTURE");
+  const [compTypesByStruct, setCompTypesByStruct] = useState<Record<string, string[]>>({});
+  const [inspectionMode, setInspectionMode] = useState<InspectionMode>("ROV");
+  const [scope, setScope] = useState({ topside: false, subsea: true });
+  const [frequency, setFrequency] = useState<number>(365);
+  const [inspectionDate, setInspectionDate] = useState<Date>(() =>
+    addDays(startOfToday(), 30)
+  );
+  const [selectedStructures, setSelectedStructures] = useState<PlannedStructure[]>([]);
+  const [selectedTasks, setSelectedTasks] = useState<PlannedTask[]>([]);
+  const [taskGroupIds, setTaskGroupIds] = useState<number[]>([]);
+  const [taskGroupNames, setTaskGroupNames] = useState<string[]>([]);
 
-    const [planningData, setPlanningData] = useState<PlanningData>({
-        name: "",
-        action: "createNew",
-        type: "structure",
-        scope: {
-            topside: false,
-            subsea: false,
+  // UI states
+  const [structureSearch, setStructureSearch] = useState("");
+  const [structureTypeFilter, setStructureTypeFilter] = useState<
+    "ALL" | "PLATFORM" | "PIPELINE"
+  >("ALL");
+  const [taskSearch, setTaskSearch] = useState("");
+  const [taskTab, setTaskTab] = useState<"ALL" | "ROV" | "DIVING">("ROV");
+  const [taskStructureFilter, setTaskStructureFilter] = useState<
+    "AUTO" | "ALL" | "PLATFORM" | "PIPELINE"
+  >("AUTO");
+  const [libraryOpen, setLibraryOpen] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
+
+  const isLocked = status === "ACTIVE" || Boolean(linkedJobpack?.id);
+
+  // Fetch existing plan if editing
+  const { data: existingRes } = useSWR(
+    planId ? `/api/inspection-planning?id=${planId}` : null,
+    fetcher
+  );
+
+  useEffect(() => {
+    const plan = existingRes?.data;
+    if (!plan) return;
+    const meta = plan.metadata || {};
+    setName(plan.name || "");
+    setDescription(meta.description || "");
+    setStatus(
+      meta.status === "ACTIVE" || meta.linkedJobpack?.id
+        ? "ACTIVE"
+        : meta.status === "DRAFT"
+        ? "DRAFT"
+        : "PENDING"
+    );
+    setLinkedJobpack(meta.linkedJobpack || null);
+    setTasktype(meta.tasktype === "COMPONENT" ? "COMPONENT" : "STRUCTURE");
+    setCompTypesByStruct(meta.compTypes && typeof meta.compTypes === "object" ? meta.compTypes : {});
+    const loadedMode: InspectionMode = meta.inspectionMode || "ROV";
+    setInspectionMode(loadedMode);
+    setTaskTab(loadedMode === "BOTH" ? "ALL" : loadedMode);
+    setScope({
+      topside: Boolean(meta.scope?.topside),
+      subsea: meta.scope?.subsea !== false,
+    });
+    setFrequency(Number(meta.frequency) || 365);
+    const parsedDate = parsePlanDate(meta.inspectionDate);
+    if (parsedDate) setInspectionDate(parsedDate);
+    setSelectedStructures(meta.selectedStructures || []);
+    setSelectedTasks(meta.tasks || []);
+    setTaskGroupIds(meta.taskGroupIds || []);
+    setTaskGroupNames(meta.taskGroupNames || []);
+  }, [existingRes]);
+
+  // Fetch Task Groups & Inspection Types
+  const { data: groupsRes, mutate: mutateGroups } = useSWR(
+    "/api/inspection-planning?recordType=TASK_GROUP&pageSize=200",
+    fetcher
+  );
+  const taskGroups: TaskGroupRecord[] = useMemo(
+    () => groupsRes?.data || [],
+    [groupsRes]
+  );
+
+  const { data: inspTypesRes, isLoading: typesLoading } = useSWR(
+    "/api/inspection-type?pageSize=1000&active_only=true",
+    fetcher
+  );
+  const { data: compTypesLib } = useSWR(
+    tasktype === "COMPONENT" ? "/api/components" : null,
+    fetcher
+  );
+  const allInspectionTypes: any[] = useMemo(
+    () => inspTypesRes?.data || [],
+    [inspTypesRes]
+  );
+
+  // Fleet Inventory (Platforms & Pipelines)
+  const debouncedStructSearch = useDebouncedValue(structureSearch, 300);
+  const {
+    items: platformRows,
+    isLoading: platLoading,
+    hasNextPage: platHasNextPage,
+    isFetchingNextPage: platFetchingNextPage,
+    fetchNextPage: fetchNextPlatforms,
+  } = useInfiniteList<any>({
+    queryKey: ["planning-form", "platforms", debouncedStructSearch],
+    getPageUrl: (page) =>
+      `/api/platform?page=${page}&pageSize=50${
+        debouncedStructSearch ? `&q=${encodeURIComponent(debouncedStructSearch)}` : ""
+      }`,
+  });
+
+  const {
+    items: pipelineRows,
+    isLoading: pipeLoading,
+    hasNextPage: pipeHasNextPage,
+    isFetchingNextPage: pipeFetchingNextPage,
+    fetchNextPage: fetchNextPipelines,
+  } = useInfiniteList<any>({
+    queryKey: ["planning-form", "pipelines", debouncedStructSearch],
+    getPageUrl: (page) =>
+      `/api/pipeline?page=${page}&pageSize=50${
+        debouncedStructSearch ? `&q=${encodeURIComponent(debouncedStructSearch)}` : ""
+      }`,
+  });
+
+  const availableStructures: PlannedStructure[] = useMemo(() => {
+    const plats: PlannedStructure[] =
+      structureTypeFilter === "PIPELINE"
+        ? []
+        : platformRows.map((p: any) => ({
+            id: p.plat_id,
+            title: p.title,
+            fieldName: p.pfield,
+            structureType: "PLATFORM",
+          }));
+    const pipes: PlannedStructure[] =
+      structureTypeFilter === "PLATFORM"
+        ? []
+        : pipelineRows.map((p: any) => ({
+            id: p.pipe_id,
+            title: p.title,
+            fieldName: p.pfield,
+            structureType: "PIPELINE",
+          }));
+    return [...plats, ...pipes];
+  }, [platformRows, pipelineRows, structureTypeFilter]);
+
+  const effectiveTaskStructureType = useMemo<"ALL" | "PLATFORM" | "PIPELINE">(() => {
+    if (taskStructureFilter !== "AUTO") return taskStructureFilter;
+    const hasPlat = selectedStructures.some((s) => s.structureType === "PLATFORM");
+    const hasPipe = selectedStructures.some((s) => s.structureType === "PIPELINE");
+    if (hasPlat && !hasPipe) return "PLATFORM";
+    if (hasPipe && !hasPlat) return "PIPELINE";
+    return "ALL";
+  }, [taskStructureFilter, selectedStructures]);
+
+  const filteredInspectionTypes = useMemo(() => {
+    const q = taskSearch.trim().toLowerCase();
+    return allInspectionTypes.filter((insp) => {
+      if (!isInspectionTaskActive(insp)) return false;
+      if (!isInspectionTaskInScope(insp, scope.topside, scope.subsea)) return false;
+      if (!isInspectionTaskForStructureType(insp, effectiveTaskStructureType)) return false;
+      const isRov = isRovTask(insp);
+      const isDiv = isDivingTask(insp);
+      if (!isRov && !isDiv) return false;
+      if (taskTab === "ROV" && !isRov) return false;
+      if (taskTab === "DIVING" && !isDiv) return false;
+      if (!q) return true;
+      return (
+        String(insp.code || "").toLowerCase().includes(q) ||
+        String(insp.name || "").toLowerCase().includes(q) ||
+        String(insp.sname || "").toLowerCase().includes(q)
+      );
+    });
+  }, [allInspectionTypes, taskSearch, taskTab, scope.topside, scope.subsea, effectiveTaskStructureType]);
+
+  // Structure actions
+  const addStructure = (s: PlannedStructure) => {
+    if (isLocked) return;
+    if (selectedStructures.some((x) => x.title === s.title)) {
+      toast.info(`${s.title} is already in this plan`);
+      return;
+    }
+    setSelectedStructures((prev) => [...prev, s]);
+  };
+
+  const removeStructure = (title: string) => {
+    if (isLocked) return;
+    const removed = selectedStructures.find((s) => s.title === title);
+    setSelectedStructures((prev) => prev.filter((s) => s.title !== title));
+    if (removed) {
+      const key = `${removed.structureType}-${removed.id || removed.title}`;
+      setCompTypesByStruct((prev) => {
+        const next = { ...prev };
+        delete next[key];
+        return next;
+      });
+    }
+  };
+
+  const toggleCompType = (structKey: string, compId: string) => {
+    if (isLocked) return;
+    setCompTypesByStruct((prev) => {
+      const current = prev[structKey] || [];
+      const exists = current.includes(compId);
+      return {
+        ...prev,
+        [structKey]: exists
+          ? current.filter((id) => id !== compId)
+          : [...current, compId],
+      };
+    });
+  };
+
+  // Task actions
+  const toggleTask = (insp: any) => {
+    if (isLocked) return;
+    const exists = selectedTasks.some((t) => t.code === insp.code);
+    if (exists) {
+      setSelectedTasks((prev) => prev.filter((t) => t.code !== insp.code));
+    } else {
+      const taskMode: InspectionMode =
+        isRovTask(insp) && isDivingTask(insp)
+          ? "BOTH"
+          : isRovTask(insp)
+          ? "ROV"
+          : "DIVING";
+      setSelectedTasks((prev) => [
+        ...prev,
+        {
+          id: insp.id,
+          code: insp.code,
+          name: insp.name,
+          sname: insp.sname,
+          mode: taskMode,
         },
-        inspectionProgram: "INSPN2003",
-        frequency: 365,
-        inspectionDate: new Date(),
-        selectedStructures: [],
-        inspectionMode: "ROV",
-    });
+      ]);
+    }
+  };
 
-    // Fetch data if editing
-    const { data: existingPlan, isLoading: isPlanLoading } = useSWR(
-        planId ? `/api/inspection-planning?id=${planId}` : null,
-        fetcher
+  const removeTask = (code: string) => {
+    if (isLocked) return;
+    setSelectedTasks((prev) => prev.filter((t) => t.code !== code));
+  };
+
+  const applyTaskGroup = (group: TaskGroupRecord) => {
+    if (isLocked) return;
+    const groupTasks = group.metadata?.tasks || [];
+    setSelectedTasks((prev) => {
+      const merged = [...prev];
+      for (const t of groupTasks) {
+        if (!merged.some((x) => x.code === t.code)) {
+          merged.push(t);
+        }
+      }
+      return merged;
+    });
+    setTaskGroupIds((prev) => (prev.includes(group.id) ? prev : [...prev, group.id]));
+    setTaskGroupNames((prev) =>
+      prev.includes(group.name) ? prev : [...prev, group.name]
     );
+    if (group.metadata?.inspectionMode) {
+      setInspectionMode(group.metadata.inspectionMode);
+    }
+    if (group.metadata?.scope) {
+      setScope((prev) => ({
+        topside: prev.topside || Boolean(group.metadata.scope.topside),
+        subsea: prev.subsea || Boolean(group.metadata.scope.subsea),
+      }));
+    }
+    toast.success(`Applied "${group.name}" (${groupTasks.length} tasks)`);
+  };
 
-    useEffect(() => {
-        if (existingPlan?.data) {
-            const plan = Array.isArray(existingPlan.data) ? existingPlan.data[0] : existingPlan.data;
-            if (plan && plan.metadata) {
-                setPlanningData({
-                    ...plan.metadata,
-                    name: plan.name,
-                    inspectionDate: new Date(plan.metadata.inspectionDate)
-                });
-            }
-        }
-    }, [existingPlan]);
+  const handleSave = async (targetStatus: "DRAFT" | "PENDING") => {
+    if (isLocked) {
+      toast.error("This plan is active in a Jobpack and cannot be edited");
+      return;
+    }
+    if (!name.trim()) {
+      toast.error("Please provide a plan name");
+      return;
+    }
+    if (!frequency || frequency < 1) {
+      toast.error("Cycle frequency must be at least 1 day");
+      return;
+    }
+    const isoDate = format(inspectionDate, "yyyy-MM-dd");
 
-    const { data: programData, isLoading: progLoading } = useSWR("/api/inspection-program", fetcher);
-
-    // Scroll-to-load fleet lists; the title search runs server-side (?q=).
-    const debouncedSearch = useDebouncedValue(searchQuery, 300);
-    const {
-        items: platformRows,
-        isLoading: platLoading,
-        hasNextPage: platHasNextPage,
-        isFetchingNextPage: platFetchingNextPage,
-        fetchNextPage: fetchNextPlatforms,
-    } = useInfiniteList<any>({
-        queryKey: ["planning", "platforms", debouncedSearch],
-        getPageUrl: (page) =>
-            `/api/platform?page=${page}&pageSize=50${debouncedSearch ? `&q=${encodeURIComponent(debouncedSearch)}` : ""}`,
-    });
-    const {
-        items: pipelineRows,
-        isLoading: pipeLoading,
-        hasNextPage: pipeHasNextPage,
-        isFetchingNextPage: pipeFetchingNextPage,
-        fetchNextPage: fetchNextPipelines,
-    } = useInfiniteList<any>({
-        queryKey: ["planning", "pipelines", debouncedSearch],
-        getPageUrl: (page) =>
-            `/api/pipeline?page=${page}&pageSize=50${debouncedSearch ? `&q=${encodeURIComponent(debouncedSearch)}` : ""}`,
-    });
-
-    const availableStructures = useMemo(() => {
-        const platforms = platformRows.map((p: any) => ({
-            title: p.title,
-            fieldName: p.pfield,
-            structureType: "PLATFORM"
-        }));
-        const pipelines = pipelineRows.map((p: any) => ({
-            title: p.title,
-            fieldName: p.pfield,
-            structureType: "PIPELINE"
-        }));
-        return [...platforms, ...pipelines];
-    }, [platformRows, pipelineRows]);
-
-    const inspectionPrograms = useMemo(() => {
-        return programData?.data || [];
-    }, [programData]);
-
-    const addStructure = (structure: Structure) => {
-        if (planningData.selectedStructures.some(s => s.title === structure.title)) {
-            toast.error("Structure already added to current plan");
-            return;
-        }
-        setPlanningData({
-            ...planningData,
-            selectedStructures: [...planningData.selectedStructures, structure],
+    if (targetStatus === "PENDING") {
+      if (!isFuturePlanDate(isoDate)) {
+        toast.error("Next inspection planned date must be a future date");
+        return;
+      }
+      if (selectedStructures.length === 0) {
+        toast.error("Please assign at least one structure before scheduling");
+        return;
+      }
+      if (tasktype === "COMPONENT") {
+        const missingComp = selectedStructures.some((s) => {
+          const key = `${s.structureType}-${s.id || s.title}`;
+          return !compTypesByStruct[key] || compTypesByStruct[key].length === 0;
         });
-    };
-
-    const removeStructure = (title: string) => {
-        setPlanningData({
-            ...planningData,
-            selectedStructures: planningData.selectedStructures.filter(s => s.title !== title),
-        });
-    };
-
-    const handleSave = async (status: 'DRAFT' | 'FINALIZED') => {
-        if (!planningData.name) {
-            toast.error("Please provide a plan name");
-            return;
+        if (missingComp) {
+          toast.error("Please select at least one Component Type for each assigned structure");
+          return;
         }
+      }
+      if (selectedTasks.length === 0) {
+        toast.error("Please include at least one inspection task");
+        return;
+      }
+    }
 
-        if (status === 'FINALIZED' && planningData.selectedStructures.length === 0) {
-            toast.error("Please select at least one structure for final release");
-            return;
+    setIsSaving(true);
+    try {
+      const res = await fetcher("/api/inspection-planning", {
+        method: "POST",
+        body: JSON.stringify({
+          id: planId,
+          name: name.trim(),
+          metadata: {
+            recordType: "PLAN",
+            status: targetStatus,
+            description: description.trim(),
+            tasktype,
+            compTypes: tasktype === "COMPONENT" ? compTypesByStruct : {},
+            inspectionMode,
+            scope,
+            frequency,
+            inspectionDate: isoDate,
+            selectedStructures,
+            tasks: selectedTasks,
+            taskGroupIds,
+            taskGroupNames,
+            linkedJobpack: null,
+          },
+        }),
+      });
+      if (res?.data) {
+        setPlanId(res.data.id);
+        setStatus(targetStatus);
+        toast.success(
+          targetStatus === "DRAFT"
+            ? "Plan saved as draft"
+            : "Inspection plan scheduled (Pending Jobpack)"
+        );
+        if (targetStatus === "PENDING") {
+          router.push("/dashboard/planning");
         }
+      }
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to save inspection plan");
+    } finally {
+      setIsSaving(false);
+    }
+  };
 
-        setIsSaving(true);
-        try {
-            const response = await fetcher("/api/inspection-planning", {
-                method: "POST",
-                body: JSON.stringify({
-                    id: planId,
-                    name: planningData.name,
-                    metadata: {
-                        ...planningData,
-                        status,
-                        lastSaved: new Date().toISOString()
-                    }
-                })
-            });
+  const handleDelete = async () => {
+    if (!planId || isLocked) return;
+    setIsDeleting(true);
+    try {
+      await fetcher(`/api/inspection-planning?id=${planId}`, { method: "DELETE" });
+      toast.success("Inspection plan deleted");
+      router.push("/dashboard/planning");
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to delete plan");
+    } finally {
+      setIsDeleting(false);
+    }
+  };
 
-            if (response && response.data) {
-                setPlanId(response.data.id);
-                toast.success(status === 'DRAFT' ? "Draft saved successfully" : "Inspection plan finalized and released");
-                if (status === 'FINALIZED') {
-                    router.push('/dashboard/planning');
-                }
-            }
-        } catch (err) {
-            toast.error("Failed to save planning protocol");
-            console.error(err);
-        } finally {
-            setIsSaving(false);
-        }
-    };
+  const today = startOfToday();
+  const projectedNextCycle =
+    inspectionDate && frequency > 0
+      ? computeNextCycleDate(inspectionDate, frequency)
+      : null;
 
-    const handleSubmit = () => handleSave('FINALIZED');
-
-    return (
-        <div className="flex-1 w-full flex flex-col overflow-y-auto overflow-x-hidden custom-scrollbar bg-slate-50/30 dark:bg-transparent animate-in fade-in duration-700">
-            <div className="max-w-[1600px] mx-auto w-full p-8 space-y-8">
-
-                {/* Header Section */}
-                <div className="flex flex-col md:flex-row md:items-center justify-between gap-6 pb-2">
-                    <div className="flex items-center gap-5">
-                        <Link href="/dashboard/planning">
-                            <Button variant="ghost" size="icon" className="h-12 w-12 rounded-2xl bg-white dark:bg-slate-900 shadow-sm border border-slate-100 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800">
-                                <ChevronLeft className="h-6 w-6" />
-                            </Button>
-                        </Link>
-                        <div className="h-14 w-14 rounded-2xl bg-gradient-to-br from-slate-900 to-slate-700 dark:from-white dark:to-slate-300 text-white dark:text-slate-900 flex items-center justify-center shadow-2xl">
-                            <Zap className="h-7 w-7" />
-                        </div>
-                        <div>
-                            <div className="flex items-center gap-2 text-[10px] font-black uppercase tracking-[0.3em] text-slate-400 mb-1">
-                                <span className="opacity-50">Strategic</span>
-                                <div className="h-1 w-1 rounded-full bg-blue-500" />
-                                <span className="text-slate-900 dark:text-white/80">Planning Protocol</span>
-                            </div>
-                            <h1 className="text-3xl font-black tracking-tighter text-slate-900 dark:text-white uppercase leading-none">
-                                {planId ? "Modify Protocol" : "Register New Plan"}
-                            </h1>
-                        </div>
-                    </div>
-
-                    <div className="flex items-center gap-3">
-                        <Button
-                            variant="outline"
-                            onClick={() => handleSave('DRAFT')}
-                            disabled={isSaving}
-                            className="rounded-xl h-12 px-6 font-bold border-slate-200 dark:border-slate-800"
-                        >
-                            {isSaving ? (
-                                <div className="h-4 w-4 border-2 border-slate-300 border-t-slate-600 rounded-full animate-spin mr-2" />
-                            ) : null}
-                            Save Draft
-                        </Button>
-                        <Button
-                            onClick={handleSubmit}
-                            disabled={isSaving}
-                            className="rounded-xl h-12 px-8 font-bold bg-blue-600 hover:bg-blue-700 text-white shadow-xl shadow-blue-500/20 transition-all gap-2"
-                        >
-                            {isSaving ? (
-                                <div className="h-4 w-4 border-2 border-blue-200 border-t-white rounded-full animate-spin" />
-                            ) : (
-                                <ShieldCheck className="h-4 w-4" />
-                            )}
-                            Finalize & Release Plan
-                        </Button>
-                    </div>
-                </div>
-
-                <div className="grid grid-cols-1 xl:grid-cols-12 gap-8">
-
-                    {/* Left Column: Configuration */}
-                    <div className="xl:col-span-4 space-y-8">
-
-                        {/* Strategy Definition */}
-                        <Card className="rounded-[2rem] border-slate-200/60 dark:border-slate-800/60 shadow-xl overflow-hidden">
-                            <CardHeader className="bg-slate-50/50 dark:bg-slate-900/50 border-b p-6">
-                                <div className="flex items-center gap-3">
-                                    <div className="h-10 w-10 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 flex items-center justify-center">
-                                        <Target className="h-5 w-5" />
-                                    </div>
-                                    <div>
-                                        <CardTitle className="text-sm font-black uppercase tracking-wider">Strategy</CardTitle>
-                                        <p className="text-[10px] text-slate-500 font-bold uppercase tracking-widest">Action & Classification</p>
-                                    </div>
-                                </div>
-                            </CardHeader>
-                            <CardContent className="p-6 space-y-8">
-                                <div className="space-y-4">
-                                    <Label className="text-[10px] font-black uppercase tracking-widest text-slate-400">Plan Identity</Label>
-                                    <div className="relative">
-                                        <FileText className="absolute left-4 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
-                                        <Input
-                                            placeholder="e.g. 2026 Q1 Structural Audit"
-                                            value={planningData.name}
-                                            onChange={(e) => setPlanningData({ ...planningData, name: e.target.value })}
-                                            className="rounded-2xl h-12 pl-12 bg-white dark:bg-slate-950 border-slate-200 dark:border-slate-800 focus:ring-blue-500 shadow-sm font-bold placeholder:font-normal"
-                                        />
-                                    </div>
-                                </div>
-
-                                <div className="space-y-4 pt-4 border-t border-slate-100 dark:border-slate-800">
-                                    <Label className="text-[10px] font-black uppercase tracking-widest text-slate-400">Primary Intent</Label>
-                                    <RadioGroup
-                                        value={planningData.action}
-                                        onValueChange={(value) => setPlanningData({ ...planningData, action: value })}
-                                        className="grid grid-cols-1 gap-2"
-                                    >
-                                        {[
-                                            { id: "createNew", label: "Establish New Protocol", icon: Plus },
-                                            { id: "modifyPlan", label: "Amend Active Plan", icon: Activity },
-                                            { id: "deletePlan", label: "Decommission Cycle", icon: Trash2 },
-                                        ].map((item) => (
-                                            <Label
-                                                key={item.id}
-                                                htmlFor={item.id}
-                                                className={cn(
-                                                    "flex items-center justify-between p-4 rounded-2xl border-2 cursor-pointer transition-all",
-                                                    planningData.action === item.id
-                                                        ? "border-blue-500 bg-blue-50/50 dark:bg-blue-900/20 text-blue-600 dark:text-blue-400 shadow-md"
-                                                        : "border-slate-100 dark:border-slate-800 hover:border-slate-200 dark:hover:border-slate-700"
-                                                )}
-                                            >
-                                                <div className="flex items-center gap-3">
-                                                    <item.icon className="h-4 w-4" />
-                                                    <span className="text-xs font-black uppercase tracking-tight">{item.label}</span>
-                                                </div>
-                                                <RadioGroupItem value={item.id} id={item.id} className="sr-only" />
-                                            </Label>
-                                        ))}
-                                    </RadioGroup>
-                                </div>
-
-                                <div className="space-y-4 pt-4 border-t border-slate-100 dark:border-slate-800">
-                                    <Label className="text-[10px] font-black uppercase tracking-widest text-slate-400">Target Resolution</Label>
-                                    <RadioGroup
-                                        value={planningData.type}
-                                        onValueChange={(value) => setPlanningData({ ...planningData, type: value })}
-                                        className="flex flex-wrap gap-2"
-                                    >
-                                        {["structure", "componentType", "component"].map((t) => (
-                                            <div key={t} className="flex-1 min-w-[120px]">
-                                                <RadioGroupItem value={t} id={`type-${t}`} className="sr-only" />
-                                                <Label
-                                                    htmlFor={`type-${t}`}
-                                                    className={cn(
-                                                        "flex items-center justify-center p-3 rounded-xl border font-black text-[10px] uppercase tracking-widest cursor-pointer transition-all",
-                                                        planningData.type === t
-                                                            ? "bg-slate-900 dark:bg-white text-white dark:text-slate-900 border-transparent shadow-lg"
-                                                            : "border-slate-200 dark:border-slate-800 text-slate-400 hover:text-slate-600"
-                                                    )}
-                                                >
-                                                    {t.replace(/([A-Z])/g, ' $1')}
-                                                </Label>
-                                            </div>
-                                        ))}
-                                    </RadioGroup>
-                                </div>
-                            </CardContent>
-                        </Card>
-
-                        {/* Constraints & Parameters */}
-                        <Card className="rounded-[2rem] border-slate-200/60 dark:border-slate-800/60 shadow-xl overflow-hidden">
-                            <CardHeader className="bg-slate-50/50 dark:bg-slate-900/50 border-b p-6">
-                                <div className="flex items-center gap-3">
-                                    <div className="h-10 w-10 rounded-xl bg-blue-600 text-white flex items-center justify-center">
-                                        <CalendarIconLucide className="h-5 w-5" />
-                                    </div>
-                                    <div>
-                                        <CardTitle className="text-sm font-black uppercase tracking-wider">Parameters</CardTitle>
-                                        <p className="text-[10px] text-slate-500 font-bold uppercase tracking-widest">Schedule & Scope</p>
-                                    </div>
-                                </div>
-                            </CardHeader>
-                            <CardContent className="p-6 space-y-8">
-                                <div className="space-y-4">
-                                    <Label className="text-[10px] font-black uppercase tracking-widest text-slate-400">Dimensional Scope</Label>
-                                    <div className="grid grid-cols-2 gap-3">
-                                        <div
-                                            onClick={() => setPlanningData({ ...planningData, scope: { ...planningData.scope, topside: !planningData.scope.topside } })}
-                                            className={cn(
-                                                "p-4 rounded-2xl border-2 flex flex-col gap-3 cursor-pointer transition-all",
-                                                planningData.scope.topside
-                                                    ? "border-blue-500 bg-blue-50/50 dark:bg-blue-900/20 shadow-md"
-                                                    : "border-slate-100 dark:border-slate-800 hover:border-slate-200"
-                                            )}
-                                        >
-                                            <div className={cn("h-8 w-8 rounded-lg flex items-center justify-center", planningData.scope.topside ? "bg-blue-500 text-white" : "bg-slate-100 dark:bg-slate-800 text-slate-400")}>
-                                                <Zap className="h-4 w-4" />
-                                            </div>
-                                            <span className={cn("text-[10px] font-black uppercase tracking-widest", planningData.scope.topside ? "text-blue-600" : "text-slate-400")}>Topside</span>
-                                        </div>
-                                        <div
-                                            onClick={() => setPlanningData({ ...planningData, scope: { ...planningData.scope, subsea: !planningData.scope.subsea } })}
-                                            className={cn(
-                                                "p-4 rounded-2xl border-2 flex flex-col gap-3 cursor-pointer transition-all",
-                                                planningData.scope.subsea
-                                                    ? "border-blue-500 bg-blue-50/50 dark:bg-blue-900/20 shadow-md"
-                                                    : "border-slate-100 dark:border-slate-800 hover:border-slate-200"
-                                            )}
-                                        >
-                                            <div className={cn("h-8 w-8 rounded-lg flex items-center justify-center", planningData.scope.subsea ? "bg-blue-500 text-white" : "bg-slate-100 dark:bg-slate-800 text-slate-400")}>
-                                                <Waves className="h-4 w-4" />
-                                            </div>
-                                            <span className={cn("text-[10px] font-black uppercase tracking-widest", planningData.scope.subsea ? "text-blue-600" : "text-slate-400")}>Subsea</span>
-                                        </div>
-                                    </div>
-                                </div>
-
-                                <div className="space-y-4 pt-4 border-t border-slate-100 dark:border-slate-800">
-                                    <Label className="text-[10px] font-black uppercase tracking-widest text-slate-400">Inspection Protocol</Label>
-                                    <Popover>
-                                        <PopoverTrigger asChild>
-                                            <Button
-                                                variant="outline"
-                                                className="w-full h-14 rounded-xl bg-white dark:bg-slate-950 border-slate-200 dark:border-slate-800 justify-between items-center px-4 hover:bg-slate-50 transition-all text-left group"
-                                            >
-                                                <div className="flex flex-col gap-0.5 overflow-hidden">
-                                                    {planningData.inspectionProgram ? (
-                                                        <>
-                                                            <span className="text-[11px] font-black uppercase tracking-tight truncate">
-                                                                {inspectionPrograms.find((p: any) => p.code === planningData.inspectionProgram)?.program || "Selected Protocol"}
-                                                            </span>
-                                                            <span className="text-[9px] font-bold text-blue-500 uppercase tracking-widest truncate">{planningData.inspectionProgram}</span>
-                                                        </>
-                                                    ) : (
-                                                        <span className="text-xs font-bold text-slate-400">Select Protocol...</span>
-                                                    )}
-                                                </div>
-                                                <ChevronDown className="h-4 w-4 text-slate-400 group-hover:text-slate-600 transition-colors shrink-0 ml-2" />
-                                            </Button>
-                                        </PopoverTrigger>
-                                        <PopoverContent className="w-[var(--radix-popover-trigger-width)] p-2 rounded-2xl border-slate-200 dark:border-slate-800 shadow-2xl bg-white dark:bg-slate-900 z-[100]" align="start" sideOffset={8}>
-                                            <div className="max-h-[320px] overflow-y-auto custom-scrollbar space-y-1">
-                                                {progLoading ? (
-                                                    <div className="p-8 flex flex-col items-center gap-3 opacity-30">
-                                                        <div className="h-6 w-6 border-2 border-slate-300 border-t-blue-600 rounded-full animate-spin" />
-                                                        <p className="text-[10px] font-black uppercase tracking-widest">Syncing Protocols...</p>
-                                                    </div>
-                                                ) : inspectionPrograms.length > 0 ? (
-                                                    inspectionPrograms.map((program: any) => (
-                                                        <div
-                                                            key={program.id}
-                                                            onClick={() => setPlanningData({ ...planningData, inspectionProgram: program.code })}
-                                                            className={cn(
-                                                                "flex items-center justify-between p-3 rounded-xl cursor-pointer transition-all border border-transparent",
-                                                                planningData.inspectionProgram === program.code
-                                                                    ? "bg-blue-50 dark:bg-blue-900/20 border-blue-100 dark:border-blue-800"
-                                                                    : "hover:bg-slate-50 dark:hover:bg-slate-800"
-                                                            )}
-                                                        >
-                                                            <div className="flex flex-col gap-0.5">
-                                                                <span className={cn(
-                                                                    "text-[11px] font-black uppercase tracking-tight transition-colors",
-                                                                    planningData.inspectionProgram === program.code ? "text-blue-600 dark:text-blue-400" : "text-slate-900 dark:text-white"
-                                                                )}>
-                                                                    {program.program}
-                                                                </span>
-                                                                <span className="text-[9px] font-bold text-slate-400 uppercase tracking-widest">{program.code}</span>
-                                                            </div>
-                                                            {planningData.inspectionProgram === program.code && (
-                                                                <ShieldCheck className="h-4 w-4 text-blue-500 animate-in zoom-in-50" />
-                                                            )}
-                                                        </div>
-                                                    ))
-                                                ) : (
-                                                    <div className="p-4 text-center text-[10px] font-black uppercase tracking-widest text-slate-400">No protocols available</div>
-                                                )}
-                                            </div>
-                                        </PopoverContent>
-                                    </Popover>
-                                </div>
-
-                                <div className="grid grid-cols-2 gap-6 pt-4 border-t border-slate-100 dark:border-slate-800">
-                                    <div className="space-y-4">
-                                        <Label className="text-[10px] font-black uppercase tracking-widest text-slate-400">Frequency (Day)</Label>
-                                        <Input
-                                            type="number"
-                                            value={planningData.frequency}
-                                            onChange={(e) => setPlanningData({ ...planningData, frequency: parseInt(e.target.value) })}
-                                            className="rounded-xl h-12 bg-white dark:bg-slate-950 border-slate-200 dark:border-slate-800 font-bold"
-                                        />
-                                    </div>
-                                    <div className="space-y-4">
-                                        <Label className="text-[10px] font-black uppercase tracking-widest text-slate-400">Target Date</Label>
-                                        <Popover>
-                                            <PopoverTrigger asChild>
-                                                <Button
-                                                    variant="outline"
-                                                    className={cn(
-                                                        "w-full h-12 rounded-xl justify-start text-left font-bold text-[13px] px-4 border-slate-200 dark:border-slate-800 transition-all hover:bg-slate-50",
-                                                        !planningData.inspectionDate && "text-slate-400"
-                                                    )}
-                                                >
-                                                    <CalendarIconLucide className="mr-3 h-4 w-4 text-blue-500 flex-shrink-0" />
-                                                    <span className="truncate">
-                                                        {planningData.inspectionDate ? format(planningData.inspectionDate, "dd MMM yyyy") : "Pick Date"}
-                                                    </span>
-                                                </Button>
-                                            </PopoverTrigger>
-                                            <PopoverContent className="w-auto p-0 rounded-3xl border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden bg-white dark:bg-slate-900" align="start">
-                                                <Calendar
-                                                    mode="single"
-                                                    selected={planningData.inspectionDate}
-                                                    onSelect={(date) => date && setPlanningData({ ...planningData, inspectionDate: date })}
-                                                    initialFocus
-                                                />
-                                            </PopoverContent>
-                                        </Popover>
-                                    </div>
-                                </div>
-                            </CardContent>
-                        </Card>
-                    </div>
-
-                    {/* Right Column: Fleet Selection & Ops */}
-                    <div className="xl:col-span-8 space-y-8">
-
-                        {/* Global Fleet Inventory */}
-                        <Card className="rounded-[2rem] border-slate-200/60 dark:border-slate-800/60 shadow-xl overflow-hidden">
-                            <CardHeader className="bg-white dark:bg-slate-900 border-b p-8">
-                                <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
-                                    <div className="flex items-center gap-4">
-                                        <div className="h-12 w-12 rounded-2xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 flex items-center justify-center shadow-xl">
-                                            <Layers2 className="h-6 w-6" />
-                                        </div>
-                                        <div>
-                                            <CardTitle className="text-lg font-black uppercase tracking-tight">Fleet Asset Inventory</CardTitle>
-                                            <p className="text-[10px] text-slate-500 font-bold uppercase tracking-widest">Available Structures & Sub-Systems</p>
-                                        </div>
-                                    </div>
-                                    <div className="relative w-full md:w-80">
-                                        <Search className="absolute left-4 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
-                                        <Input
-                                            placeholder="Search assets by name..."
-                                            className="rounded-2xl h-12 pl-12 bg-slate-50 dark:bg-slate-950 border-transparent focus:bg-white dark:focus:bg-black transition-all shadow-inner font-bold"
-                                            value={searchQuery}
-                                            onChange={(e) => setSearchQuery(e.target.value)}
-                                        />
-                                    </div>
-                                </div>
-                            </CardHeader>
-                            <CardContent className="p-0">
-                                <div className="max-h-[500px] overflow-y-auto custom-scrollbar">
-                                    <table className="w-full text-left border-collapse">
-                                        <thead className="sticky top-0 bg-slate-50 dark:bg-slate-900 text-slate-400 font-black text-[10px] uppercase tracking-widest border-b z-10">
-                                            <tr>
-                                                <th className="px-8 py-4">Structure Identity</th>
-                                                <th className="px-8 py-4">Field Location</th>
-                                                <th className="px-8 py-4">Classification</th>
-                                                <th className="px-8 py-4 text-right">Operational Action</th>
-                                            </tr>
-                                        </thead>
-                                        <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                                            {platLoading || pipeLoading ? (
-                                                <tr>
-                                                    <td colSpan={4} className="px-8 py-20 text-center">
-                                                        <div className="flex flex-col items-center gap-3 opacity-30">
-                                                            <div className="h-6 w-6 border-2 border-slate-300 border-t-slate-600 rounded-full animate-spin" />
-                                                            <p className="text-[10px] font-black uppercase tracking-widest">Synchronizing Global Fleet...</p>
-                                                        </div>
-                                                    </td>
-                                                </tr>
-                                            ) : availableStructures.length > 0 ? (
-                                                availableStructures.map((s, i) => (
-                                                    <tr key={i} className="group hover:bg-slate-50/50 dark:hover:bg-slate-800/30 transition-all">
-                                                        <td className="px-8 py-5">
-                                                            <div className="flex items-center gap-3">
-                                                                <div className="h-9 w-9 rounded-xl bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-400 group-hover:bg-blue-500 group-hover:text-white transition-all">
-                                                                    {s.structureType === "PLATFORM" ? <Package className="h-4 w-4" /> : <Layers2 className="h-4 w-4" />}
-                                                                </div>
-                                                                <div>
-                                                                    <div className="text-xs font-black uppercase tracking-tight text-slate-900 dark:text-white">{s.title}</div>
-                                                                    <div className="text-[9px] font-bold text-slate-400 uppercase tracking-widest">ID: ASSET-S0{i + 1}</div>
-                                                                </div>
-                                                            </div>
-                                                        </td>
-                                                        <td className="px-8 py-5">
-                                                            <div className="text-xs font-black text-slate-600 dark:text-slate-400 uppercase tracking-tight">{s.fieldName}</div>
-                                                        </td>
-                                                        <td className="px-8 py-5">
-                                                            <span className={cn(
-                                                                "px-2 py-1 rounded-md text-[9px] font-black uppercase tracking-widest",
-                                                                s.structureType === "PLATFORM" ? "bg-emerald-50 text-emerald-600 dark:bg-emerald-950/30" : "bg-blue-50 text-blue-600 dark:bg-blue-950/30"
-                                                            )}>
-                                                                {s.structureType}
-                                                            </span>
-                                                        </td>
-                                                        <td className="px-8 py-5 text-right">
-                                                            <Button
-                                                                variant="ghost"
-                                                                size="sm"
-                                                                onClick={() => addStructure(s)}
-                                                                className="rounded-xl h-9 px-4 font-black text-[10px] uppercase tracking-widest hover:bg-blue-500 hover:text-white transition-all gap-2"
-                                                            >
-                                                                <Plus className="h-3 w-3" />
-                                                                Queue Asset
-                                                            </Button>
-                                                        </td>
-                                                    </tr>
-                                                ))
-                                            ) : (
-                                                <tr>
-                                                    <td colSpan={4} className="px-6 py-20 text-center">
-                                                        <div className="flex flex-col items-center gap-2 opacity-30">
-                                                            <Search className="h-8 w-8 text-slate-400" />
-                                                            <p className="text-[10px] font-black uppercase tracking-widest text-slate-500">No assets found matching criteria</p>
-                                                        </div>
-                                                    </td>
-                                                </tr>
-                                            )}
-                                        </tbody>
-                                    </table>
-                                    {!platLoading && !pipeLoading && (
-                                        <>
-                                            <ScrollSentinel
-                                                hasNextPage={platHasNextPage}
-                                                isFetchingNextPage={platFetchingNextPage}
-                                                onLoadMore={fetchNextPlatforms}
-                                                loadedCount={platformRows.length}
-                                                totalItems={null}
-                                                hideWhenDone={false}
-                                            />
-                                            <ScrollSentinel
-                                                hasNextPage={pipeHasNextPage}
-                                                isFetchingNextPage={pipeFetchingNextPage}
-                                                onLoadMore={fetchNextPipelines}
-                                                loadedCount={pipelineRows.length}
-                                                totalItems={null}
-                                                hideWhenDone={false}
-                                            />
-                                        </>
-                                    )}
-                                </div>
-                            </CardContent>
-                        </Card>
-
-                        {/* Operational Configuration */}
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-
-                            {/* Asset Queue / Selected Items */}
-                            <Card className="rounded-[2rem] border-slate-200/60 dark:border-slate-800/60 shadow-xl overflow-hidden bg-slate-900 text-white">
-                                <CardHeader className="border-b border-white/10 p-6 bg-white/5">
-                                    <div className="flex items-center justify-between">
-                                        <div className="flex items-center gap-3">
-                                            <div className="h-9 w-9 rounded-xl bg-blue-500 flex items-center justify-center">
-                                                <Navigation className="h-5 w-5" />
-                                            </div>
-                                            <CardTitle className="text-sm font-black uppercase tracking-wider">Asset Queue</CardTitle>
-                                        </div>
-                                        <span className="text-[10px] font-black px-2 py-1 rounded bg-white/10">{planningData.selectedStructures.length} Targeted</span>
-                                    </div>
-                                </CardHeader>
-                                <CardContent className="p-4">
-                                    <div className="space-y-2 max-h-[240px] overflow-y-auto custom-scrollbar pr-2">
-                                        {planningData.selectedStructures.length > 0 ? (
-                                            planningData.selectedStructures.map((s, i) => (
-                                                <div key={i} className="flex items-center justify-between p-3 rounded-2xl bg-white/5 border border-white/5 hover:border-white/20 transition-all group">
-                                                    <div className="flex items-center gap-3">
-                                                        <div className="h-8 w-8 rounded-lg bg-white/10 flex items-center justify-center text-[10px] font-black">{i + 1}</div>
-                                                        <div>
-                                                            <div className="text-[10px] font-black uppercase tracking-tight">{s.title}</div>
-                                                            <div className="text-[8px] font-bold text-white/40 uppercase tracking-widest">{s.structureType}</div>
-                                                        </div>
-                                                    </div>
-                                                    <Button
-                                                        variant="ghost"
-                                                        size="icon"
-                                                        onClick={() => removeStructure(s.title)}
-                                                        className="h-8 w-8 text-white/30 hover:text-rose-500 hover:bg-rose-500/10 rounded-lg"
-                                                    >
-                                                        <Trash2 className="h-3.5 w-3.5" />
-                                                    </Button>
-                                                </div>
-                                            ))
-                                        ) : (
-                                            <div className="py-12 flex flex-col items-center justify-center gap-3 opacity-20 border-2 border-dashed border-white/20 rounded-[2rem]">
-                                                <Package className="h-6 w-6" />
-                                                <p className="text-[10px] font-black uppercase tracking-widest">No assets queued</p>
-                                            </div>
-                                        )}
-                                    </div>
-                                </CardContent>
-                            </Card>
-
-                            {/* Deployment Parameters */}
-                            <Card className="rounded-[2rem] border-slate-200/60 dark:border-slate-800/60 shadow-xl overflow-hidden">
-                                <CardHeader className="bg-slate-50/50 dark:bg-slate-900/50 border-b p-6">
-                                    <CardTitle className="text-sm font-black uppercase tracking-wider">Operational Mode</CardTitle>
-                                </CardHeader>
-                                <CardContent className="p-6 space-y-6">
-                                    <div className="space-y-4">
-                                        <Label className="text-[10px] font-black uppercase tracking-widest text-slate-400">Deployment Type</Label>
-                                        <RadioGroup
-                                            value={planningData.inspectionMode}
-                                            onValueChange={(val: any) => setPlanningData({ ...planningData, inspectionMode: val })}
-                                            className="grid grid-cols-1 gap-3"
-                                        >
-                                            <Label className={cn(
-                                                "flex items-center justify-between p-4 rounded-2xl border-2 transition-all cursor-pointer",
-                                                planningData.inspectionMode === "ROV" ? "border-blue-500 bg-blue-50/50 text-blue-600 shadow-md" : "border-slate-100 hover:border-slate-200"
-                                            )}>
-                                                <div className="flex items-center gap-3">
-                                                    <Zap className="h-4 w-4" />
-                                                    <span className="text-xs font-black uppercase tracking-tight">ROV Support</span>
-                                                </div>
-                                                <RadioGroupItem value="ROV" className="sr-only" />
-                                            </Label>
-                                            <Label className={cn(
-                                                "flex items-center justify-between p-4 rounded-2xl border-2 transition-all cursor-pointer",
-                                                planningData.inspectionMode === "DIVING" ? "border-blue-500 bg-blue-50/50 text-blue-600 shadow-md" : "border-slate-100 hover:border-slate-200"
-                                            )}>
-                                                <div className="flex items-center gap-3">
-                                                    <Activity className="h-4 w-4" />
-                                                    <span className="text-xs font-black uppercase tracking-tight">Diving Intervention</span>
-                                                </div>
-                                                <RadioGroupItem value="DIVING" className="sr-only" />
-                                            </Label>
-                                        </RadioGroup>
-                                    </div>
-                                </CardContent>
-                            </Card>
-                        </div>
-                    </div>
-                </div>
+  return (
+    <div className="flex-1 w-full flex flex-col overflow-y-auto overflow-x-hidden custom-scrollbar bg-background text-foreground animate-in fade-in duration-500">
+      <div className="max-w-[1600px] mx-auto w-full p-6 md:p-8 space-y-6">
+        {/* Top Header */}
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div className="flex items-center gap-4">
+            <Link href="/dashboard/planning">
+              <Button
+                variant="outline"
+                size="icon"
+                className="h-10 w-10 rounded-xl border-border"
+              >
+                <ChevronLeft className="h-5 w-5" />
+              </Button>
+            </Link>
+            <div>
+              <div className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-widest text-muted-foreground">
+                <span>Inspection Planning</span>
+                <span className="h-1 w-1 rounded-full bg-blue-500" />
+                <span className="text-blue-600 dark:text-blue-400">
+                  {planId ? (isLocked ? "Read-Only View" : "Edit Plan") : "New Plan"}
+                </span>
+              </div>
+              <h1 className="text-2xl md:text-3xl font-extrabold tracking-tight">
+                {planId ? name || "Inspection Plan" : "Register Inspection Plan"}
+              </h1>
             </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            {planId && !isLocked && (
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setDeleteOpen(true)}
+                className="rounded-xl h-10 px-4 text-xs font-semibold text-rose-600 hover:text-rose-700 hover:bg-rose-500/10 border-rose-500/30 gap-1.5"
+              >
+                <Trash2 className="h-4 w-4" />
+                Delete Plan
+              </Button>
+            )}
+            {!isLocked && (
+              <>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => handleSave("DRAFT")}
+                  disabled={isSaving}
+                  className="rounded-xl h-10 px-5 text-xs font-semibold"
+                >
+                  Save Draft
+                </Button>
+                <Button
+                  type="button"
+                  onClick={() => handleSave("PENDING")}
+                  disabled={isSaving}
+                  className="rounded-xl h-10 px-6 text-xs font-bold bg-blue-600 hover:bg-blue-700 text-white shadow-lg shadow-blue-500/20 gap-2"
+                >
+                  <ShieldCheck className="h-4 w-4" />
+                  {isSaving ? "Saving..." : "Schedule Plan"}
+                </Button>
+              </>
+            )}
+          </div>
         </div>
-    );
+
+        {/* Locked Banner when Active in Jobpack */}
+        {isLocked && (
+          <div className="flex items-center justify-between gap-4 p-4 rounded-2xl border border-indigo-500/30 bg-indigo-500/10 text-indigo-800 dark:text-indigo-200">
+            <div className="flex items-center gap-3">
+              <Lock className="h-5 w-5 text-indigo-600 dark:text-indigo-400 shrink-0" />
+              <div className="text-xs">
+                <span className="font-bold">Plan Locked — Active in Jobpack:</span>{" "}
+                <span>
+                  {linkedJobpack?.name || "Assigned Jobpack"}. Editing or deleting is
+                  disabled while this plan is in use. Once the Jobpack is closed, this
+                  plan will automatically reschedule to the next cycle.
+                </span>
+              </div>
+            </div>
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 xl:grid-cols-12 gap-6">
+          {/* Left Column: Plan Identity, Schedule & Mode */}
+          <div className="xl:col-span-4 space-y-6">
+            <Card className="rounded-3xl border-border shadow-sm">
+              <CardHeader className="pb-4 border-b border-border">
+                <CardTitle className="text-sm font-bold flex items-center gap-2">
+                  <FileText className="h-4 w-4 text-blue-500" />
+                  Plan Identity &amp; Mode
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="p-5 space-y-5">
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-semibold">Plan Name *</Label>
+                  <Input
+                    disabled={isLocked}
+                    placeholder="e.g. 2027 Annual Jacket ROV Campaign"
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    className="h-10 rounded-xl text-xs font-semibold"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-semibold">Notes / Description</Label>
+                  <Input
+                    disabled={isLocked}
+                    placeholder="Optional campaign notes..."
+                    value={description}
+                    onChange={(e) => setDescription(e.target.value)}
+                    className="h-10 rounded-xl text-xs"
+                  />
+                </div>
+
+                <div className="space-y-2">
+                  <Label className="text-xs font-semibold">Task Type</Label>
+                  <div className="grid grid-cols-2 gap-2">
+                    {(
+                      [
+                        { id: "STRUCTURE", label: "Structure" },
+                        { id: "COMPONENT", label: "Component Type" },
+                      ] as const
+                    ).map((tt) => (
+                      <button
+                        key={tt.id}
+                        type="button"
+                        disabled={isLocked}
+                        onClick={() => setTasktype(tt.id)}
+                        className={cn(
+                          "h-10 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 transition-all",
+                          tasktype === tt.id
+                            ? "border-teal-500 bg-teal-500/10 text-teal-700 dark:text-teal-300"
+                            : "border-border text-muted-foreground hover:bg-muted/50",
+                          isLocked && "opacity-60 cursor-not-allowed"
+                        )}
+                      >
+                        <Layers className="h-3.5 w-3.5" />
+                        {tt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="space-y-2">
+                  <Label className="text-xs font-semibold">Deployment Mode</Label>
+                  <div className="grid grid-cols-3 gap-2">
+                    {(["ROV", "DIVING", "BOTH"] as InspectionMode[]).map((m) => (
+                      <button
+                        key={m}
+                        type="button"
+                        disabled={isLocked}
+                        onClick={() => {
+                          setInspectionMode(m);
+                          setTaskTab(m === "BOTH" ? "ALL" : m);
+                        }}
+                        className={cn(
+                          "h-10 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 transition-all",
+                          inspectionMode === m
+                            ? "border-blue-500 bg-blue-500/10 text-blue-600 dark:text-blue-400"
+                            : "border-border text-muted-foreground hover:bg-muted/50",
+                          isLocked && "opacity-60 cursor-not-allowed"
+                        )}
+                      >
+                        {m === "ROV" && <Zap className="h-3.5 w-3.5" />}
+                        {m === "DIVING" && <Anchor className="h-3.5 w-3.5" />}
+                        {m === "BOTH" && <Layers className="h-3.5 w-3.5" />}
+                        {m}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="space-y-2">
+                  <Label className="text-xs font-semibold">Operational Scope</Label>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      disabled={isLocked}
+                      onClick={() =>
+                        setScope((s) => ({ ...s, topside: !s.topside }))
+                      }
+                      className={cn(
+                        "h-10 rounded-xl border text-xs font-semibold flex items-center justify-center gap-2 transition-all",
+                        scope.topside
+                          ? "border-blue-500 bg-blue-500/10 text-blue-600 dark:text-blue-400"
+                          : "border-border text-muted-foreground",
+                        isLocked && "opacity-60 cursor-not-allowed"
+                      )}
+                    >
+                      <Zap className="h-3.5 w-3.5" />
+                      Topside
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isLocked}
+                      onClick={() =>
+                        setScope((s) => ({ ...s, subsea: !s.subsea }))
+                      }
+                      className={cn(
+                        "h-10 rounded-xl border text-xs font-semibold flex items-center justify-center gap-2 transition-all",
+                        scope.subsea
+                          ? "border-blue-500 bg-blue-500/10 text-blue-600 dark:text-blue-400"
+                          : "border-border text-muted-foreground",
+                        isLocked && "opacity-60 cursor-not-allowed"
+                      )}
+                    >
+                      <Waves className="h-3.5 w-3.5" />
+                      Subsea
+                    </button>
+                  </div>
+                </div>
+              </CardContent>
+            </Card>
+
+            {/* Schedule & Cycle Card */}
+            <Card className="rounded-3xl border-border shadow-sm">
+              <CardHeader className="pb-4 border-b border-border">
+                <CardTitle className="text-sm font-bold flex items-center gap-2">
+                  <CalendarIcon className="h-4 w-4 text-emerald-500" />
+                  Schedule &amp; Repeat Cycle
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="p-5 space-y-5">
+                <div className="space-y-2">
+                  <Label className="text-xs font-semibold">
+                    Next Inspection Planned Date *
+                  </Label>
+                  <Popover>
+                    <PopoverTrigger asChild>
+                      <Button
+                        type="button"
+                        disabled={isLocked}
+                        variant="outline"
+                        className="w-full h-10 rounded-xl justify-start text-left font-semibold text-xs"
+                      >
+                        <CalendarIcon className="mr-2.5 h-4 w-4 text-blue-500" />
+                        {inspectionDate
+                          ? format(inspectionDate, "dd MMM yyyy")
+                          : "Pick future date"}
+                      </Button>
+                    </PopoverTrigger>
+                    <PopoverContent
+                      className="w-auto p-0 rounded-2xl border-border bg-popover"
+                      align="start"
+                    >
+                      <Calendar
+                        mode="single"
+                        selected={inspectionDate}
+                        onSelect={(d) => d && setInspectionDate(d)}
+                        disabled={(d) => d <= today}
+                        initialFocus
+                      />
+                    </PopoverContent>
+                  </Popover>
+                  <p className="text-[11px] text-muted-foreground">
+                    Must be a future date.
+                  </p>
+                </div>
+
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <Label className="text-xs font-semibold">
+                      Cycle Frequency (Days) *
+                    </Label>
+                    <span className="text-[11px] font-bold text-emerald-600 dark:text-emerald-400 flex items-center gap-1">
+                      <Repeat className="h-3 w-3" />
+                      {formatFrequencyDays(frequency)}
+                    </span>
+                  </div>
+                  <Input
+                    type="number"
+                    min={1}
+                    disabled={isLocked}
+                    value={frequency}
+                    onChange={(e) =>
+                      setFrequency(Math.max(0, parseInt(e.target.value, 10) || 0))
+                    }
+                    className="h-10 rounded-xl text-xs font-bold"
+                  />
+                  <div className="flex flex-wrap gap-1.5 pt-1">
+                    {FREQUENCY_PRESETS.map((preset) => (
+                      <button
+                        key={preset.days}
+                        type="button"
+                        disabled={isLocked}
+                        onClick={() => setFrequency(preset.days)}
+                        className={cn(
+                          "px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-all",
+                          frequency === preset.days
+                            ? "bg-blue-600 text-white border-blue-600"
+                            : "bg-muted/50 border-border text-muted-foreground hover:text-foreground",
+                          isLocked && "opacity-60 cursor-not-allowed"
+                        )}
+                      >
+                        {preset.days}d ({preset.label})
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {projectedNextCycle && (
+                  <div className="p-3.5 rounded-2xl bg-muted/50 border border-border text-xs space-y-1">
+                    <div className="text-muted-foreground font-medium">
+                      Auto-reschedule after Jobpack close:
+                    </div>
+                    <div className="font-bold text-foreground">
+                      {format(parsePlanDate(projectedNextCycle)!, "dd MMM yyyy")} (
+                      +{frequency} days)
+                    </div>
+                  </div>
+                )}
+              </CardContent>
+            </Card>
+          </div>
+
+          {/* Right Column: Task Scope & Structures */}
+          <div className="xl:col-span-8 space-y-6">
+            {/* Task Scope Builder */}
+            <Card className="rounded-3xl border-border shadow-sm">
+              <CardHeader className="pb-4 border-b border-border">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <CardTitle className="text-sm font-bold flex items-center gap-2">
+                      <Activity className="h-4 w-4 text-teal-500" />
+                      Inspection Tasks &amp; Task Groups ({selectedTasks.length})
+                    </CardTitle>
+                    <p className="text-xs text-muted-foreground mt-0.5">
+                      Apply a saved Task Group from the library or pick individual ROV / Diving tasks.
+                    </p>
+                  </div>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={isLocked}
+                    onClick={() => setLibraryOpen(true)}
+                    className="rounded-xl h-8 px-3 text-xs font-semibold gap-1.5"
+                  >
+                    <BookOpen className="h-3.5 w-3.5 text-teal-600 dark:text-teal-400" />
+                    Manage Task Library
+                  </Button>
+                </div>
+              </CardHeader>
+              <CardContent className="p-5 space-y-4">
+                {/* Quick Apply Task Group */}
+                {taskGroups.length > 0 && (
+                  <div className="space-y-2">
+                    <Label className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+                      Quick Apply from Task Group Library
+                    </Label>
+                    <div className="flex flex-wrap gap-2">
+                      {taskGroups.map((g) => (
+                        <button
+                          key={g.id}
+                          type="button"
+                          disabled={isLocked}
+                          onClick={() => applyTaskGroup(g)}
+                          className={cn(
+                            "px-3 py-1.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 transition-all",
+                            taskGroupIds.includes(g.id)
+                              ? "border-teal-500 bg-teal-500/10 text-teal-700 dark:text-teal-300"
+                              : "border-border bg-muted/40 hover:border-teal-500/40",
+                            isLocked && "opacity-60 cursor-not-allowed"
+                          )}
+                        >
+                          <Sparkles className="h-3 w-3 text-teal-500" />
+                          <span>{g.name}</span>
+                          <span className="text-[10px] opacity-70">
+                            ({g.metadata?.tasks?.length || 0})
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Selected Tasks Chips */}
+                <div className="space-y-1.5">
+                  <Label className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+                    Assigned Tasks ({selectedTasks.length})
+                  </Label>
+                  <div className="min-h-[52px] max-h-[120px] overflow-y-auto p-2.5 rounded-2xl border border-border bg-muted/20 flex flex-wrap gap-1.5">
+                    {selectedTasks.length === 0 ? (
+                      <span className="text-xs text-muted-foreground self-center px-1">
+                        No tasks selected yet. Pick from a Task Group above or select tasks below.
+                      </span>
+                    ) : (
+                      selectedTasks.map((t) => (
+                        <Badge
+                          key={t.code}
+                          variant="secondary"
+                          className="rounded-xl pl-2.5 pr-1.5 py-1 text-xs font-semibold gap-1.5 bg-background border border-border"
+                        >
+                          <span className="font-mono text-[11px]">{t.code}</span>
+                          <span className="text-muted-foreground font-normal truncate max-w-[150px]">
+                            {t.sname || t.name}
+                          </span>
+                          {!isLocked && (
+                            <button
+                              type="button"
+                              onClick={() => removeTask(t.code)}
+                              className="rounded p-0.5 hover:bg-rose-500/10 hover:text-rose-500"
+                              title="Remove task from plan"
+                            >
+                              <X className="h-3 w-3" />
+                            </button>
+                          )}
+                        </Badge>
+                      ))
+                    )}
+                  </div>
+                </div>
+
+                {/* Individual Task Picker */}
+                {!isLocked && (
+                  <div className="space-y-2.5 pt-1">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <div className="flex items-center gap-1 bg-muted p-1 rounded-xl w-fit">
+                          {(["ALL", "ROV", "DIVING"] as const).map((tab) => (
+                            <button
+                              key={tab}
+                              type="button"
+                              onClick={() => setTaskTab(tab)}
+                              className={cn(
+                                "px-3 py-1 rounded-lg text-[11px] font-bold transition-all",
+                                taskTab === tab
+                                  ? "bg-background text-foreground shadow-sm"
+                                  : "text-muted-foreground hover:text-foreground"
+                              )}
+                            >
+                              {tab}
+                            </button>
+                          ))}
+                        </div>
+                        <div className="flex items-center gap-1 bg-muted p-1 rounded-xl w-fit">
+                          {(
+                            [
+                              { id: "AUTO", label: "Auto" },
+                              { id: "ALL", label: "All Types" },
+                              { id: "PLATFORM", label: "Platform" },
+                              { id: "PIPELINE", label: "Pipeline" },
+                            ] as const
+                          ).map((st) => (
+                            <button
+                              key={st.id}
+                              type="button"
+                              onClick={() => setTaskStructureFilter(st.id)}
+                              className={cn(
+                                "px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all",
+                                taskStructureFilter === st.id
+                                  ? "bg-background text-foreground shadow-sm"
+                                  : "text-muted-foreground hover:text-foreground"
+                              )}
+                            >
+                              {st.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                      <div className="relative w-full sm:w-64">
+                        <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
+                        <Input
+                          placeholder="Search individual tasks..."
+                          value={taskSearch}
+                          onChange={(e) => setTaskSearch(e.target.value)}
+                          className="pl-8 h-8 rounded-xl text-xs"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="border border-border rounded-2xl overflow-y-auto h-[200px] p-2 grid grid-cols-1 md:grid-cols-2 gap-1.5 bg-muted/10">
+                      {typesLoading ? (
+                        <div className="col-span-2 py-8 text-center text-xs text-muted-foreground">
+                          Loading inspection tasks...
+                        </div>
+                      ) : filteredInspectionTypes.length === 0 ? (
+                        <div className="col-span-2 py-8 text-center text-xs text-muted-foreground">
+                          No matching inspection tasks.
+                        </div>
+                      ) : (
+                        filteredInspectionTypes.map((insp) => {
+                          const checked = selectedTasks.some((t) => t.code === insp.code);
+                          return (
+                            <button
+                              key={insp.id || insp.code}
+                              type="button"
+                              onClick={() => toggleTask(insp)}
+                              className={cn(
+                                "flex items-center justify-between px-3 py-2 rounded-xl text-left transition-all text-xs",
+                                checked
+                                  ? "bg-blue-500/10 border border-blue-500/40"
+                                  : "hover:bg-muted/60 border border-transparent"
+                              )}
+                            >
+                              <div className="flex items-center gap-2 min-w-0">
+                                <div
+                                  className={cn(
+                                    "h-4 w-4 rounded flex items-center justify-center border shrink-0",
+                                    checked
+                                      ? "bg-blue-600 border-blue-600 text-white"
+                                      : "border-muted-foreground/40"
+                                  )}
+                                >
+                                  {checked && <Check className="h-3 w-3" />}
+                                </div>
+                                <span className="font-mono font-bold text-[11px] shrink-0">
+                                  {insp.code}
+                                </span>
+                                <span className="truncate text-muted-foreground">
+                                  {insp.name}
+                                </span>
+                              </div>
+                              <div className="flex items-center gap-1 shrink-0 ml-2">
+                                {isRovTask(insp) && (
+                                  <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-blue-500/10 text-blue-600 dark:text-blue-400">
+                                    ROV
+                                  </span>
+                                )}
+                                {isDivingTask(insp) && (
+                                  <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-600 dark:text-amber-400">
+                                    DIVING
+                                  </span>
+                                )}
+                              </div>
+                            </button>
+                          );
+                        })
+                      )}
+                    </div>
+                  </div>
+                )}
+              </CardContent>
+            </Card>
+
+            {/* Structures Involved */}
+            <Card className="rounded-3xl border-border shadow-sm">
+              <CardHeader className="pb-4 border-b border-border">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <CardTitle className="text-sm font-bold flex items-center gap-2">
+                      <Package className="h-4 w-4 text-blue-500" />
+                      Structures Involved ({selectedStructures.length})
+                    </CardTitle>
+                    <p className="text-xs text-muted-foreground mt-0.5">
+                      Assign platforms or pipelines covered by this inspection plan.
+                    </p>
+                  </div>
+                </div>
+              </CardHeader>
+              <CardContent className="p-5 space-y-4">
+                {/* Selected Structures */}
+                <div className="space-y-1.5">
+                  <Label className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+                    Assigned Structures ({selectedStructures.length})
+                  </Label>
+                  <div className="min-h-[52px] max-h-[120px] overflow-y-auto p-2.5 rounded-2xl border border-border bg-muted/20 flex flex-wrap gap-2">
+                    {selectedStructures.length === 0 ? (
+                      <span className="text-xs text-muted-foreground self-center px-1">
+                        No structures assigned yet. Add structures from the fleet list below.
+                      </span>
+                    ) : (
+                      selectedStructures.map((s, idx) => (
+                        <div
+                          key={`${s.title}-${idx}`}
+                          className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-background border border-border text-xs font-semibold"
+                        >
+                          <span
+                            className={cn(
+                              "text-[9px] font-bold px-1.5 py-0.5 rounded",
+                              s.structureType === "PLATFORM"
+                                ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+                                : "bg-blue-500/10 text-blue-600 dark:text-blue-400"
+                            )}
+                          >
+                            {s.structureType}
+                          </span>
+                          <span>{s.title}</span>
+                          {!isLocked && (
+                            <button
+                              type="button"
+                              onClick={() => removeStructure(s.title)}
+                              className="rounded p-0.5 text-muted-foreground hover:text-rose-500 hover:bg-rose-500/10"
+                              title="Remove structure from plan"
+                            >
+                              <X className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+
+                {/* Component Types per Structure (when tasktype === "COMPONENT") */}
+                {tasktype === "COMPONENT" && selectedStructures.length > 0 && (
+                  <div className="space-y-3 pt-1">
+                    <Label className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+                      Component Types by Structure
+                    </Label>
+                    <div className="space-y-2.5">
+                      {selectedStructures.map((s) => {
+                        const structKey = `${s.structureType}-${s.id || s.title}`;
+                        const selectedIds = compTypesByStruct[structKey] || [];
+                        const eligibleComps = (compTypesLib?.data || []).filter((c: any) => {
+                          if (s.structureType === "PLATFORM") return c.plat === 1;
+                          if (s.structureType === "PIPELINE") return c.pipe === 1;
+                          return true;
+                        });
+
+                        return (
+                          <div
+                            key={structKey}
+                            className="p-3 rounded-2xl border border-border bg-muted/20 space-y-2"
+                          >
+                            <div className="flex items-center justify-between">
+                              <div className="flex items-center gap-2 text-xs font-bold">
+                                <span
+                                  className={cn(
+                                    "text-[9px] font-bold px-1.5 py-0.5 rounded",
+                                    s.structureType === "PLATFORM"
+                                      ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+                                      : "bg-blue-500/10 text-blue-600 dark:text-blue-400"
+                                  )}
+                                >
+                                  {s.structureType}
+                                </span>
+                                <span>{s.title}</span>
+                              </div>
+                              <span className="text-[11px] text-muted-foreground font-semibold">
+                                {selectedIds.length} selected
+                              </span>
+                            </div>
+
+                            {eligibleComps.length === 0 ? (
+                              <p className="text-[11px] text-muted-foreground italic">
+                                No component types available for {s.structureType}.
+                              </p>
+                            ) : (
+                              <div className="flex flex-wrap gap-1.5">
+                                {eligibleComps.map((c: any) => {
+                                  const idVal = String(c.id);
+                                  const isSelected = selectedIds.includes(idVal);
+                                  return (
+                                    <button
+                                      key={idVal}
+                                      type="button"
+                                      disabled={isLocked}
+                                      onClick={() => toggleCompType(structKey, idVal)}
+                                      className={cn(
+                                        "px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition-all",
+                                        isSelected
+                                          ? "bg-indigo-600 text-white border-indigo-600"
+                                          : "bg-background border-border text-muted-foreground hover:text-foreground",
+                                        isLocked && "opacity-60 cursor-not-allowed"
+                                      )}
+                                    >
+                                      {c.name}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {/* Fleet Picker */}
+                {!isLocked && (
+                  <div className="space-y-2.5 pt-1">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <div className="flex items-center gap-1 bg-muted p-1 rounded-xl w-fit">
+                        {(["ALL", "PLATFORM", "PIPELINE"] as const).map((t) => (
+                          <button
+                            key={t}
+                            type="button"
+                            onClick={() => setStructureTypeFilter(t)}
+                            className={cn(
+                              "px-3 py-1 rounded-lg text-[11px] font-bold transition-all",
+                              structureTypeFilter === t
+                                ? "bg-background text-foreground shadow-sm"
+                                : "text-muted-foreground hover:text-foreground"
+                            )}
+                          >
+                            {t}
+                          </button>
+                        ))}
+                      </div>
+                      <div className="relative w-full sm:w-64">
+                        <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
+                        <Input
+                          placeholder="Search platforms & pipelines..."
+                          value={structureSearch}
+                          onChange={(e) => setStructureSearch(e.target.value)}
+                          className="pl-8 h-8 rounded-xl text-xs"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="border border-border rounded-2xl overflow-y-auto max-h-[260px]">
+                      <table className="w-full text-left border-collapse text-xs">
+                        <thead className="sticky top-0 bg-muted/90 backdrop-blur text-muted-foreground font-bold text-[10px] uppercase tracking-wider border-b border-border z-10">
+                          <tr>
+                            <th className="px-4 py-2.5">Structure</th>
+                            <th className="px-4 py-2.5">Field</th>
+                            <th className="px-4 py-2.5">Type</th>
+                            <th className="px-4 py-2.5 text-right">Action</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-border">
+                          {platLoading || pipeLoading ? (
+                            <tr>
+                              <td
+                                colSpan={4}
+                                className="px-4 py-8 text-center text-muted-foreground"
+                              >
+                                Loading fleet structures...
+                              </td>
+                            </tr>
+                          ) : availableStructures.length === 0 ? (
+                            <tr>
+                              <td
+                                colSpan={4}
+                                className="px-4 py-8 text-center text-muted-foreground"
+                              >
+                                No matching structures found.
+                              </td>
+                            </tr>
+                          ) : (
+                            availableStructures.map((s, idx) => {
+                              const alreadyAdded = selectedStructures.some(
+                                (x) => x.title === s.title
+                              );
+                              return (
+                                <tr
+                                  key={`${s.structureType}-${s.title}-${idx}`}
+                                  className="hover:bg-muted/40 transition-colors"
+                                >
+                                  <td className="px-4 py-2.5 font-semibold">
+                                    {s.title}
+                                  </td>
+                                  <td className="px-4 py-2.5 text-muted-foreground">
+                                    {s.fieldName || "—"}
+                                  </td>
+                                  <td className="px-4 py-2.5">
+                                    <span
+                                      className={cn(
+                                        "px-2 py-0.5 rounded text-[10px] font-bold",
+                                        s.structureType === "PLATFORM"
+                                          ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+                                          : "bg-blue-500/10 text-blue-600 dark:text-blue-400"
+                                      )}
+                                    >
+                                      {s.structureType}
+                                    </span>
+                                  </td>
+                                  <td className="px-4 py-2.5 text-right">
+                                    <Button
+                                      type="button"
+                                      size="sm"
+                                      variant={alreadyAdded ? "secondary" : "ghost"}
+                                      disabled={alreadyAdded}
+                                      onClick={() => addStructure(s)}
+                                      className="h-7 rounded-lg text-[11px] font-semibold gap-1"
+                                    >
+                                      {alreadyAdded ? (
+                                        <>
+                                          <Check className="h-3 w-3" />
+                                          Added
+                                        </>
+                                      ) : (
+                                        <>
+                                          <Plus className="h-3 w-3" />
+                                          Add
+                                        </>
+                                      )}
+                                    </Button>
+                                  </td>
+                                </tr>
+                              );
+                            })
+                          )}
+                        </tbody>
+                      </table>
+                      {!platLoading && !pipeLoading && (
+                        <div className="px-4">
+                          <ScrollSentinel
+                            hasNextPage={platHasNextPage || pipeHasNextPage}
+                            isFetchingNextPage={platFetchingNextPage || pipeFetchingNextPage}
+                            onLoadMore={() => {
+                              if (platHasNextPage) fetchNextPlatforms();
+                              if (pipeHasNextPage) fetchNextPipelines();
+                            }}
+                            loadedCount={availableStructures.length}
+                            totalItems={null}
+                            hideWhenDone={true}
+                          />
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </CardContent>
+            </Card>
+          </div>
+        </div>
+      </div>
+
+      <TaskGroupLibraryDialog
+        open={libraryOpen}
+        onOpenChange={setLibraryOpen}
+        onSelectGroup={applyTaskGroup}
+        onLibraryChanged={() => mutateGroups()}
+      />
+
+      <DeleteConfirmDialog
+        open={deleteOpen}
+        onOpenChange={setDeleteOpen}
+        onConfirm={handleDelete}
+        loading={isDeleting}
+        title="Delete Inspection Plan"
+        description={`Are you sure you want to permanently delete "${name}"?`}
+      />
+    </div>
+  );
 }

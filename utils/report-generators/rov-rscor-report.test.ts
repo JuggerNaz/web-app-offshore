@@ -23,6 +23,10 @@ describe("generateROVRSCORReport", () => {
                 scour_depth: "0",
                 Burial_percent: "100",
                 Exposed_pile: "No",
+                cp_rdg: "-950",
+                cp_rdg_additional: [
+                    { location: "6 o'clock", reading: "-920" },
+                ],
             },
             description: "No significant findings",
         },
@@ -118,6 +122,10 @@ describe("generateROVRSCORReport", () => {
             expect(recordedTexts).toContain("Scour Depth");
             expect(recordedTexts).toContain("Burial %");
             expect(recordedTexts).toContain("Exposed Pile");
+            expect(recordedTexts).toContain("CP Reading");
+            expect(recordedTexts).toContain("-950 mV");
+            expect(recordedTexts).toContain("-920 mV");
+            expect(recordedTexts.some(t => t.includes("Additional CP (6 o'clock): -920 mV"))).toBe(true);
 
             // Verify "0 mm" is rendered for records where burial > 0
             expect(recordedTexts).toContain("0 mm");
@@ -131,6 +139,64 @@ describe("generateROVRSCORReport", () => {
             expect(recordedTexts).toContain("HOM N454-N455");
             expect(recordedTexts).toContain("HOM N453-N454");
             expect(recordedTexts).toContain("PILE LEG A3");
+        } finally {
+            const idx = (jsPDF.API as any).events.indexOf(initHook);
+            if (idx !== -1) {
+                (jsPDF.API as any).events.splice(idx, 1);
+            }
+        }
+    });
+
+    it("renders Diving SCOUR report title, CP Reading column, and Additional CP postfix in findings", async () => {
+        const recordedTexts: string[] = [];
+        const initHook = [
+            "initialized",
+            function (this: any) {
+                const origText = this.text;
+                this.text = function (...args: any[]) {
+                    if (Array.isArray(args[0])) {
+                        recordedTexts.push(...args[0].map(String));
+                    } else {
+                        recordedTexts.push(String(args[0]));
+                    }
+                    return origText.apply(this, args);
+                };
+            }
+        ];
+        (jsPDF.API as any).events.push(initHook);
+
+        try {
+            const divingScourRecords = [
+                {
+                    inspection_type_code: "SCOUR",
+                    structure_components: { q_id: "HOM N454-N455" },
+                    inspection_data: {
+                        scour_location: "Leg : A3",
+                        scour_depth: "100",
+                        Burial_percent: "80",
+                        Exposed_pile: "No",
+                        cp_rdg: "-960",
+                        cp_rdg_additional: [
+                            { location: "12 o'clock", reading: "-910" },
+                        ],
+                    },
+                    description: "Diving scour check",
+                },
+            ];
+
+            const result = await generateROVRSCORReport(
+                divingScourRecords,
+                { ...sampleHeader, inspMethod: "DIVING" },
+                sampleCompany,
+                { returnBlob: true, showSignatures: true, sowReportNo: "AM26-016-02" }
+            );
+
+            expect(result).toBeInstanceOf(Blob);
+            expect(recordedTexts).toContain("Scour Survey Sketch Report (Diving)");
+            expect(recordedTexts).toContain("CP Reading");
+            expect(recordedTexts).toContain("-960 mV");
+            expect(recordedTexts).toContain("-910 mV");
+            expect(recordedTexts.some(t => t.includes("Additional CP (12 o'clock): -910 mV"))).toBe(true);
         } finally {
             const idx = (jsPDF.API as any).events.indexOf(initHook);
             if (idx !== -1) {

@@ -550,20 +550,118 @@ export function AttachmentEditorDialog({
         toast.success(`Moved to position #${targetIndex + 1}`);
     };
 
+    const getExtensionFromMime = (mime?: string | null): string => {
+        if (!mime) return '';
+        const clean = mime.split(';')[0].trim().toLowerCase();
+        const mimeMap: Record<string, string> = {
+            'image/jpeg': '.jpg',
+            'image/jpg': '.jpg',
+            'image/png': '.png',
+            'image/webp': '.webp',
+            'image/gif': '.gif',
+            'image/bmp': '.bmp',
+            'image/svg+xml': '.svg',
+            'image/tiff': '.tiff',
+            'image/heic': '.heic',
+            'image/heif': '.heif',
+            'image/avif': '.avif',
+            'video/mp4': '.mp4',
+            'video/webm': '.webm',
+            'video/quicktime': '.mov',
+            'video/x-msvideo': '.avi',
+            'video/x-ms-wmv': '.wmv',
+            'application/pdf': '.pdf',
+            'text/plain': '.txt',
+            'text/csv': '.csv',
+            'application/msword': '.doc',
+            'application/vnd.openxmlformats-officedocument.wordprocessingml.document': '.docx',
+            'application/vnd.ms-excel': '.xls',
+            'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': '.xlsx',
+        };
+        if (mimeMap[clean]) return mimeMap[clean];
+        if (clean.startsWith('image/')) return `.${clean.slice('image/'.length).replace(/[^a-z0-9]/g, '') || 'jpg'}`;
+        return '';
+    };
+
+    const extractExtensionFromPath = (pathOrName?: string | null): string => {
+        if (!pathOrName || pathOrName.startsWith('blob:') || pathOrName.startsWith('data:')) return '';
+        const withoutQuery = pathOrName.split(/[?#]/)[0];
+        const fileName = withoutQuery.split(/[/\\]/).pop() || '';
+        const match = fileName.match(/(\.[a-z][a-z0-9]{1,4})$/i);
+        return match ? match[1].toLowerCase() : '';
+    };
+
+    const resolveDownloadFilename = (
+        att: any,
+        url: string,
+        res?: Response,
+        blob?: Blob
+    ): string => {
+        const rawBaseName = (att?.name || att?.title || `attachment-${activeIndex + 1}`).trim();
+        if (/(\.[a-z][a-z0-9]{1,4})$/i.test(rawBaseName)) {
+            return rawBaseName;
+        }
+
+        let ext = '';
+
+        // 1. Check Content-Disposition filename from server response
+        const contentDisposition = res?.headers?.get('content-disposition');
+        if (contentDisposition) {
+            const utf8Match = contentDisposition.match(/filename\*=UTF-8''([^;\s]+)/i);
+            const plainMatch = contentDisposition.match(/filename="?([^";\n]+)"?/i);
+            const headerFileName = utf8Match?.[1]
+                ? decodeURIComponent(utf8Match[1])
+                : plainMatch?.[1]
+                    ? decodeURIComponent(plainMatch[1])
+                    : '';
+            ext = extractExtensionFromPath(headerFileName);
+        }
+
+        // 2. Check replacement file, attachment path, or URL
+        if (!ext && replacedFile?.name) {
+            ext = extractExtensionFromPath(replacedFile.name);
+        }
+        if (!ext) {
+            ext = extractExtensionFromPath(att?.path || att?.meta?.path || att?.url || url);
+        }
+
+        // 3. Check MIME type from blob, response Content-Type, or attachment metadata
+        if (!ext) {
+            ext = getExtensionFromMime(
+                blob?.type ||
+                res?.headers?.get('content-type') ||
+                replacedFile?.type ||
+                att?.mimeType ||
+                att?.meta?.mimeType
+            );
+        }
+
+        // 4. Fallback based on attachment type
+        if (!ext) {
+            const kind = (replacedFileType || att?.type || att?.meta?.type || '').toUpperCase();
+            if (kind === 'PHOTO' || kind === 'IMAGE') ext = '.jpg';
+            else if (kind === 'VIDEO') ext = '.mp4';
+            else if (kind === 'DOCUMENT' || kind === 'PDF') ext = '.pdf';
+        }
+
+        return ext ? `${rawBaseName}${ext}` : rawBaseName;
+    };
+
     const handleDownloadCurrent = async () => {
         if (!activeAttachment) return;
+        const url = replacementPreviewUrl || activeAttachment.previewUrl || (activeAttachment.id ? `/api/attachment/url?id=${encodeURIComponent(activeAttachment.id)}` : (activeAttachment.path ? `/api/attachment/download?path=${encodeURIComponent(activeAttachment.path)}` : ''));
         try {
-            const url = activeAttachment.previewUrl || (activeAttachment.id ? `/api/attachment/url?id=${encodeURIComponent(activeAttachment.id)}` : (activeAttachment.path ? `/api/attachment/download?path=${encodeURIComponent(activeAttachment.path)}` : ''));
-            const saveName = activeAttachment.name || activeAttachment.title || `attachment-${activeIndex + 1}`;
             if (!url) {
                 toast.error("Download URL not found");
                 return;
             }
-            toast.info(`Preparing download for "${saveName}"...`);
+            const initialName = resolveDownloadFilename(activeAttachment, url);
+            toast.info(`Preparing download for "${initialName}"...`);
             const downloadUrl = url.includes('/api/attachment/') ? `${url}${url.includes('?') ? '&' : '?'}download=true` : url;
             const res = await fetch(downloadUrl);
             if (!res.ok) throw new Error(`HTTP ${res.status}`);
             const blob = await res.blob();
+            const saveName = resolveDownloadFilename(activeAttachment, url, res, blob);
             const blobUrl = window.URL.createObjectURL(blob);
             const a = document.createElement('a');
             a.href = blobUrl;
@@ -575,12 +673,11 @@ export function AttachmentEditorDialog({
             toast.success(`Downloaded "${saveName}" to local drive`);
         } catch (err: any) {
             console.warn("Direct blob download failed, falling back to anchor:", err);
-            const url = activeAttachment.previewUrl || (activeAttachment.id ? `/api/attachment/url?id=${encodeURIComponent(activeAttachment.id)}` : (activeAttachment.path ? `/api/attachment/download?path=${encodeURIComponent(activeAttachment.path)}` : ''));
             if (url) {
                 const downloadUrl = url.includes('/api/attachment/') ? `${url}${url.includes('?') ? '&' : '?'}download=true` : url;
                 const a = document.createElement('a');
                 a.href = downloadUrl;
-                a.download = activeAttachment.name || activeAttachment.title || 'attachment';
+                a.download = resolveDownloadFilename(activeAttachment, url);
                 a.target = '_blank';
                 a.rel = 'noopener noreferrer';
                 document.body.appendChild(a);

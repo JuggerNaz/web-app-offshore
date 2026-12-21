@@ -1,10 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { runDatabaseBackup, BackupOptions } from "@/utils/backup-helper";
 import { createClient } from "@/utils/supabase/server";
+import { rejectViewerWrite } from "@/utils/tenant-auth";
 
 export const maxDuration = 300; // Allow up to 5 minutes (Next.js route segment config, honored by Netlify)
 
 export async function POST(request: NextRequest) {
+  const denied = await rejectViewerWrite(request);
+  if (denied) return denied;
   // 1. Authenticate user request
   const supabase = createClient();
   const { data: { user }, error: authError } = await supabase.auth.getUser();

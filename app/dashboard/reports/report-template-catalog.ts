@@ -91,7 +91,7 @@ export const REPORT_TEMPLATES = {
         { id: "diving-clean-report", name: "Cleaning Inspection (Diving)", icon: FileBarChart, description: "Cleaning inspection (CLEAN) report with surface condition and methods.", requires: ["jobpack", "structure", "sow_report"] },
         { id: "diving-mpins-report", name: "Magnetic Particle Inspection (Diving)", icon: FileBarChart, description: "Detailed magnetic particle inspection (MPINS) report with clock readings and segmentation.", requires: ["jobpack", "structure", "sow_report"] },
         { id: "diving-utwtk-report", name: "UT Wall Thickness Inspection (Diving)", icon: FileBarChart, description: "UT Wall Thickness Inspection (UTWTK) report with clock readings.", requires: ["jobpack", "structure", "sow_report"] },
-        { id: "diving-szone-report", name: "Splash Zone Inspection (Diving)", icon: FileBarChart, description: "Splash zone wall thickness and CP inspection summary with grouped clock positions", requires: ["jobpack", "structure", "sow_report"] },
+        { id: "diving-szone-report", name: "Splash Zone Inspection (Diving)", icon: FileBarChart, description: "Splash zone wall thickness, CP, coating coverage, component/coating condition, and marine growth summary", requires: ["jobpack", "structure", "sow_report"] },
         { id: "diving-cpsurv-report", name: "Cathodic Protection Survey Report (Diving)", icon: FileBarChart, description: "Landscape CP survey report (Diving) with pre/post dive calibration and CP potential readings", requires: ["jobpack", "structure", "sow_report"] },
         { id: "diving-cpclb-report", name: "CP Calibration Report (Diving)", icon: FileBarChart, description: "CP calibration in water survey data and validation", requires: ["jobpack", "structure", "sow_report"] },
         { id: "diving-utclb-report", name: "UT Calibration Report (Diving)", icon: FileBarChart, description: "UT calibration survey data and validation", requires: ["jobpack", "structure", "sow_report"] },
@@ -106,7 +106,7 @@ export const REPORT_TEMPLATES = {
         { id: "diving-dcond-uw-report", name: "Conductor Inspection Underwater (Diving)", icon: FileBarChart, description: "Portrait Conductor underwater inspection report (< 0 elevation) combining GVINS, CVINS, CPSURV, UTWTK.", requires: ["jobpack", "structure", "sow_report"] },
         { id: "diving-dcond-ts-report", name: "Conductor Inspection Above Water (Diving)", icon: FileBarChart, description: "Portrait Conductor topside inspection report (>= 0 elevation) combining GVINS, CVINS, CPSURV, UTWTK.", requires: ["jobpack", "structure", "sow_report"] },
         { id: "diving-dcond-report", name: "Conductor Inspection (Diving)", icon: FileBarChart, description: "Portrait combined Conductor inspection report (Above & Underwater) combining GVINS, CVINS, CPSURV, UTWTK.", requires: ["jobpack", "structure", "sow_report"] },
-        { id: "diving-fmd-report", name: "Flooded Member Inspection Report (Diving)", icon: FileText, description: "Portrait Flooded Member Inspection report (Diving) — QID, Elevation, Dive No., Flooded, Grouted, and findings.", requires: ["jobpack", "structure", "sow_report"] },
+        { id: "diving-fmd-report", name: "Flooded Member Inspection Report (Diving)", icon: FileText, description: "Portrait Flooded Member Inspection report (Diving) — QID, Elevation, Dive No., Member Status, and findings.", requires: ["jobpack", "structure", "sow_report"] },
         { id: "diving-measu-report", name: "Measurement Dimensional Survey Report (Diving)", icon: FileText, description: "Portrait Measurement Dimensional Survey report (Diving) — QID, Elevation, Dive No., Type, Unit, Result, and findings.", requires: ["jobpack", "structure", "sow_report"] },
         { id: "diving-rrisi-report", name: "Riser Inspection Report with Sketch (Diving)", icon: FileText, description: "Portrait Riser Survey report (Diving) with Sketch — QID, Elevation, Dive No., CP, UT, and findings.", requires: ["jobpack", "structure", "sow_report"] },
         { id: "diving-rrisi-detail-report", name: "Riser Inspection Summary Report without Sketch (Diving)", icon: FileText, description: "Portrait Riser Survey summary report (Diving) without Sketch — QID, Elevation, Dive No., CP, UT, and findings.", requires: ["jobpack", "structure", "sow_report"] },
@@ -116,6 +116,9 @@ export const REPORT_TEMPLATES = {
         { id: "diving-itisi-detail-report", name: "I-Tube Inspection Summary Report without Sketch (Diving)", icon: FileText, description: "Portrait I-Tube Survey summary report (Diving) without Sketch — QID, Elevation, Dive No., CP, UT, and findings.", requires: ["jobpack", "structure", "sow_report"] },
         { id: "diving-item-report", name: "Item Inspection Report (Diving)", icon: FileBarChart, description: "Portrait Item Inspection report (Diving) — QID, Elevation, Dive No., CP, Item Type, Description, and findings.", requires: ["jobpack", "structure", "sow_report"] },
         { id: "diving-itmain-report", name: "Item Maintenance Inspection Report (Diving)", icon: FileBarChart, description: "Portrait Item Maintenance report (Diving) — QID, Elevation, Dive No., Angle, Dim 1, Dim 2, Dim 3, and findings.", requires: ["jobpack", "structure", "sow_report"] },
+        { id: "diving-scour-report", name: "Scour Inspection Report (Diving)", icon: FileText, description: "Portrait Diving Scour Inspection report (SCOUR) — QID, Elevation, Dive No., Location, Scour Depth, Burial %, Exposed Pile, CP Reading, and findings.", requires: ["jobpack", "structure", "sow_report"] },
+        { id: "diving-scour-sketch-report", name: "Scour Survey Sketch Report (Diving)", icon: FileBarChart, description: "Detailed landscape graphical Diving scour survey (SCOUR) of horizontal members with graphical mudline profiles, CP readings, and findings.", requires: ["jobpack", "structure", "sow_report"] },
+        { id: "diving-scour-sketch-v2-report", name: "Scour Survey Sketch Report v2 (Diving)", icon: FileBarChart, description: "Detailed landscape Diving scour survey sketch report v2 (SCOUR) with side-by-side graphical layout, CP readings, and findings.", requires: ["jobpack", "structure", "sow_report"] },
     ],
 
     final_report: [
@@ -206,6 +209,9 @@ export const TOC_SECTIONS: TocSectionItem[] = [
   { id: 12, name: "Base Level Survey", templates: [
       { id: "rov-rscor-survey-report", name: "Scour Survey Report (ROV)", mode: "ROV" },
       { id: "rov-scour-report", name: "Scour Survey Sketch Report (ROV)", mode: "ROV" },
+      { id: "diving-scour-report", name: "Scour Inspection Report (Diving)", mode: "Diving" },
+      { id: "diving-scour-sketch-report", name: "Scour Survey Sketch Report (Diving)", mode: "Diving" },
+      { id: "diving-scour-sketch-v2-report", name: "Scour Survey Sketch Report v2 (Diving)", mode: "Diving" },
       { id: "rov-rwdi-report", name: "Water Depth Measurement Survey Report (ROV)", mode: "ROV" },
       { id: "rov-ricmi-report", name: "Inclinometer Reading Inspection Report (ROV)", mode: "ROV" }
   ]},
@@ -294,6 +300,9 @@ export const PIPELINE_TOC_SECTIONS: TocSectionItem[] = [
   { id: 108, name: "Base Level & Scour Survey", templates: [
       { id: "rov-rscor-survey-report", name: "Scour Survey Report (ROV)", mode: "ROV" },
       { id: "rov-scour-report", name: "Scour Survey Sketch Report (ROV)", mode: "ROV" },
+      { id: "diving-scour-report", name: "Scour Inspection Report (Diving)", mode: "Diving" },
+      { id: "diving-scour-sketch-report", name: "Scour Survey Sketch Report (Diving)", mode: "Diving" },
+      { id: "diving-scour-sketch-v2-report", name: "Scour Survey Sketch Report v2 (Diving)", mode: "Diving" },
       { id: "rov-rwdi-report", name: "Water Depth Measurement Survey Report (ROV)", mode: "ROV" }
   ]},
   { id: 109, name: "Seabed Survey", templates: [

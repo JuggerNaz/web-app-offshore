@@ -23,8 +23,11 @@ export const GET = withTenant(async (request) => {
 
     const paginationParams = getPaginationParams(request);
     const includeInactive = searchParams.get("include_inactive") === "true";
+    const activeOnly = searchParams.get("active_only") === "true";
     let query = supabase.from("inspection_type").select("*", { count: "exact" });
-    if (!includeInactive) {
+    if (activeOnly) {
+        query = query.eq("is_active", true);
+    } else if (!includeInactive) {
         query = query.or("is_active.eq.true,is_active.is.null");
     }
     query = applyPagination(query, paginationParams);

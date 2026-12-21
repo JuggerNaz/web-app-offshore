@@ -3,6 +3,7 @@ import { createClient, createAdminClient, isServiceRoleConfigured } from "@/util
 import { apiSuccess } from "@/utils/api-response";
 import { handleSupabaseError } from "@/utils/api-error-handler";
 import { withAuth } from "@/utils/with-auth";
+import { syncPlatformInventory } from "@/utils/platform-inventory";
 import type { Database } from "@/supabase/schema";
 
 type StructureComponentUpdate =
@@ -38,7 +39,7 @@ export const PATCH = withAuth(
     // Fetch existing component metadata to synchronize legacy del flags in metadata
     const { data: currentRec } = await supabase
       .from("structure_components")
-      .select("metadata, is_deleted")
+      .select("structure_id, metadata, is_deleted")
       .eq("id", componentId)
       .maybeSingle();
 
@@ -82,6 +83,15 @@ export const PATCH = withAuth(
       return handleSupabaseError(error, "Failed to update structure component");
     }
 
+    const syncClient = useAdmin ? adminSupabase : supabase;
+    const targetStructureId = data?.structure_id ?? currentRec?.structure_id;
+    if (targetStructureId) {
+      await syncPlatformInventory(syncClient, targetStructureId);
+    }
+    if (currentRec?.structure_id && data?.structure_id && currentRec.structure_id !== data.structure_id) {
+      await syncPlatformInventory(syncClient, currentRec.structure_id);
+    }
+
     return apiSuccess(data);
   }
 );
@@ -107,6 +117,12 @@ export const DELETE = withAuth(
       );
     }
 
+    const { data: existingComp } = await supabase
+      .from("structure_components")
+      .select("structure_id")
+      .eq("id", componentId)
+      .maybeSingle();
+
     const { error } = await supabase
       .from("structure_components")
       .delete()
@@ -114,6 +130,10 @@ export const DELETE = withAuth(
 
     if (error) {
       return handleSupabaseError(error, "Failed to delete structure component");
+    }
+
+    if (existingComp?.structure_id) {
+      await syncPlatformInventory(supabase, existingComp.structure_id);
     }
 
     return apiSuccess({ success: true });
