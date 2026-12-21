@@ -6,11 +6,31 @@ import {
   UserRole,
   ROLE_HIERARCHY,
   hasMinimumRole,
+  resolveEffectiveRole,
+  isViewerRole,
   Profile,
   Company,
   CompanyMembership,
 } from "./role-auth-base";
 import { getUserMembership } from "./role-auth";
+
+const MUTATING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+const READ_ONLY_POST_PATHS = new Set([
+  "/api/smart-query/execute",
+  "/api/reports/generate",
+  "/api/interface/export",
+  "/api/ai/analyze-image",
+]);
+
+function isViewerBlockedRequest(request: NextRequest): boolean {
+  const method = (request.method || "GET").toUpperCase();
+  if (!MUTATING_METHODS.has(method)) return false;
+  if (method === "POST") {
+    const pathname = request.nextUrl?.pathname || new URL(request.url).pathname;
+    if (READ_ONLY_POST_PATHS.has(pathname)) return false;
+  }
+  return true;
+}
 
 export interface TenantContext {
   params: Promise<any>;
@@ -20,6 +40,8 @@ export interface TenantContext {
   company: Company;
   memberships: CompanyMembership[];
   companyId: string;
+  effectiveRole: UserRole;
+  canEdit: boolean;
 }
 
 type TenantHandler = (
@@ -62,7 +84,12 @@ export function withTenant(handler: TenantHandler) {
         return apiForbidden(result.error);
       }
 
-      const { profile, membership, company, memberships } = result;
+      const { profile, membership, company, memberships, userRole } = result as any;
+      const effectiveRole = resolveEffectiveRole(membership?.role, userRole?.role, memberships);
+
+      if (effectiveRole === "viewer" && isViewerBlockedRequest(request)) {
+        return apiForbidden("View-only access: Viewers cannot create, edit, or delete data.");
+      }
 
       return await handler(request, {
         params: context.params,
@@ -72,6 +99,8 @@ export function withTenant(handler: TenantHandler) {
         company,
         memberships,
         companyId: company.id,
+        effectiveRole,
+        canEdit: effectiveRole !== "viewer",
       });
     } catch (error) {
       console.error("[withTenant] Error:", error);
@@ -163,6 +192,27 @@ export function withTenantLight(handler: TenantPartialHandler) {
         return apiForbidden("No active company membership found");
       }
 
+      if (isViewerBlockedRequest(request)) {
+        const [{ data: memRow }, { data: roleRow }] = await Promise.all([
+          (supabase as any)
+            .from("company_memberships")
+            .select("role")
+            .eq("user_id", user.id)
+            .eq("company_id", resolvedCompanyId)
+            .eq("is_active", true)
+            .maybeSingle(),
+          (supabase as any)
+            .from("user_roles")
+            .select("role")
+            .eq("user_id", user.id)
+            .maybeSingle(),
+        ]);
+
+        if (isViewerRole(memRow?.role, roleRow?.role)) {
+          return apiForbidden("View-only access: Viewers cannot create, edit, or delete data.");
+        }
+      }
+
       return await handler(request, {
         params: context.params,
         user,
@@ -173,4 +223,62 @@ export function withTenantLight(handler: TenantPartialHandler) {
       return apiForbidden("Tenant resolution failed");
     }
   };
+}
+
+/**
+ * Helper for standalone route handlers (not wrapped in withTenant/withRole)
+ * to block mutating requests from Viewer users.
+ */
+export async function rejectViewerWrite(request: NextRequest | Request): Promise<NextResponse | null> {
+  const method = (request.method || "GET").toUpperCase();
+  if (!MUTATING_METHODS.has(method)) return null;
+
+  const url = new URL(request.url);
+  if (method === "POST" && READ_ONLY_POST_PATHS.has(url.pathname)) {
+    return null;
+  }
+
+  try {
+    const supabase = createClient();
+    const user = await getAuthUser(supabase);
+    if (!user) {
+      return apiUnauthorized("Authentication required");
+    }
+
+    const companyId =
+      url.searchParams.get("company_id") ||
+      request.headers.get("x-company-id") ||
+      ("cookies" in request ? request.cookies.get("active_company_id")?.value : undefined);
+
+    let memQuery = (supabase as any)
+      .from("company_memberships")
+      .select("role, company_id")
+      .eq("user_id", user.id)
+      .eq("is_active", true);
+
+    if (companyId) {
+      memQuery = memQuery.eq("company_id", companyId);
+    }
+
+    const [{ data: memRows }, { data: roleRow }] = await Promise.all([
+      memQuery,
+      (supabase as any)
+        .from("user_roles")
+        .select("role")
+        .eq("user_id", user.id)
+        .maybeSingle(),
+    ]);
+
+    const memberships = Array.isArray(memRows) ? memRows : memRows ? [memRows] : [];
+    const primaryRole = memberships[0]?.role;
+
+    if (isViewerRole(primaryRole, roleRow?.role, memberships)) {
+      return apiForbidden("View-only access: Viewers cannot create, edit, or delete data.");
+    }
+
+    return null;
+  } catch (err) {
+    console.error("[rejectViewerWrite] Error:", err);
+    return apiForbidden("Permission verification failed");
+  }
 }

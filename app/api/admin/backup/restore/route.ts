@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { runDatabaseRestore } from "@/utils/backup-helper";
 import { createClient } from "@/utils/supabase/server";
+import { rejectViewerWrite } from "@/utils/tenant-auth";
 import fs from "fs";
 import path from "path";
 
@@ -43,6 +44,8 @@ export async function GET(request: NextRequest) {
 
 // POST: Execute restore from selected file
 export async function POST(request: NextRequest) {
+  const denied = await rejectViewerWrite(request);
+  if (denied) return denied;
   const supabase = createClient();
   const { data: { user }, error: authError } = await supabase.auth.getUser();
   if (authError || !user) {
@@ -124,6 +127,8 @@ export async function POST(request: NextRequest) {
 
 // DELETE: Delete a backup file
 export async function DELETE(request: NextRequest) {
+  const denied = await rejectViewerWrite(request);
+  if (denied) return denied;
   const supabase = createClient();
   const { data: { user }, error: authError } = await supabase.auth.getUser();
   if (authError || !user) {

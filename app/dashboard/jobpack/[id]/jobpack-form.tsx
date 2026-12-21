@@ -69,6 +69,8 @@ import moment from "moment";
 import { VesselManager, VesselRecord } from "@/components/jobpack/vessel-manager";
 import { SOWDialog } from "@/components/jobpack/sow-dialog";
 import { StructurePicker, type StructureOption } from "@/components/structure-picker";
+import { PlannedModePanel } from "@/components/jobpack/planned-mode-panel";
+import type { PlanningRecord } from "@/utils/planning-types";
 
 
 type JobpackValues = z.infer<typeof JobpackSchema>;
@@ -236,6 +238,11 @@ export default function JobpackForm({ id: propId }: { id?: string }) {
   const [isSaving, setIsSaving] = useState(false);
   const [vesselHistory, setVesselHistory] = useState<VesselRecord[]>([]);
 
+  // Planned Mode state
+  const [selectedPlanIds, setSelectedPlanIds] = useState<number[]>([]);
+  const [selectedPlanTasks, setSelectedPlanTasks] = useState<Record<string, boolean>>({});
+  const [plannedTaskCodes, setPlannedTaskCodes] = useState<Set<string>>(new Set());
+
   // SOW Dialog state
   const [sowDialogOpen, setSOWDialogOpen] = useState(false);
   const [sowStructure, setSOWStructure] = useState<any>(null);
@@ -383,6 +390,12 @@ export default function JobpackForm({ id: propId }: { id?: string }) {
         }
       }
       if (metadata.compTypes) setCompTypesByStruct(metadata.compTypes);
+      if (Array.isArray(metadata.linked_plan_ids)) {
+        setSelectedPlanIds(metadata.linked_plan_ids);
+      }
+      if (Array.isArray(metadata.planned_task_codes)) {
+        setPlannedTaskCodes(new Set(metadata.planned_task_codes));
+      }
       if (metadata.jobTypes) setJobTypeByStruct(metadata.jobTypes);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -492,6 +505,122 @@ export default function JobpackForm({ id: propId }: { id?: string }) {
     }
   }, [selectedStructures, activeStructKey]);
 
+  const applyPlansToScope = async (
+    plans: PlanningRecord[],
+    planTasks: Record<string, boolean>
+  ) => {
+    if (plans.length === 0) return;
+
+    // 1. Resolve all structures from selected plans (preserving ad-hoc structures)
+    const nextStructures = [...selectedStructures];
+    const resolvedPlanStructKeys: string[] = [];
+
+    for (const plan of plans) {
+      for (const ps of plan.metadata?.selectedStructures || []) {
+        let structId = ps.id;
+        const structType = ps.structureType === "PIPELINE" ? "PIPELINE" : "PLATFORM";
+
+        if (!structId && ps.title) {
+          try {
+            const endpoint =
+              structType === "PIPELINE"
+                ? `/api/pipeline?page=1&pageSize=10&q=${encodeURIComponent(ps.title)}`
+                : `/api/platform?page=1&pageSize=10&q=${encodeURIComponent(ps.title)}`;
+            const res = await fetcher(endpoint);
+            const match = (res?.data || []).find(
+              (r: any) => String(r.title || "").toLowerCase() === ps.title.toLowerCase()
+            );
+            if (match) {
+              structId = structType === "PIPELINE" ? match.pipe_id : match.plat_id;
+            }
+          } catch {
+            // fallback below
+          }
+        }
+
+        if (!structId) continue;
+        const key = `${structType}-${structId}`;
+        resolvedPlanStructKeys.push(key);
+
+        if (!nextStructures.some((s) => `${s.type}-${s.id}` === key)) {
+          nextStructures.push({
+            id: structId,
+            type: structType,
+            title: ps.title,
+            fieldName: ps.fieldName || undefined,
+          });
+        }
+      }
+    }
+
+    // 2. Collect checked tasks in priority order (first selected plan wins duplicates)
+    const availableTypes: any[] = inspectionTypes?.data || [];
+    const chosenTasks: any[] = [];
+    const chosenCodes = new Set<string>();
+
+    for (const plan of plans) {
+      for (const pt of plan.metadata?.tasks || []) {
+        const isChecked = Boolean(planTasks[`${plan.id}:${pt.code}`]);
+        if (!isChecked || chosenCodes.has(pt.code)) continue;
+        chosenCodes.add(pt.code);
+        const fullType =
+          availableTypes.find(
+            (it: any) =>
+              String(it.code || "").toUpperCase() === String(pt.code || "").toUpperCase() ||
+              (pt.id && it.id === pt.id)
+          ) || pt;
+        chosenTasks.push(fullType);
+      }
+    }
+
+    // 3. Assign planned tasks & component types to each planned structure (preserving ad-hoc items)
+    const nextInspections = { ...inspectionsByStruct };
+    const nextCompTypes = { ...compTypesByStruct };
+
+    for (const plan of plans) {
+      const planCompTypes = plan.metadata?.compTypes || {};
+      for (const ps of plan.metadata?.selectedStructures || []) {
+        const structType = ps.structureType === "PIPELINE" ? "PIPELINE" : "PLATFORM";
+        const matchedStruct = nextStructures.find(
+          (s) =>
+            s.type === structType &&
+            (s.id === ps.id ||
+              String(s.title || "").toLowerCase() === String(ps.title || "").toLowerCase())
+        );
+        if (!matchedStruct) continue;
+        const targetKey = `${matchedStruct.type}-${matchedStruct.id}`;
+        const sourceKey = `${structType}-${ps.id || ps.title}`;
+        const planCompIds = planCompTypes[sourceKey] || planCompTypes[targetKey] || [];
+        if (planCompIds.length > 0) {
+          const existingIds = nextCompTypes[targetKey] || [];
+          nextCompTypes[targetKey] = Array.from(new Set([...existingIds, ...planCompIds]));
+        }
+      }
+    }
+
+    for (const key of resolvedPlanStructKeys) {
+      const existingList = nextInspections[key] || [];
+      const merged = [...existingList];
+      for (const t of chosenTasks) {
+        if (!merged.some((x) => x.code === t.code || (t.id && x.id === t.id))) {
+          merged.push(t);
+        }
+      }
+      nextInspections[key] = merged;
+    }
+
+    setSelectedStructures(nextStructures);
+    setInspectionsByStruct(nextInspections);
+    setCompTypesByStruct(nextCompTypes);
+    setPlannedTaskCodes(chosenCodes);
+    if (resolvedPlanStructKeys.length > 0 && !activeStructKey) {
+      setActiveStructKey(resolvedPlanStructKeys[0]);
+    }
+    toast.success(
+      `Applied ${plans.length} plan(s): ${resolvedPlanStructKeys.length} structure(s), ${chosenTasks.length} task(s)`
+    );
+  };
+
   const toggleInspection = (insp: any, structureKey?: string) => {
     const targetKey = structureKey || activeStructKey;
     if (!targetKey) {
@@ -500,6 +629,16 @@ export default function JobpackForm({ id: propId }: { id?: string }) {
     }
     const currentList = inspectionsByStruct[targetKey] || [];
     const exists = currentList.some((item) => item.id === insp.id);
+
+    // In PLANNED mode, prevent adding an ad-hoc duplicate of a task already in the selected plan(s)
+    if (
+      !exists &&
+      form.getValues("plantype") === "PLANNED" &&
+      plannedTaskCodes.has(insp.code)
+    ) {
+      toast.info(`${insp.code} is already included from the selected plan(s).`);
+      return;
+    }
 
     let newList: any[] = [];
     if (exists) {
@@ -591,6 +730,11 @@ export default function JobpackForm({ id: propId }: { id?: string }) {
       }
     }
 
+    if (values.plantype === "PLANNED" && selectedPlanIds.length === 0) {
+      toast.error("Please select at least one pending plan or switch Plan Type to INSTANT");
+      return;
+    }
+
     setIsSaving(true);
     const { id: _, name, status, metadata, ...rest } = values;
 
@@ -617,6 +761,12 @@ export default function JobpackForm({ id: propId }: { id?: string }) {
         vessel: vesselHistory.length > 0
           ? [...vesselHistory].sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())[0].name
           : (values.vessel || ""),
+        ...(values.plantype === "PLANNED" && selectedPlanIds.length > 0
+          ? {
+              linked_plan_ids: selectedPlanIds,
+              planned_task_codes: Array.from(plannedTaskCodes),
+            }
+          : {}),
       },
     };
 
@@ -628,6 +778,30 @@ export default function JobpackForm({ id: propId }: { id?: string }) {
         method,
         body: JSON.stringify(submissionValues),
       });
+
+      const savedJobpack = response?.data;
+      if (
+        savedJobpack?.id &&
+        values.plantype === "PLANNED" &&
+        selectedPlanIds.length > 0
+      ) {
+        const planAction =
+          values.status === "CLOSED" ? "COMPLETE_AND_RESCHEDULE" : "ASSIGN_JOBPACK";
+        await Promise.allSettled(
+          selectedPlanIds.map((planId) =>
+            fetcher("/api/inspection-planning", {
+              method: "PATCH",
+              body: JSON.stringify({
+                id: planId,
+                action: planAction,
+                jobpackId: savedJobpack.id,
+                jobpackName: savedJobpack.name || name,
+                structureKeys: selectedStructures.map((s: any) => `${s.type}-${s.id}`),
+              }),
+            })
+          )
+        );
+      }
 
       toast.success(`Job Pack ${isNew ? "created" : "updated"} successfully`);
       if (isNew) {
@@ -660,7 +834,8 @@ export default function JobpackForm({ id: propId }: { id?: string }) {
   }
 
   return (
-    <div className="flex-1 w-full flex flex-col overflow-y-auto overflow-x-hidden custom-scrollbar bg-slate-50/30 dark:bg-transparent animate-in fade-in duration-700">
+    <div className="relative flex-1 w-full flex flex-col overflow-hidden">
+      <div className="flex-1 w-full flex flex-col overflow-y-auto overflow-x-hidden custom-scrollbar bg-slate-50/30 dark:bg-transparent animate-in fade-in duration-700">
       <div className="max-w-[1600px] mx-auto w-full p-8 space-y-8">
         {/* Header */}
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-6 pb-2">
@@ -884,6 +1059,27 @@ export default function JobpackForm({ id: propId }: { id?: string }) {
                       )}
 
                     </div>
+
+                    {form.watch("plantype") === "PLANNED" && (
+                      <PlannedModePanel
+                        isClosed={isClosed}
+                        tasktype={form.watch("tasktype") === "COMPONENT" ? "COMPONENT" : "STRUCTURE"}
+                        defaultStartDate={form.watch("istart") ?? undefined}
+                        selectedPlanIds={selectedPlanIds}
+                        selectedPlanTasks={selectedPlanTasks}
+                        onChangeSelection={(ids, tasks) => {
+                          setSelectedPlanIds(ids);
+                          setSelectedPlanTasks(tasks);
+                        }}
+                        onApplyPlansToScope={applyPlansToScope}
+                        onSwitchToInstant={() => {
+                          form.setValue("plantype", "INSTANT");
+                          setSelectedPlanIds([]);
+                          setSelectedPlanTasks({});
+                          setPlannedTaskCodes(new Set());
+                        }}
+                      />
+                    )}
 
                     <div className="space-y-4">
                       <Label className="text-[10px] font-black uppercase tracking-widest text-slate-400">Inspection Mode</Label>
@@ -1501,6 +1697,7 @@ export default function JobpackForm({ id: propId }: { id?: string }) {
         />
       )}
 
+      </div>
     </div>
   );
 }

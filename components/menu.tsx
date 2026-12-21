@@ -312,6 +312,15 @@ const DashboardMenu = ({ isCollapsed }: { isCollapsed?: boolean }) => {
                 text="Interface"
               />
             )}
+            {(isModuleAllowed("Interface") || isModuleAllowed("QA-QC")) && (
+              <MenuLink
+                href="/dashboard/utilities/processed-kp"
+                isCollapsed={isCollapsed}
+                label="Processed KP"
+                icon={<MapPin className="h-[18px] w-[18px] text-emerald-500" />}
+                text="Processed KP"
+              />
+            )}
             {isModuleAllowed("User Data") && (
               <MenuLink
                 href="/dashboard/user-data"

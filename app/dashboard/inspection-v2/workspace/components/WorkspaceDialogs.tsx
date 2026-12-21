@@ -5,22 +5,22 @@ import { format } from "date-fns";
 import { toast } from "sonner";
 import { parseClientDate, toDatetimeLocalString, toUtcIsoTimestamp } from "@/utils/client-date";
 import { doesInspectionTypeMatchMode } from "@/utils/inspection-mode";
-import { 
-    Clock, 
-    Activity, 
-    X, 
-    AlertTriangle, 
-    Search, 
-    Plus, 
-    Check, 
-    ChevronRight, 
-    Layers, 
-    Info, 
-    Camera, 
-    Trash2, 
-    CloudUpload, 
-    Paperclip, 
-    FileText, 
+import {
+    Clock,
+    Activity,
+    X,
+    AlertTriangle,
+    Search,
+    Plus,
+    Check,
+    ChevronRight,
+    Layers,
+    Info,
+    Camera,
+    Trash2,
+    CloudUpload,
+    Paperclip,
+    FileText,
     Video,
     History,
     ArrowRightLeft,
@@ -91,7 +91,7 @@ interface WorkspaceDialogsProps {
     setPendingAttachments: React.Dispatch<React.SetStateAction<any[]>>;
     onCompSpecSuccess?: (updatedComp: any) => void;
     setActiveDep?: (dep: any) => void;
-    
+
     // States
     states: {
         isDiveSetupOpen: boolean;
@@ -123,6 +123,9 @@ interface WorkspaceDialogsProps {
         rmgiPreviewOpen: boolean;
         fmdPreviewOpen: boolean;
         divingFmdPreviewOpen?: boolean;
+        divingScourPreviewOpen?: boolean;
+        divingScourSketchPreviewOpen?: boolean;
+        divingScourSketchV2PreviewOpen?: boolean;
         divingMeasuPreviewOpen?: boolean;
         divingRrisiPreviewOpen?: boolean;
         divingRrisiDetailPreviewOpen?: boolean;
@@ -225,7 +228,7 @@ interface WorkspaceDialogsProps {
     };
 
 
-    
+
     // Setters
     setters: {
         setIsDiveSetupOpen: (open: boolean) => void;
@@ -250,6 +253,9 @@ interface WorkspaceDialogsProps {
         setRmgiPreviewOpen: (open: boolean) => void;
         setFmdPreviewOpen: (open: boolean) => void;
         setDivingFmdPreviewOpen?: (open: boolean) => void;
+        setDivingScourPreviewOpen?: (open: boolean) => void;
+        setDivingScourSketchPreviewOpen?: (open: boolean) => void;
+        setDivingScourSketchV2PreviewOpen?: (open: boolean) => void;
         setDivingMeasuPreviewOpen?: (open: boolean) => void;
         setDivingRrisiPreviewOpen?: (open: boolean) => void;
         setDivingRrisiDetailPreviewOpen?: (open: boolean) => void;
@@ -335,7 +341,7 @@ interface WorkspaceDialogsProps {
     };
 
 
-    
+
     // Handlers
     handlers: {
         generatePipelineEventSketchReport?: () => void;
@@ -359,6 +365,12 @@ interface WorkspaceDialogsProps {
         generateFMDReportBlob: (printFriendly?: boolean, showSignatures?: boolean) => Promise<Blob | void>;
         generateDivingFMDReport?: () => void;
         generateDivingFMDReportBlob?: (printFriendly?: boolean, showSignatures?: boolean) => Promise<Blob | void>;
+        generateDivingScourReport?: () => void;
+        generateDivingScourReportBlob?: (printFriendly?: boolean, showSignatures?: boolean) => Promise<Blob | void>;
+        generateDivingScourSketchReport?: () => void;
+        generateDivingScourSketchReportBlob?: (printFriendly?: boolean, showSignatures?: boolean) => Promise<Blob | void>;
+        generateDivingScourSketchV2Report?: () => void;
+        generateDivingScourSketchV2ReportBlob?: (printFriendly?: boolean, showSignatures?: boolean) => Promise<Blob | void>;
         generateDivingMEASUReport?: () => void;
         generateDivingMEASUReportBlob?: (printFriendly?: boolean, showSignatures?: boolean) => Promise<Blob | void>;
         generateDivingRRISIReport?: () => void;
@@ -461,7 +473,7 @@ interface WorkspaceDialogsProps {
         generateDivingITISIDetailReportBlob?: (printFriendly?: boolean, showSignatures?: boolean) => Promise<Blob | void>;
     };
 
-    
+
     refs: {
         fileInputRef: React.RefObject<HTMLInputElement | null>;
     };
@@ -513,6 +525,9 @@ export function WorkspaceDialogs({
         mPreviewOpen,
         fmdPreviewOpen,
         divingFmdPreviewOpen,
+        divingScourPreviewOpen,
+        divingScourSketchPreviewOpen,
+        divingScourSketchV2PreviewOpen,
         divingMeasuPreviewOpen,
         divingRrisiPreviewOpen,
         divingRrisiDetailPreviewOpen,
@@ -635,6 +650,9 @@ export function WorkspaceDialogs({
         setRmgiPreviewOpen,
         setFmdPreviewOpen,
         setDivingFmdPreviewOpen,
+        setDivingScourPreviewOpen,
+        setDivingScourSketchPreviewOpen,
+        setDivingScourSketchV2PreviewOpen,
         setDivingMeasuPreviewOpen,
         setDivingRrisiPreviewOpen,
         setDivingRrisiDetailPreviewOpen,
@@ -1116,7 +1134,7 @@ export function WorkspaceDialogs({
                                         const parsed = raw ? JSON.parse(raw) : {};
                                         parsed.lastActiveDepId = String(rawId);
                                         sessionStorage.setItem("agy_inspection_workspace_v10", JSON.stringify(parsed));
-                                    } catch (_) {}
+                                    } catch (_) { }
                                 }
                                 setActiveDep?.(newDep);
                             }
@@ -1152,7 +1170,7 @@ export function WorkspaceDialogs({
                                         const parsed = raw ? JSON.parse(raw) : {};
                                         parsed.lastActiveDepId = String(rawId);
                                         sessionStorage.setItem("agy_inspection_workspace_v10", JSON.stringify(parsed));
-                                    } catch (_) {}
+                                    } catch (_) { }
                                 }
                                 setActiveDep?.(newDep);
                             }
@@ -1181,19 +1199,19 @@ export function WorkspaceDialogs({
                                     onChange={e => {
                                         const localVal = e.target.value;
                                         if (!localVal) return;
- 
+
                                         const d = parseClientDate(localVal);
                                         const newTime = toUtcIsoTimestamp(localVal);
- 
+
                                         let updatedTime = editingEvent.time;
- 
+
                                         if (lastStartEventForEdit) {
                                             const startAt = parseDbDate(lastStartEventForEdit.event_time).getTime();
                                             const nowAt = d.getTime();
                                             const diffSecs = Math.max(0, Math.floor((nowAt - startAt) / 1000));
                                             updatedTime = formatTime((lastStartEventForEdit.tape_counter_start || 0) + diffSecs);
                                         }
- 
+
                                         setEditingEvent({ ...editingEvent, eventTime: newTime, time: updatedTime, referenceNo: '' });
                                     }}
                                     className="font-mono font-bold bg-blue-50/30 dark:bg-blue-900/10 border-blue-100 dark:border-blue-900/30 focus:ring-blue-500 dark:text-slate-200"
@@ -1265,8 +1283,8 @@ export function WorkspaceDialogs({
                         <div className="space-y-4">
                             <div className="space-y-1.5">
                                 <Label className="text-[10px] font-black uppercase text-slate-400 dark:text-slate-500 tracking-widest ml-1">Video Tape Number / Name</Label>
-                                <Input 
-                                    value={editTapeNo} 
+                                <Input
+                                    value={editTapeNo}
                                     onChange={(e) => setEditTapeNo(e.target.value.replace(/\s+/g, "").toUpperCase())}
                                     placeholder="Enter tape reference (no spaces)..."
                                     className="h-11 text-sm font-bold bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-800 dark:text-slate-200 focus:bg-white dark:focus:bg-slate-800 focus:ring-4 focus:ring-blue-500/5 transition-all"
@@ -1284,8 +1302,8 @@ export function WorkspaceDialogs({
                                         Reassign Deployment
                                     </Badge>
                                 </div>
-                                <Select 
-                                    value={String(editTapeDeploymentId || activeDep?.id || "")} 
+                                <Select
+                                    value={String(editTapeDeploymentId || activeDep?.id || "")}
                                     onValueChange={(val) => setEditTapeDeploymentId && setEditTapeDeploymentId(val)}
                                 >
                                     <SelectTrigger className="h-10 text-xs font-bold bg-white dark:bg-slate-900 border-slate-300 dark:border-slate-800 text-slate-900 dark:text-slate-100">
@@ -1312,9 +1330,9 @@ export function WorkspaceDialogs({
                             <div className="grid grid-cols-2 gap-4">
                                 <div className="space-y-1.5">
                                     <Label className="text-[10px] font-black uppercase text-slate-400 dark:text-slate-500 tracking-widest ml-1">Chapter No.</Label>
-                                    <Input 
+                                    <Input
                                         type="number"
-                                        value={editTapeChapter} 
+                                        value={editTapeChapter}
                                         onChange={(e) => setEditTapeChapter(e.target.value)}
                                         className="h-11 text-sm font-bold bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-800 dark:text-slate-200 focus:bg-white dark:focus:bg-slate-800 focus:ring-4 focus:ring-blue-500/5 transition-all"
                                     />
@@ -1339,8 +1357,8 @@ export function WorkspaceDialogs({
 
                             <div className="space-y-1.5">
                                 <Label className="text-[10px] font-black uppercase text-slate-400 dark:text-slate-500 tracking-widest ml-1">Tape Remarks</Label>
-                                <Input 
-                                    value={editTapeRemarks} 
+                                <Input
+                                    value={editTapeRemarks}
                                     onChange={(e) => setEditTapeRemarks(e.target.value)}
                                     placeholder="Optional notes..."
                                     className="h-11 text-sm font-bold bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-800 dark:text-slate-200 focus:bg-white dark:focus:bg-slate-800 focus:ring-4 focus:ring-blue-500/5 transition-all"
@@ -1406,7 +1424,7 @@ export function WorkspaceDialogs({
                 </DialogContent>
             </Dialog>
 
-             <Dialog open={isNewTapeOpen} onOpenChange={setIsNewTapeOpen}>
+            <Dialog open={isNewTapeOpen} onOpenChange={setIsNewTapeOpen}>
                 <DialogContent className="sm:max-w-[425px] dark:bg-slate-950 dark:border-slate-800">
                     <DialogHeader>
                         <DialogTitle>Create New Tape</DialogTitle>
@@ -1415,7 +1433,7 @@ export function WorkspaceDialogs({
                         </DialogDescription>
                     </DialogHeader>
                     <div className="grid gap-4 py-4">
-                         <div className="grid grid-cols-4 items-center gap-4">
+                        <div className="grid grid-cols-4 items-center gap-4">
                             <Label htmlFor="ws_new_tape_no" className="text-right text-sm font-semibold">Tape No</Label>
                             <Input
                                 id="ws_new_tape_no"
@@ -1446,7 +1464,7 @@ export function WorkspaceDialogs({
                             />
                         </div>
                     </div>
-                     <div className="flex justify-end gap-2">
+                    <div className="flex justify-end gap-2">
                         <Button variant="outline" onClick={() => setIsNewTapeOpen(false)} className="dark:border-slate-800 dark:hover:bg-slate-800 dark:text-slate-300">Cancel</Button>
                         <Button
                             onClick={async () => {
@@ -1525,9 +1543,9 @@ export function WorkspaceDialogs({
                         </div>
                         <div className="flex items-center gap-2 pr-6">
                             {viewingRecordAttachments && viewingRecordAttachments.length > 1 && (
-                                <Button 
-                                    size="sm" 
-                                    variant="outline" 
+                                <Button
+                                    size="sm"
+                                    variant="outline"
                                     onClick={handleResetRecordAttachmentsOrder}
                                     className="h-8 text-xs font-semibold gap-1.5 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 shadow-sm"
                                     title="Reset attachments to default chronological order"
@@ -1598,11 +1616,11 @@ export function WorkspaceDialogs({
 
                                             <div className="aspect-video bg-slate-950 flex items-center justify-center text-white relative">
                                                 {(!att.meta?.type || att.meta.type === 'PHOTO') ? (
-                                                    <img 
-                                                        src={publicUrl} 
-                                                        className="w-full h-full object-contain cursor-pointer" 
-                                                        onClick={() => setEditingAttachment({ ...att, publicUrl, recordAttachments: viewingRecordAttachments })} 
-                                                        title={att.name} 
+                                                    <img
+                                                        src={publicUrl}
+                                                        className="w-full h-full object-contain cursor-pointer"
+                                                        onClick={() => setEditingAttachment({ ...att, publicUrl, recordAttachments: viewingRecordAttachments })}
+                                                        title={att.name}
                                                     />
                                                 ) : (
                                                     <div className="flex flex-col items-center gap-2 opacity-60">
@@ -1611,10 +1629,10 @@ export function WorkspaceDialogs({
                                                     </div>
                                                 )}
                                                 <div className="absolute inset-x-0 bottom-0 bg-black/60 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center p-2">
-                                                    <Button 
-                                                        size="sm" 
-                                                        variant="secondary" 
-                                                        className="w-full text-[10px] h-7 font-black uppercase tracking-wider" 
+                                                    <Button
+                                                        size="sm"
+                                                        variant="secondary"
+                                                        className="w-full text-[10px] h-7 font-black uppercase tracking-wider"
                                                         onClick={() => setEditingAttachment({ ...att, publicUrl, recordAttachments: viewingRecordAttachments })}
                                                     >
                                                         Open Preview & Edit
@@ -1634,7 +1652,7 @@ export function WorkspaceDialogs({
                                 })}
                             </div>
                         ) : (
-                             <div className="h-40 flex flex-col items-center justify-center text-slate-400 dark:text-slate-600 border-2 border-dashed border-slate-100 dark:border-slate-800 rounded-xl">
+                            <div className="h-40 flex flex-col items-center justify-center text-slate-400 dark:text-slate-600 border-2 border-dashed border-slate-100 dark:border-slate-800 rounded-xl">
                                 <Paperclip className="w-8 h-8 mb-2 opacity-20" />
                                 <span className="text-[10px] font-black uppercase tracking-widest">No attachments found</span>
                             </div>
@@ -1647,79 +1665,79 @@ export function WorkspaceDialogs({
                 <DialogContent className="max-w-5xl max-h-[90vh] flex flex-col p-6 bg-white dark:bg-slate-950 border-none shadow-2xl overflow-hidden">
                     <DialogHeader>
                         <DialogTitle className="flex items-center gap-2">
-                             <div className="bg-blue-600 p-1.5 rounded-lg shadow-lg shadow-blue-500/20 dark:shadow-blue-500/10">
+                            <div className="bg-blue-600 p-1.5 rounded-lg shadow-lg shadow-blue-500/20 dark:shadow-blue-500/10">
                                 <Camera className="w-4 h-4 text-white" />
-                             </div>
+                            </div>
                             <span className="font-black uppercase tracking-widest text-slate-800 dark:text-slate-200">Media Management</span>
                         </DialogTitle>
                         <DialogDescription className="text-[10px] font-bold uppercase text-slate-400 dark:text-slate-500 tracking-wider">Session Attachments & External Uploads</DialogDescription>
                     </DialogHeader>
-                    
-                    <div className="flex-1 min-h-0 mt-6 flex flex-col gap-5 overflow-hidden">
-                         {pendingAttachments.length > 0 && (
-                            <div className="flex-shrink-0 bg-blue-50/30 dark:bg-blue-900/10 border border-blue-100 dark:border-blue-900/30 rounded-xl p-3">
-                                 <h4 className="text-[10px] font-black uppercase text-blue-700 dark:text-blue-400 tracking-widest mb-3 flex items-center justify-between">
-                                     <div className="flex items-center gap-2">
-                                         <Paperclip className="w-3 h-3" /> {pendingAttachments.length} Pending Attachments
-                                     </div>
-                                     <span className="text-[8px] bg-blue-100 dark:bg-blue-900/50 px-2 py-0.5 rounded-full">Final Review</span>
-                                 </h4>
-                                 <ScrollArea className="h-40">
-                                     <div className="flex gap-4 pb-4 px-1">
-                                          {pendingAttachments.map((att) => (
-                                             <div key={att.id} className="w-56 flex-shrink-0 bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl p-2 relative group shadow-sm hover:shadow-md transition-all">
-                                                 <div className="aspect-video bg-slate-100 dark:bg-slate-900 rounded-lg overflow-hidden mb-3 border border-slate-50 dark:border-slate-800">
-                                                     {att.previewUrl ? (
-                                                         <img 
-                                                             src={att.previewUrl} 
-                                                             className="w-full h-full object-cover cursor-pointer" 
-                                                             onClick={() => setEditingAttachment(att)}
-                                                         />
-                                                     ) : (
-                                                         <div className="h-full flex items-center justify-center bg-slate-50 dark:bg-slate-900">
-                                                             <FileText className="w-6 h-6 text-slate-300 dark:text-slate-700" />
-                                                         </div>
-                                                     )}
-                                                 </div>
-                                                 <div className="space-y-2.5">
-                                                     <div>
-                                                         <Label className="text-[8px] font-black uppercase text-blue-600 dark:text-blue-400 tracking-widest ml-1 mb-1 block">Attachment Title</Label>
-                                                         <Input 
-                                                             value={att.title} 
-                                                             onChange={(e) => setPendingAttachments(prev => prev.map(a => a.id === att.id ? { ...a, title: e.target.value } : a))}
-                                                             className="h-8 text-[11px] font-black border-slate-100 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 focus:bg-white dark:focus:bg-slate-800 focus:border-blue-400 dark:focus:border-blue-900 focus:ring-4 focus:ring-blue-500/5 transition-all shadow-none placeholder:text-slate-300 dark:text-slate-200"
-                                                             placeholder="Enter Title..."
-                                                         />
-                                                     </div>
-                                                     <div>
-                                                         <Label className="text-[8px] font-black uppercase text-slate-400 dark:text-slate-500 tracking-widest ml-1 mb-1 block">Remark / Observation</Label>
-                                                         <Input 
-                                                             value={att.description} 
-                                                             onChange={(e) => setPendingAttachments(prev => prev.map(a => a.id === att.id ? { ...a, description: e.target.value } : a))}
-                                                             className="h-8 text-[10px] font-medium border-slate-100 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 focus:bg-white dark:focus:bg-slate-800 focus:border-blue-300 dark:focus:border-blue-900 focus:ring-4 focus:ring-blue-500/5 transition-all italic shadow-none placeholder:text-slate-300 dark:text-slate-300"
-                                                             placeholder="Add detail..."
-                                                         />
-                                                     </div>
-                                                 </div>
-                                                  <button 
-                                                     onClick={() => setPendingAttachments(prev => prev.filter(a => a.id !== att.id))} 
-                                                     className="absolute -top-2 -right-2 w-6 h-6 rounded-full bg-red-600 text-white flex items-center justify-center shadow-xl hover:bg-black transition-all hover:scale-110 active:scale-90 border-2 border-white dark:border-slate-950"
-                                                     title="Remove Attachment"
-                                                 >
-                                                     <Trash2 className="w-3 h-3" />
-                                                 </button>
-                                             </div>
-                                         ))}
-                                     </div>
-                                 </ScrollArea>
-                            </div>
-                         )}
 
-                         <div className="flex-1 grid grid-cols-4 gap-6 overflow-hidden min-h-0">
+                    <div className="flex-1 min-h-0 mt-6 flex flex-col gap-5 overflow-hidden">
+                        {pendingAttachments.length > 0 && (
+                            <div className="flex-shrink-0 bg-blue-50/30 dark:bg-blue-900/10 border border-blue-100 dark:border-blue-900/30 rounded-xl p-3">
+                                <h4 className="text-[10px] font-black uppercase text-blue-700 dark:text-blue-400 tracking-widest mb-3 flex items-center justify-between">
+                                    <div className="flex items-center gap-2">
+                                        <Paperclip className="w-3 h-3" /> {pendingAttachments.length} Pending Attachments
+                                    </div>
+                                    <span className="text-[8px] bg-blue-100 dark:bg-blue-900/50 px-2 py-0.5 rounded-full">Final Review</span>
+                                </h4>
+                                <ScrollArea className="h-40">
+                                    <div className="flex gap-4 pb-4 px-1">
+                                        {pendingAttachments.map((att) => (
+                                            <div key={att.id} className="w-56 flex-shrink-0 bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl p-2 relative group shadow-sm hover:shadow-md transition-all">
+                                                <div className="aspect-video bg-slate-100 dark:bg-slate-900 rounded-lg overflow-hidden mb-3 border border-slate-50 dark:border-slate-800">
+                                                    {att.previewUrl ? (
+                                                        <img
+                                                            src={att.previewUrl}
+                                                            className="w-full h-full object-cover cursor-pointer"
+                                                            onClick={() => setEditingAttachment(att)}
+                                                        />
+                                                    ) : (
+                                                        <div className="h-full flex items-center justify-center bg-slate-50 dark:bg-slate-900">
+                                                            <FileText className="w-6 h-6 text-slate-300 dark:text-slate-700" />
+                                                        </div>
+                                                    )}
+                                                </div>
+                                                <div className="space-y-2.5">
+                                                    <div>
+                                                        <Label className="text-[8px] font-black uppercase text-blue-600 dark:text-blue-400 tracking-widest ml-1 mb-1 block">Attachment Title</Label>
+                                                        <Input
+                                                            value={att.title}
+                                                            onChange={(e) => setPendingAttachments(prev => prev.map(a => a.id === att.id ? { ...a, title: e.target.value } : a))}
+                                                            className="h-8 text-[11px] font-black border-slate-100 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 focus:bg-white dark:focus:bg-slate-800 focus:border-blue-400 dark:focus:border-blue-900 focus:ring-4 focus:ring-blue-500/5 transition-all shadow-none placeholder:text-slate-300 dark:text-slate-200"
+                                                            placeholder="Enter Title..."
+                                                        />
+                                                    </div>
+                                                    <div>
+                                                        <Label className="text-[8px] font-black uppercase text-slate-400 dark:text-slate-500 tracking-widest ml-1 mb-1 block">Remark / Observation</Label>
+                                                        <Input
+                                                            value={att.description}
+                                                            onChange={(e) => setPendingAttachments(prev => prev.map(a => a.id === att.id ? { ...a, description: e.target.value } : a))}
+                                                            className="h-8 text-[10px] font-medium border-slate-100 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 focus:bg-white dark:focus:bg-slate-800 focus:border-blue-300 dark:focus:border-blue-900 focus:ring-4 focus:ring-blue-500/5 transition-all italic shadow-none placeholder:text-slate-300 dark:text-slate-300"
+                                                            placeholder="Add detail..."
+                                                        />
+                                                    </div>
+                                                </div>
+                                                <button
+                                                    onClick={() => setPendingAttachments(prev => prev.filter(a => a.id !== att.id))}
+                                                    className="absolute -top-2 -right-2 w-6 h-6 rounded-full bg-red-600 text-white flex items-center justify-center shadow-xl hover:bg-black transition-all hover:scale-110 active:scale-90 border-2 border-white dark:border-slate-950"
+                                                    title="Remove Attachment"
+                                                >
+                                                    <Trash2 className="w-3 h-3" />
+                                                </button>
+                                            </div>
+                                        ))}
+                                    </div>
+                                </ScrollArea>
+                            </div>
+                        )}
+
+                        <div className="flex-1 grid grid-cols-4 gap-6 overflow-hidden min-h-0">
                             <div className="col-span-1 flex flex-col gap-3">
                                 <Label className="text-[10px] font-black uppercase text-slate-500 dark:text-slate-400 tracking-widest pl-1">External Media</Label>
-                                <Button 
-                                    variant="outline" 
+                                <Button
+                                    variant="outline"
                                     className="flex-1 border-dashed border-2 flex flex-col items-center justify-center gap-3 hover:bg-blue-50/50 dark:hover:bg-blue-900/10 hover:border-blue-300 dark:hover:border-blue-800 transition-all border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/50 rounded-2xl group"
                                     onClick={() => fileInputRef.current?.click()}
                                 >
@@ -1735,13 +1753,13 @@ export function WorkspaceDialogs({
                             </div>
 
                             <div className="col-span-3 flex flex-col gap-3 overflow-hidden min-h-0">
-                                 <Label className="text-[10px] font-black uppercase text-slate-500 dark:text-slate-400 tracking-widest flex items-center justify-between pl-1">
+                                <Label className="text-[10px] font-black uppercase text-slate-500 dark:text-slate-400 tracking-widest flex items-center justify-between pl-1">
                                     <span>Stream Session Grabs</span>
                                     <span className="bg-slate-100 dark:bg-slate-800 px-2 py-0.5 rounded-full text-[9px] text-slate-400 dark:text-slate-500 font-bold">{recordedFiles.filter(f => f.type === 'photo').length} Found</span>
                                 </Label>
                                 <ScrollArea className="flex-1 border border-slate-100 dark:border-slate-800 rounded-2xl bg-slate-50/20 dark:bg-slate-950/20 p-4">
                                     <div className="grid grid-cols-3 gap-4 pb-4">
-                                         {recordedFiles.filter(f => f.type === 'photo').length === 0 ? (
+                                        {recordedFiles.filter(f => f.type === 'photo').length === 0 ? (
                                             <div className="col-span-3 h-48 flex flex-col items-center justify-center text-slate-300 dark:text-slate-700 border-2 border-dashed border-slate-100 dark:border-slate-800 rounded-xl space-y-2">
                                                 <Camera className="w-8 h-8 opacity-20" />
                                                 <span className="text-[10px] font-black uppercase tracking-widest italic opacity-50">No stream snapshots captured yet</span>
@@ -1749,8 +1767,8 @@ export function WorkspaceDialogs({
                                         ) : recordedFiles.filter(f => f.type === 'photo').map((file) => {
                                             const isSelected = pendingAttachments.some(a => a.previewUrl === file.url);
                                             return (
-                                                <div 
-                                                    key={file.id} 
+                                                <div
+                                                    key={file.id}
                                                     onClick={() => {
                                                         if (isSelected) setPendingAttachments(prev => prev.filter(a => a.previewUrl !== file.url));
                                                         else {
@@ -1796,14 +1814,14 @@ export function WorkspaceDialogs({
                     </div>
 
                     <div className="pt-6 mt-6 flex justify-between items-center border-t border-slate-100 dark:border-slate-800">
-                         <div className="flex items-center gap-3">
+                        <div className="flex items-center gap-3">
                             <div className="bg-slate-100 dark:bg-slate-950 rounded-full px-4 py-2 border border-slate-200 dark:border-slate-800">
                                 <span className="text-[10px] font-black uppercase text-slate-500 dark:text-slate-400 tracking-widest">{pendingAttachments.length} Selected</span>
                             </div>
                             {pendingAttachments.length > 0 && <span className="text-[10px] font-bold text-amber-500 dark:text-amber-400 animate-pulse">Set titles & descriptions above ↑</span>}
-                         </div>
-                        <Button 
-                            className="bg-blue-600 hover:bg-blue-700 text-white font-black uppercase tracking-[0.15em] px-12 h-12 rounded-full shadow-2xl shadow-blue-500/30 transition-all hover:scale-[1.02] active:scale-[0.98] text-[11px]" 
+                        </div>
+                        <Button
+                            className="bg-blue-600 hover:bg-blue-700 text-white font-black uppercase tracking-[0.15em] px-12 h-12 rounded-full shadow-2xl shadow-blue-500/30 transition-all hover:scale-[1.02] active:scale-[0.98] text-[11px]"
                             onClick={() => setIsAttachmentManagerOpen(false)}
                         >
                             Sync with Record
@@ -1820,7 +1838,7 @@ export function WorkspaceDialogs({
                 mode="view"
             />
 
-            <AttachmentEditorDialog 
+            <AttachmentEditorDialog
                 open={!!editingAttachment}
                 onOpenChange={(open) => !open && setEditingAttachment(null)}
                 attachment={editingAttachment}
@@ -2042,13 +2060,13 @@ export function WorkspaceDialogs({
                                 <span>Defect Alert</span>
                                 {pendingRule?.referenceNo && <span className="bg-red-100 dark:bg-red-900/50 px-1.5 py-0.5 rounded">Ref: {pendingRule.referenceNo}</span>}
                             </div>
-                             <div className="text-xs font-medium text-red-700 dark:text-red-300 leading-relaxed">
+                            <div className="text-xs font-medium text-red-700 dark:text-red-300 leading-relaxed">
                                 {pendingRule?.alertMessage || "Defect criteria exceeded."}
                             </div>
                         </div>
- 
+
                         <div className="flex gap-3 pt-2">
-                             <Button
+                            <Button
                                 variant="outline"
                                 className="flex-1 h-10 text-xs font-bold border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800 transition-all text-slate-600 dark:text-slate-400 uppercase tracking-wide"
                                 onClick={() => {
@@ -2091,7 +2109,7 @@ export function WorkspaceDialogs({
                                     (r.inspection_date === recordRow.inspection_date && r.inspection_time > recordRow.inspection_time))
                             ) : false;
                             const isNewRecord = !editingRecordId;
- 
+
                             return (
                                 <>
                                     {!isNewRecord && hasNewerAnomalies && (
@@ -2108,7 +2126,7 @@ export function WorkspaceDialogs({
                             );
                         })()}
                         <div className="flex gap-3 pt-2">
-                             <Button
+                            <Button
                                 variant="outline"
                                 className="flex-1 h-10 text-xs font-bold border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800 transition-all text-slate-600 dark:text-slate-400 uppercase tracking-wide"
                                 onClick={() => {
@@ -2138,8 +2156,8 @@ export function WorkspaceDialogs({
             </Dialog>
 
             {/* Component Elevation Suggestion Dialog */}
-            <Dialog 
-                open={!!elevationSuggestion} 
+            <Dialog
+                open={!!elevationSuggestion}
                 onOpenChange={(open) => {
                     if (!open && elevationSuggestion) {
                         applyComponentChange?.(elevationSuggestion.newComponent, false);
@@ -2164,8 +2182,8 @@ export function WorkspaceDialogs({
                     </div>
 
                     <div className="mt-4 flex flex-col sm:flex-row gap-2">
-                        <Button 
-                            variant="outline" 
+                        <Button
+                            variant="outline"
                             className="flex-1 font-bold text-slate-600 dark:text-slate-400 border-slate-300 dark:border-slate-700 text-xs uppercase tracking-wider"
                             onClick={() => {
                                 if (elevationSuggestion) {
@@ -2176,7 +2194,7 @@ export function WorkspaceDialogs({
                         >
                             Keep Current ({elevationSuggestion?.currentElevation}m)
                         </Button>
-                        <Button 
+                        <Button
                             className="flex-1 font-bold bg-blue-600 hover:bg-blue-700 text-white text-xs uppercase tracking-wider"
                             onClick={() => {
                                 if (elevationSuggestion) {
@@ -2198,16 +2216,16 @@ export function WorkspaceDialogs({
                             <AlertTriangle className="w-6 h-6" />
                             <DialogTitle className="text-lg font-bold uppercase tracking-tight">Warning: Data Impact</DialogTitle>
                         </div>
-                         <DialogDescription className="text-slate-600 dark:text-slate-400 font-medium">
+                        <DialogDescription className="text-slate-600 dark:text-slate-400 font-medium">
                             Changing the {pendingReclass?.type === 'COMPONENT' ? 'Component' : 'Task Type'} while editing an existing record will hide fields not present in the new specification.
                         </DialogDescription>
                     </DialogHeader>
- 
-                     {pendingReclass?.orphanedFields && pendingReclass.orphanedFields.length > 0 && (
+
+                    {pendingReclass?.orphanedFields && pendingReclass.orphanedFields.length > 0 && (
                         <div className="mt-4 p-4 bg-amber-50 dark:bg-amber-950/30 rounded-lg border border-amber-100 dark:border-amber-900/30">
                             <p className="text-[10px] font-bold text-amber-700 dark:text-amber-500 uppercase tracking-widest mb-2">Impacted Fields (Will be archived):</p>
                             <div className="flex flex-wrap gap-2">
-                                 {pendingReclass.orphanedFields.map((f: string) => (
+                                {pendingReclass.orphanedFields.map((f: string) => (
                                     <span key={f} className="px-2 py-1 bg-white dark:bg-slate-900 border border-amber-200 dark:border-amber-900/50 text-amber-800 dark:text-amber-400 text-[10px] font-bold rounded shadow-sm">
                                         {f.replace(/_/g, ' ').toUpperCase()}
                                     </span>
@@ -2218,8 +2236,8 @@ export function WorkspaceDialogs({
                             </p>
                         </div>
                     )}
- 
-                     <div className="mt-6 flex gap-3">
+
+                    <div className="mt-6 flex gap-3">
                         <Button variant="outline" className="flex-1 font-bold text-slate-500 border-slate-200 dark:border-slate-800 dark:hover:bg-slate-800 dark:text-slate-400 uppercase tracking-widest" onClick={() => setPendingReclass(null)}>
                             CANCEL
                         </Button>
@@ -2238,8 +2256,8 @@ export function WorkspaceDialogs({
                         <DialogTitle className="text-xs font-bold uppercase tracking-widest opacity-80 mb-0">Re-classify Task</DialogTitle>
                         <DialogDescription className="text-sm font-black text-white/90">Change Specification for {selectedComp?.name}</DialogDescription>
                     </DialogHeader>
-                     <div className="p-4 space-y-4 max-h-[60vh] overflow-y-auto bg-slate-50 dark:bg-slate-900">
-                         <div>
+                    <div className="p-4 space-y-4 max-h-[60vh] overflow-y-auto bg-slate-50 dark:bg-slate-900">
+                        <div>
                             <h3 className="text-[10px] font-black text-slate-400 dark:text-slate-500 uppercase tracking-widest mb-2 px-1">SOW Tasks</h3>
                             <div className="space-y-1.5">
                                 {selectedComp?.taskStatuses
@@ -2248,14 +2266,13 @@ export function WorkspaceDialogs({
                                         return doesInspectionTypeMatchMode(ts.code, inspMethod, allInspectionTypes);
                                     })
                                     .map((ts: any) => (
-                                         <button 
-                                            key={ts.code} 
+                                        <button
+                                            key={ts.code}
                                             onClick={() => handleTaskChange(ts.code)}
-                                            className={`w-full text-left p-3 rounded-lg border flex justify-between items-center transition-all ${
-                                                activeSpec === ts.code 
-                                                ? 'bg-blue-50 dark:bg-blue-950 border-blue-400 dark:border-blue-700 text-blue-700 dark:text-blue-300 shadow-sm' 
-                                                : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 hover:border-blue-300 dark:hover:border-blue-800 hover:bg-blue-50/30 dark:hover:bg-blue-950/30'
-                                            }`}
+                                            className={`w-full text-left p-3 rounded-lg border flex justify-between items-center transition-all ${activeSpec === ts.code
+                                                    ? 'bg-blue-50 dark:bg-blue-950 border-blue-400 dark:border-blue-700 text-blue-700 dark:text-blue-300 shadow-sm'
+                                                    : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 hover:border-blue-300 dark:hover:border-blue-800 hover:bg-blue-50/30 dark:hover:bg-blue-950/30'
+                                                }`}
                                         >
                                             <span className="font-bold text-xs uppercase tracking-wide">{ts.code}</span>
                                             {activeSpec === ts.code && <Check className="w-4 h-4" />}
@@ -2264,12 +2281,12 @@ export function WorkspaceDialogs({
                             </div>
                         </div>
 
-                         <div className="pt-2 border-t border-slate-200 dark:border-slate-800">
+                        <div className="pt-2 border-t border-slate-200 dark:border-slate-800">
                             <h3 className="text-[10px] font-black text-slate-400 dark:text-slate-500 uppercase tracking-widest mb-2 px-1">Add Selection from Library</h3>
                             <div className="relative mb-2">
                                 <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-400" />
-                                <Input 
-                                    placeholder="Search library..." 
+                                <Input
+                                    placeholder="Search library..."
                                     className="pl-8 h-8 text-[11px] font-bold bg-white dark:bg-slate-950 border-slate-200 dark:border-slate-800 dark:text-slate-200"
                                     value={addTaskSearch}
                                     onChange={(e) => setters.setAddTaskSearch(e.target.value)}
@@ -2282,14 +2299,14 @@ export function WorkspaceDialogs({
                                         if (['CPCLB', 'UTCLB', 'RCPCLB', 'RUTCLB'].includes(it.code)) return false;
                                         const isInSow = (selectedComp?.taskStatuses || []).some((ts: any) => ts.code === it.code);
                                         if (isInSow) return false;
-                                        const matchesSearch = it.name.toLowerCase().includes(addTaskSearch.toLowerCase()) || 
-                                                            it.code.toLowerCase().includes(addTaskSearch.toLowerCase());
+                                        const matchesSearch = it.name.toLowerCase().includes(addTaskSearch.toLowerCase()) ||
+                                            it.code.toLowerCase().includes(addTaskSearch.toLowerCase());
                                         if (!matchesSearch) return false;
                                         return doesInspectionTypeMatchMode(it, inspMethod, allInspectionTypes);
                                     })
                                     .map((it: any) => (
-                                         <button 
-                                            key={it.id} 
+                                        <button
+                                            key={it.id}
                                             onClick={() => {
                                                 handleTaskChange(it.code);
                                                 setters.setAddTaskSearch("");
@@ -2306,7 +2323,7 @@ export function WorkspaceDialogs({
                             </div>
                         </div>
                     </div>
-                     <div className="p-3 bg-white dark:bg-slate-950 border-t border-slate-100 dark:border-slate-800 flex justify-end">
+                    <div className="p-3 bg-white dark:bg-slate-950 border-t border-slate-100 dark:border-slate-800 flex justify-end">
                         <Button variant="ghost" className="text-xs font-bold text-slate-400 dark:text-slate-500 hover:text-slate-600 dark:hover:text-slate-300" onClick={() => {
                             setShowTaskSelector(false);
                         }}>CLOSE</Button>
@@ -2314,8 +2331,8 @@ export function WorkspaceDialogs({
                 </DialogContent>
             </Dialog>
 
-            <Dialog 
-                open={showCompSelector} 
+            <Dialog
+                open={showCompSelector}
                 onOpenChange={(open) => {
                     setShowCompSelector(open);
                     if (!open) {
@@ -2328,48 +2345,47 @@ export function WorkspaceDialogs({
                         <DialogTitle className="text-xs font-bold uppercase tracking-widest opacity-80">Re-classify Component</DialogTitle>
                         <DialogDescription className="text-sm font-black text-white p-0 m-0">Transfer Record to Another Component</DialogDescription>
                     </DialogHeader>
-                     <div className="p-3 bg-slate-50 dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800">
+                    <div className="p-3 bg-slate-50 dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800">
                         <div className="relative">
                             <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 dark:text-slate-500" />
-                            <Input 
-                                placeholder="Search Component Name..." 
+                            <Input
+                                placeholder="Search Component Name..."
                                 className="pl-9 h-10 bg-white dark:bg-slate-950 border-slate-200 dark:border-slate-800 dark:text-slate-200 text-sm font-bold focus-visible:ring-blue-500"
                                 value={compSelectorSearch}
                                 onChange={(e) => setters.setCompSelectorSearch(e.target.value)}
                             />
                         </div>
                     </div>
-                     <div className="p-2 space-y-1 max-h-[50vh] overflow-y-auto bg-white dark:bg-slate-950">
+                    <div className="p-2 space-y-1 max-h-[50vh] overflow-y-auto bg-white dark:bg-slate-950">
                         <div className="px-2 py-1 text-[10px] font-black text-slate-400 dark:text-slate-500 uppercase tracking-widest bg-slate-50 dark:bg-slate-950 mb-1 rounded">SOW Items</div>
                         {dialogSowList
                             .filter(c => {
                                 return JSON.stringify(c).toLowerCase().includes(compSelectorSearch.toLowerCase());
                             })
                             .map((c: any) => (
-                                <button 
-                                    key={c.id} 
+                                <button
+                                    key={c.id}
                                     onClick={() => {
                                         handleComponentSelection(c);
                                         setShowCompSelector(false);
                                         setters.setCompSelectorSearch("");
                                     }}
-                                     className={`w-full text-left px-4 py-3 rounded-md flex justify-between items-center transition-all ${
-                                        selectedComp?.id === c.id 
-                                        ? 'bg-blue-50 dark:bg-blue-950 border border-blue-200 dark:border-blue-800 text-blue-700 dark:text-blue-300' 
-                                        : 'hover:bg-slate-50 dark:hover:bg-slate-900 text-slate-600 dark:text-slate-400'
-                                    }`}
+                                    className={`w-full text-left px-4 py-3 rounded-md flex justify-between items-center transition-all ${selectedComp?.id === c.id
+                                            ? 'bg-blue-50 dark:bg-blue-950 border border-blue-200 dark:border-blue-800 text-blue-700 dark:text-blue-300'
+                                            : 'hover:bg-slate-50 dark:hover:bg-slate-900 text-slate-600 dark:text-slate-400'
+                                        }`}
                                 >
                                     <div>
                                         <p className="font-black text-xs uppercase tracking-wide">{c.name}</p>
                                         <p className="text-[10px] text-slate-400 dark:text-slate-500 font-bold uppercase leading-tight mt-0.5">{c.type || 'Structure Item'}</p>
                                     </div>
-                                     <div className="flex items-center gap-2">
+                                    <div className="flex items-center gap-2">
                                         <Badge variant="outline" className="text-[8px] h-3.5 px-1 bg-blue-50 dark:bg-blue-950 text-blue-600 dark:text-blue-400 border-blue-100 dark:border-blue-900/50 font-bold">SOW</Badge>
                                         {selectedComp?.id === c.id ? <Check className="w-4 h-4" /> : <ChevronRight className="w-4 h-4 text-slate-300 dark:text-slate-600" />}
                                     </div>
                                 </button>
                             ))}
-                            {selectorShowAll ? (
+                        {selectorShowAll ? (
                             <>
                                 <div className="mt-4 px-2 py-1 text-[10px] font-black text-slate-400 dark:text-slate-500 uppercase tracking-widest bg-slate-50 dark:bg-slate-950 mb-1 rounded">Platform Library (Non-SOW)</div>
                                 {dialogNonSowList
@@ -2377,14 +2393,14 @@ export function WorkspaceDialogs({
                                         return JSON.stringify(c).toLowerCase().includes(compSelectorSearch.toLowerCase());
                                     })
                                     .map((c: any) => (
-                                        <button 
-                                            key={c.id} 
+                                        <button
+                                            key={c.id}
                                             onClick={() => {
                                                 handleComponentSelection(c);
                                                 setShowCompSelector(false);
                                                 setters.setCompSelectorSearch("");
                                             }}
-                                             className="w-full text-left px-4 py-3 rounded-md flex justify-between items-center hover:bg-slate-50 dark:hover:bg-slate-900 text-slate-600 dark:text-slate-400 transition-all"
+                                            className="w-full text-left px-4 py-3 rounded-md flex justify-between items-center hover:bg-slate-50 dark:hover:bg-slate-900 text-slate-600 dark:text-slate-400 transition-all"
                                         >
                                             <div>
                                                 <p className="font-black text-xs uppercase tracking-wide">{c.name}</p>
@@ -2396,10 +2412,10 @@ export function WorkspaceDialogs({
                             </>
                         ) : (
                             <div className="mt-4 p-4 text-center">
-                                 <p className="text-[11px] text-slate-400 dark:text-slate-500 font-bold mb-2">Cant find the QID? Show all platform components.</p>
-                                <Button 
-                                    variant="outline" 
-                                    size="sm" 
+                                <p className="text-[11px] text-slate-400 dark:text-slate-500 font-bold mb-2">Cant find the QID? Show all platform components.</p>
+                                <Button
+                                    variant="outline"
+                                    size="sm"
                                     className="h-8 text-[10px] font-black border-dashed border-slate-300 dark:border-slate-800 text-slate-500 dark:text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 hover:border-blue-300 dark:hover:border-blue-800"
                                     onClick={() => setters.setSelectorShowAll(true)}
                                 >
@@ -2408,15 +2424,15 @@ export function WorkspaceDialogs({
                             </div>
                         )}
                     </div>
-                     <div className="p-3 bg-slate-50 dark:bg-slate-900 border-t border-slate-100 dark:border-slate-800 flex justify-between items-center">
-                         <div className="text-[9px] font-bold text-slate-400 dark:text-slate-500 flex items-center gap-1">
+                    <div className="p-3 bg-slate-50 dark:bg-slate-900 border-t border-slate-100 dark:border-slate-800 flex justify-between items-center">
+                        <div className="text-[9px] font-bold text-slate-400 dark:text-slate-500 flex items-center gap-1">
                             <Info className="w-3 h-3" />
                             {selectorShowAll ? "Showing full platform library" : "Showing SOW components only"}
                         </div>
-                        <Button variant="ghost" className="text-xs font-bold text-slate-400 dark:text-slate-500 hover:text-slate-600 dark:hover:text-slate-300" onClick={() => { 
-                            setShowCompSelector(false); 
-                            setters.setCompSelectorSearch(""); 
-                            setters.setSelectorShowAll(false); 
+                        <Button variant="ghost" className="text-xs font-bold text-slate-400 dark:text-slate-500 hover:text-slate-600 dark:hover:text-slate-300" onClick={() => {
+                            setShowCompSelector(false);
+                            setters.setCompSelectorSearch("");
+                            setters.setSelectorShowAll(false);
                         }}>CANCEL</Button>
                     </div>
                 </DialogContent>
@@ -2425,7 +2441,7 @@ export function WorkspaceDialogs({
             {isSeabedGuiOpen && (
                 <div className="fixed inset-0 z-[100] bg-black/60 p-6 flex flex-col items-center justify-center backdrop-blur-sm animate-in fade-in duration-300">
                     <div className="w-full max-w-[1400px] h-full max-h-[92vh] flex flex-col bg-slate-50 dark:bg-slate-950 shadow-2xl rounded-xl overflow-hidden ring-1 ring-slate-900/10 dark:ring-slate-800/50 relative">
-                        <SeabedSurveyGuiInline 
+                        <SeabedSurveyGuiInline
                             open={isSeabedGuiOpen}
                             onClose={() => setIsSeabedGuiOpen(false)}
                             jobpackId={jobPackId || "0"}
@@ -2438,7 +2454,7 @@ export function WorkspaceDialogs({
                             vessel={headerData?.vessel}
                             rovJob={activeDep || undefined}
                             tapeId={tapeId?.toString()}
-                            tapeCounter={vidTimer?.toString()} 
+                            tapeCounter={vidTimer?.toString()}
                             telemetryData={dataAcqFields}
                             isStreamRecording={manualOverride || vidState !== "IDLE"}
                             isStreamPaused={manualOverride ? false : (vidState === "PAUSED")}
@@ -2502,9 +2518,9 @@ export function WorkspaceDialogs({
 
             {(() => {
                 const isFinding = previewRecord?.record_category === "FINDING" ||
-                                  previewRecord?.insp_anomalies?.[0]?.record_category === "FINDING" ||
-                                  previewRecord?.findingType === "Finding" ||
-                                  previewRecord?.status === "Finding";
+                    previewRecord?.insp_anomalies?.[0]?.record_category === "FINDING" ||
+                    previewRecord?.findingType === "Finding" ||
+                    previewRecord?.status === "Finding";
                 const refNo = previewRecord?.anomaly_ref_no || previewRecord?.insp_anomalies?.[0]?.anomaly_ref_no || 'Draft';
                 return (
                     <ReportPreviewDialog
@@ -2512,11 +2528,11 @@ export function WorkspaceDialogs({
                         onBack={() => { isReturningFromPreview.current = true; setIsReportWizardOpen(true); }}
                         initialShowSignatures={wizardShowSignatures}
                         initialPrintFriendly={wizardPrintFriendly}
-                        open={previewOpen} 
-                        onOpenChange={setPreviewOpen} 
-                        title={isFinding ? "Findings Report Preview" : "Anomaly Report Preview"} 
-                        fileName={`${isFinding ? 'Finding' : 'Anomaly'}_Report_${refNo}`} 
-                        generateReport={generateAnomalyReportBlob} 
+                        open={previewOpen}
+                        onOpenChange={setPreviewOpen}
+                        title={isFinding ? "Findings Report Preview" : "Anomaly Report Preview"}
+                        fileName={`${isFinding ? 'Finding' : 'Anomaly'}_Report_${refNo}`}
+                        generateReport={generateAnomalyReportBlob}
                     />
                 );
             })()}
@@ -2525,396 +2541,429 @@ export function WorkspaceDialogs({
                 onBack={() => { isReturningFromPreview.current = true; setIsReportWizardOpen(true); }}
                 initialShowSignatures={wizardShowSignatures}
                 initialPrintFriendly={wizardPrintFriendly}
-                open={mPreviewOpen} 
-                onOpenChange={setMPreviewOpen} 
-                title="ROV MGI Survey Report Preview" 
-                fileName={`ROV_MGI_Report_${headerData.sowReportNo}`} 
-                generateReport={handlers.generateMGIReportBlob} 
+                open={mPreviewOpen}
+                onOpenChange={setMPreviewOpen}
+                title="ROV MGI Survey Report Preview"
+                fileName={`ROV_MGI_Report_${headerData.sowReportNo}`}
+                generateReport={handlers.generateMGIReportBlob}
             />
             <ReportPreviewDialog
                 reportConfig={reportConfig}
                 onBack={() => { isReturningFromPreview.current = true; setIsReportWizardOpen(true); }}
                 initialShowSignatures={wizardShowSignatures}
                 initialPrintFriendly={wizardPrintFriendly}
-                open={fmdPreviewOpen} 
-                onOpenChange={setFmdPreviewOpen} 
-                title="ROV FMD Survey Report Preview" 
-                fileName={`ROV_FMD_Report_${headerData.sowReportNo}`} 
-                generateReport={handlers.generateFMDReportBlob} 
+                open={fmdPreviewOpen}
+                onOpenChange={setFmdPreviewOpen}
+                title="ROV FMD Survey Report Preview"
+                fileName={`ROV_FMD_Report_${headerData.sowReportNo}`}
+                generateReport={handlers.generateFMDReportBlob}
             />
             <ReportPreviewDialog
                 reportConfig={reportConfig}
                 onBack={() => { isReturningFromPreview.current = true; setIsReportWizardOpen(true); }}
                 initialShowSignatures={wizardShowSignatures}
                 initialPrintFriendly={wizardPrintFriendly}
-                open={!!divingFmdPreviewOpen} 
-                onOpenChange={setDivingFmdPreviewOpen || setFmdPreviewOpen} 
-                title="Flooded Member Inspection Report (Diving) Preview" 
-                fileName={`Diving_FMD_Report_${headerData.sowReportNo}`} 
-                generateReport={handlers.generateDivingFMDReportBlob || handlers.generateFMDReportBlob} 
+                open={!!divingFmdPreviewOpen}
+                onOpenChange={setDivingFmdPreviewOpen || setFmdPreviewOpen}
+                title="Flooded Member Inspection Report (Diving) Preview"
+                fileName={`Diving_FMD_Report_${headerData.sowReportNo}`}
+                generateReport={handlers.generateDivingFMDReportBlob || handlers.generateFMDReportBlob}
             />
             <ReportPreviewDialog
                 reportConfig={reportConfig}
                 onBack={() => { isReturningFromPreview.current = true; setIsReportWizardOpen(true); }}
                 initialShowSignatures={wizardShowSignatures}
                 initialPrintFriendly={wizardPrintFriendly}
-                open={!!divingMeasuPreviewOpen} 
-                onOpenChange={setDivingMeasuPreviewOpen || setFmdPreviewOpen} 
-                title="Measurement Dimensional Survey Report (Diving) Preview" 
-                fileName={`Diving_MEASU_Report_${headerData.sowReportNo}`} 
-                generateReport={handlers.generateDivingMEASUReportBlob || handlers.generateFMDReportBlob} 
+                open={!!divingScourPreviewOpen}
+                onOpenChange={setDivingScourPreviewOpen || (() => { })}
+                title="Scour Inspection Report (Diving) Preview"
+                fileName={`Diving_SCOUR_Report_${headerData.sowReportNo}`}
+                generateReport={handlers.generateDivingScourReportBlob || generateRSCORSurveyReportBlob || generateRSCORReportBlob}
             />
             <ReportPreviewDialog
                 reportConfig={reportConfig}
                 onBack={() => { isReturningFromPreview.current = true; setIsReportWizardOpen(true); }}
                 initialShowSignatures={wizardShowSignatures}
                 initialPrintFriendly={wizardPrintFriendly}
-                open={!!divingRrisiPreviewOpen} 
-                onOpenChange={setDivingRrisiPreviewOpen || setFmdPreviewOpen} 
-                title="Riser Inspection Report with Sketch (Diving) Preview" 
-                fileName={`Diving_Riser_Sketch_Report_${headerData.sowReportNo}`} 
-                generateReport={handlers.generateDivingRRISIReportBlob || handlers.generateFMDReportBlob} 
+                open={!!divingScourSketchPreviewOpen}
+                onOpenChange={setDivingScourSketchPreviewOpen || (() => { })}
+                title="Scour Survey Sketch Report (Diving) Preview"
+                fileName={`Diving_SCOUR_Sketch_Report_${headerData.sowReportNo}`}
+                generateReport={handlers.generateDivingScourSketchReportBlob || generateRSCORReportBlob}
             />
             <ReportPreviewDialog
                 reportConfig={reportConfig}
                 onBack={() => { isReturningFromPreview.current = true; setIsReportWizardOpen(true); }}
                 initialShowSignatures={wizardShowSignatures}
                 initialPrintFriendly={wizardPrintFriendly}
-                open={!!divingRrisiDetailPreviewOpen} 
-                onOpenChange={(setters as any).setDivingRrisiDetailPreviewOpen || setFmdPreviewOpen} 
-                title="Riser Inspection Summary Report (Diving) Preview" 
-                fileName={`Diving_Riser_Summary_Report_${headerData.sowReportNo}`} 
-                generateReport={handlers.generateDivingRRISIDetailReportBlob || handlers.generateFMDReportBlob} 
+                open={!!divingScourSketchV2PreviewOpen}
+                onOpenChange={setDivingScourSketchV2PreviewOpen || (() => { })}
+                title="Scour Survey Sketch Report v2 (Diving) Preview"
+                fileName={`Diving_SCOUR_Sketch_V2_Report_${headerData.sowReportNo}`}
+                generateReport={handlers.generateDivingScourSketchV2ReportBlob || generateRSCORV2ReportBlob}
             />
             <ReportPreviewDialog
                 reportConfig={reportConfig}
                 onBack={() => { isReturningFromPreview.current = true; setIsReportWizardOpen(true); }}
                 initialShowSignatures={wizardShowSignatures}
                 initialPrintFriendly={wizardPrintFriendly}
-                open={!!divingJtisiPreviewOpen} 
-                onOpenChange={(setters as any).setDivingJtisiPreviewOpen || setFmdPreviewOpen} 
-                title="J-Tube Inspection Report with Sketch (Diving) Preview" 
-                fileName={`Diving_JTube_Sketch_Report_${headerData.sowReportNo}`} 
-                generateReport={handlers.generateDivingJTISIReportBlob || handlers.generateFMDReportBlob} 
+                open={!!divingMeasuPreviewOpen}
+                onOpenChange={setDivingMeasuPreviewOpen || setFmdPreviewOpen}
+                title="Measurement Dimensional Survey Report (Diving) Preview"
+                fileName={`Diving_MEASU_Report_${headerData.sowReportNo}`}
+                generateReport={handlers.generateDivingMEASUReportBlob || handlers.generateFMDReportBlob}
             />
             <ReportPreviewDialog
                 reportConfig={reportConfig}
                 onBack={() => { isReturningFromPreview.current = true; setIsReportWizardOpen(true); }}
                 initialShowSignatures={wizardShowSignatures}
                 initialPrintFriendly={wizardPrintFriendly}
-                open={!!divingJtisiDetailPreviewOpen} 
-                onOpenChange={(setters as any).setDivingJtisiDetailPreviewOpen || setFmdPreviewOpen} 
-                title="J-Tube Inspection Summary Report (Diving) Preview" 
-                fileName={`Diving_JTube_Summary_Report_${headerData.sowReportNo}`} 
-                generateReport={handlers.generateDivingJTISIDetailReportBlob || handlers.generateFMDReportBlob} 
+                open={!!divingRrisiPreviewOpen}
+                onOpenChange={setDivingRrisiPreviewOpen || setFmdPreviewOpen}
+                title="Riser Inspection Report with Sketch (Diving) Preview"
+                fileName={`Diving_Riser_Sketch_Report_${headerData.sowReportNo}`}
+                generateReport={handlers.generateDivingRRISIReportBlob || handlers.generateFMDReportBlob}
             />
             <ReportPreviewDialog
                 reportConfig={reportConfig}
                 onBack={() => { isReturningFromPreview.current = true; setIsReportWizardOpen(true); }}
                 initialShowSignatures={wizardShowSignatures}
                 initialPrintFriendly={wizardPrintFriendly}
-                open={!!divingItisiPreviewOpen} 
-                onOpenChange={(setters as any).setDivingItisiPreviewOpen || setFmdPreviewOpen} 
-                title="I-Tube Inspection Report with Sketch (Diving) Preview" 
-                fileName={`Diving_ITube_Sketch_Report_${headerData.sowReportNo}`} 
-                generateReport={handlers.generateDivingITISIReportBlob || handlers.generateFMDReportBlob} 
+                open={!!divingRrisiDetailPreviewOpen}
+                onOpenChange={(setters as any).setDivingRrisiDetailPreviewOpen || setFmdPreviewOpen}
+                title="Riser Inspection Summary Report (Diving) Preview"
+                fileName={`Diving_Riser_Summary_Report_${headerData.sowReportNo}`}
+                generateReport={handlers.generateDivingRRISIDetailReportBlob || handlers.generateFMDReportBlob}
             />
             <ReportPreviewDialog
                 reportConfig={reportConfig}
                 onBack={() => { isReturningFromPreview.current = true; setIsReportWizardOpen(true); }}
                 initialShowSignatures={wizardShowSignatures}
                 initialPrintFriendly={wizardPrintFriendly}
-                open={!!divingItisiDetailPreviewOpen} 
-                onOpenChange={(setters as any).setDivingItisiDetailPreviewOpen || setFmdPreviewOpen} 
-                title="I-Tube Inspection Summary Report (Diving) Preview" 
-                fileName={`Diving_ITube_Summary_Report_${headerData.sowReportNo}`} 
-                generateReport={handlers.generateDivingITISIDetailReportBlob || handlers.generateFMDReportBlob} 
+                open={!!divingJtisiPreviewOpen}
+                onOpenChange={(setters as any).setDivingJtisiPreviewOpen || setFmdPreviewOpen}
+                title="J-Tube Inspection Report with Sketch (Diving) Preview"
+                fileName={`Diving_JTube_Sketch_Report_${headerData.sowReportNo}`}
+                generateReport={handlers.generateDivingJTISIReportBlob || handlers.generateFMDReportBlob}
             />
             <ReportPreviewDialog
                 reportConfig={reportConfig}
                 onBack={() => { isReturningFromPreview.current = true; setIsReportWizardOpen(true); }}
                 initialShowSignatures={wizardShowSignatures}
                 initialPrintFriendly={wizardPrintFriendly}
-                open={utwtPreviewOpen} 
-                onOpenChange={setUtwtPreviewOpen} 
-                title="ROV UTWT Survey Report Preview" 
-                fileName={`ROV_UTWT_Report_${headerData.sowReportNo}`} 
-                generateReport={handlers.generateUTWTReportBlob} 
+                open={!!divingJtisiDetailPreviewOpen}
+                onOpenChange={(setters as any).setDivingJtisiDetailPreviewOpen || setFmdPreviewOpen}
+                title="J-Tube Inspection Summary Report (Diving) Preview"
+                fileName={`Diving_JTube_Summary_Report_${headerData.sowReportNo}`}
+                generateReport={handlers.generateDivingJTISIDetailReportBlob || handlers.generateFMDReportBlob}
             />
             <ReportPreviewDialog
                 reportConfig={reportConfig}
                 onBack={() => { isReturningFromPreview.current = true; setIsReportWizardOpen(true); }}
                 initialShowSignatures={wizardShowSignatures}
                 initialPrintFriendly={wizardPrintFriendly}
-                open={szciPreviewOpen} 
-                onOpenChange={setSzciPreviewOpen} 
-                title="ROV SZCI Survey Report Preview" 
-                fileName={`ROV_SZCI_Report_${headerData.sowReportNo}`} 
-                generateReport={generateSZCIReportBlob} 
+                open={!!divingItisiPreviewOpen}
+                onOpenChange={(setters as any).setDivingItisiPreviewOpen || setFmdPreviewOpen}
+                title="I-Tube Inspection Report with Sketch (Diving) Preview"
+                fileName={`Diving_ITube_Sketch_Report_${headerData.sowReportNo}`}
+                generateReport={handlers.generateDivingITISIReportBlob || handlers.generateFMDReportBlob}
             />
             <ReportPreviewDialog
                 reportConfig={reportConfig}
                 onBack={() => { isReturningFromPreview.current = true; setIsReportWizardOpen(true); }}
                 initialShowSignatures={wizardShowSignatures}
                 initialPrintFriendly={wizardPrintFriendly}
-                open={rgPreviewOpen} 
-                onOpenChange={setRgPreviewOpen} 
-                title="ROV Riser Guard Inspection Report Preview" 
-                fileName={`ROV_Riser_Guard_Report_${headerData.sowReportNo}`} 
-                generateReport={generateRGReportBlob} 
+                open={!!divingItisiDetailPreviewOpen}
+                onOpenChange={(setters as any).setDivingItisiDetailPreviewOpen || setFmdPreviewOpen}
+                title="I-Tube Inspection Summary Report (Diving) Preview"
+                fileName={`Diving_ITube_Summary_Report_${headerData.sowReportNo}`}
+                generateReport={handlers.generateDivingITISIDetailReportBlob || handlers.generateFMDReportBlob}
             />
             <ReportPreviewDialog
                 reportConfig={reportConfig}
                 onBack={() => { isReturningFromPreview.current = true; setIsReportWizardOpen(true); }}
                 initialShowSignatures={wizardShowSignatures}
                 initialPrintFriendly={wizardPrintFriendly}
-                open={sgPreviewOpen} 
-                onOpenChange={setSgPreviewOpen} 
-                title="ROV Caisson Guard Inspection Report Preview" 
-                fileName={`ROV_Caisson_Guard_Report_${headerData.sowReportNo}`} 
-                generateReport={generateSGReportBlob} 
+                open={utwtPreviewOpen}
+                onOpenChange={setUtwtPreviewOpen}
+                title="ROV UTWT Survey Report Preview"
+                fileName={`ROV_UTWT_Report_${headerData.sowReportNo}`}
+                generateReport={handlers.generateUTWTReportBlob}
             />
             <ReportPreviewDialog
                 reportConfig={reportConfig}
                 onBack={() => { isReturningFromPreview.current = true; setIsReportWizardOpen(true); }}
                 initialShowSignatures={wizardShowSignatures}
                 initialPrintFriendly={wizardPrintFriendly}
-                open={cuPreviewOpen} 
-                onOpenChange={setCuPreviewOpen} 
-                title="ROV Conductor Guard Inspection Report Preview" 
-                fileName={`ROV_Conductor_Guard_Report_${headerData.sowReportNo}`} 
-                generateReport={generateCUReportBlob} 
+                open={szciPreviewOpen}
+                onOpenChange={setSzciPreviewOpen}
+                title="ROV SZCI Survey Report Preview"
+                fileName={`ROV_SZCI_Report_${headerData.sowReportNo}`}
+                generateReport={generateSZCIReportBlob}
             />
             <ReportPreviewDialog
                 reportConfig={reportConfig}
                 onBack={() => { isReturningFromPreview.current = true; setIsReportWizardOpen(true); }}
                 initialShowSignatures={wizardShowSignatures}
                 initialPrintFriendly={wizardPrintFriendly}
-                open={blPreviewOpen} 
-                onOpenChange={setBlPreviewOpen} 
-                title="ROV Boatlanding Survey Report Preview" 
-                fileName={`ROV_Boatlanding_Report_${headerData.sowReportNo}`} 
-                generateReport={generateBLReportBlob} 
+                open={rgPreviewOpen}
+                onOpenChange={setRgPreviewOpen}
+                title="ROV Riser Guard Inspection Report Preview"
+                fileName={`ROV_Riser_Guard_Report_${headerData.sowReportNo}`}
+                generateReport={generateRGReportBlob}
             />
             <ReportPreviewDialog
                 reportConfig={reportConfig}
                 onBack={() => { isReturningFromPreview.current = true; setIsReportWizardOpen(true); }}
                 initialShowSignatures={wizardShowSignatures}
                 initialPrintFriendly={wizardPrintFriendly}
-                open={rscorPreviewOpen} 
-                onOpenChange={setRscorPreviewOpen} 
-                title="ROV Scour Survey Sketch Report Preview" 
-                fileName={`ROV_Scour_Sketch_Report_${headerData.sowReportNo}`} 
-                generateReport={generateRSCORReportBlob} 
+                open={sgPreviewOpen}
+                onOpenChange={setSgPreviewOpen}
+                title="ROV Caisson Guard Inspection Report Preview"
+                fileName={`ROV_Caisson_Guard_Report_${headerData.sowReportNo}`}
+                generateReport={generateSGReportBlob}
             />
             <ReportPreviewDialog
                 reportConfig={reportConfig}
                 onBack={() => { isReturningFromPreview.current = true; setIsReportWizardOpen(true); }}
                 initialShowSignatures={wizardShowSignatures}
                 initialPrintFriendly={wizardPrintFriendly}
-                open={rscorSurveyPreviewOpen || false} 
-                onOpenChange={setRscorSurveyPreviewOpen || (() => {})} 
-                title="ROV Scour Survey Report Preview" 
-                fileName={`ROV_Scour_Survey_Report_${headerData.sowReportNo}`} 
-                generateReport={generateRSCORSurveyReportBlob || generateRSCORReportBlob} 
+                open={cuPreviewOpen}
+                onOpenChange={setCuPreviewOpen}
+                title="ROV Conductor Guard Inspection Report Preview"
+                fileName={`ROV_Conductor_Guard_Report_${headerData.sowReportNo}`}
+                generateReport={generateCUReportBlob}
             />
             <ReportPreviewDialog
                 reportConfig={reportConfig}
                 onBack={() => { isReturningFromPreview.current = true; setIsReportWizardOpen(true); }}
                 initialShowSignatures={wizardShowSignatures}
                 initialPrintFriendly={wizardPrintFriendly}
-                open={rscorV2PreviewOpen} 
-                onOpenChange={setRscorV2PreviewOpen} 
-                title="ROV Scour Survey Sketch v2 Report Preview" 
-                fileName={`ROV_Scour_Survey_Sketch_v2_Report_${headerData.sowReportNo}`} 
-                generateReport={generateRSCORV2ReportBlob} 
+                open={blPreviewOpen}
+                onOpenChange={setBlPreviewOpen}
+                title="ROV Boatlanding Survey Report Preview"
+                fileName={`ROV_Boatlanding_Report_${headerData.sowReportNo}`}
+                generateReport={generateBLReportBlob}
             />
             <ReportPreviewDialog
                 reportConfig={reportConfig}
                 onBack={() => { isReturningFromPreview.current = true; setIsReportWizardOpen(true); }}
                 initialShowSignatures={wizardShowSignatures}
                 initialPrintFriendly={wizardPrintFriendly}
-                open={rrisiPreviewOpen} 
-                onOpenChange={setRrisiPreviewOpen} 
-                title="Riser Survey Inspection Sketch Report (ROV) Preview" 
-                fileName={`ROV_Riser_Report_${headerData.sowReportNo}`} 
-                generateReport={generateRRISIReportBlob} 
+                open={rscorPreviewOpen}
+                onOpenChange={setRscorPreviewOpen}
+                title="ROV Scour Survey Sketch Report Preview"
+                fileName={`ROV_Scour_Sketch_Report_${headerData.sowReportNo}`}
+                generateReport={generateRSCORReportBlob}
             />
             <ReportPreviewDialog
                 reportConfig={reportConfig}
                 onBack={() => { isReturningFromPreview.current = true; setIsReportWizardOpen(true); }}
                 initialShowSignatures={wizardShowSignatures}
                 initialPrintFriendly={wizardPrintFriendly}
-                open={rrisiDetailPreviewOpen} 
-                onOpenChange={setRrisiDetailPreviewOpen} 
-                title="Riser Inspection Report (ROV) Preview" 
-                fileName={`Riser_Inspection_Report_ROV_${headerData.sowReportNo}`} 
-                generateReport={generateRRISIDetailReportBlob} 
+                open={rscorSurveyPreviewOpen || false}
+                onOpenChange={setRscorSurveyPreviewOpen || (() => { })}
+                title="ROV Scour Survey Report Preview"
+                fileName={`ROV_Scour_Survey_Report_${headerData.sowReportNo}`}
+                generateReport={generateRSCORSurveyReportBlob || generateRSCORReportBlob}
             />
             <ReportPreviewDialog
                 reportConfig={reportConfig}
                 onBack={() => { isReturningFromPreview.current = true; setIsReportWizardOpen(true); }}
                 initialShowSignatures={wizardShowSignatures}
                 initialPrintFriendly={wizardPrintFriendly}
-                open={jtisiPreviewOpen} 
-                onOpenChange={setJtisiPreviewOpen} 
-                title="J-Tube Survey Inspection Sketch Report (ROV) Preview" 
-                fileName={`ROV_JTube_Report_${headerData.sowReportNo}`} 
-                generateReport={generateJTISIReportBlob} 
+                open={rscorV2PreviewOpen}
+                onOpenChange={setRscorV2PreviewOpen}
+                title="ROV Scour Survey Sketch v2 Report Preview"
+                fileName={`ROV_Scour_Survey_Sketch_v2_Report_${headerData.sowReportNo}`}
+                generateReport={generateRSCORV2ReportBlob}
             />
             <ReportPreviewDialog
                 reportConfig={reportConfig}
                 onBack={() => { isReturningFromPreview.current = true; setIsReportWizardOpen(true); }}
                 initialShowSignatures={wizardShowSignatures}
                 initialPrintFriendly={wizardPrintFriendly}
-                open={jtisiDetailPreviewOpen} 
-                onOpenChange={setJtisiDetailPreviewOpen} 
-                title="J-Tube Inspection Report (ROV) Preview" 
-                fileName={`JTube_Inspection_Report_ROV_${headerData.sowReportNo}`} 
-                generateReport={generateJTISIDetailReportBlob} 
+                open={rrisiPreviewOpen}
+                onOpenChange={setRrisiPreviewOpen}
+                title="Riser Survey Inspection Sketch Report (ROV) Preview"
+                fileName={`ROV_Riser_Report_${headerData.sowReportNo}`}
+                generateReport={generateRRISIReportBlob}
             />
             <ReportPreviewDialog
                 reportConfig={reportConfig}
                 onBack={() => { isReturningFromPreview.current = true; setIsReportWizardOpen(true); }}
                 initialShowSignatures={wizardShowSignatures}
                 initialPrintFriendly={wizardPrintFriendly}
-                open={itisiPreviewOpen} 
-                onOpenChange={setItisiPreviewOpen} 
-                title="I-Tube Survey Inspection Sketch Report (ROV) Preview" 
-                fileName={`ROV_ITube_Report_${headerData.sowReportNo}`} 
-                generateReport={generateITISIReportBlob} 
+                open={rrisiDetailPreviewOpen}
+                onOpenChange={setRrisiDetailPreviewOpen}
+                title="Riser Inspection Report (ROV) Preview"
+                fileName={`Riser_Inspection_Report_ROV_${headerData.sowReportNo}`}
+                generateReport={generateRRISIDetailReportBlob}
             />
             <ReportPreviewDialog
                 reportConfig={reportConfig}
                 onBack={() => { isReturningFromPreview.current = true; setIsReportWizardOpen(true); }}
                 initialShowSignatures={wizardShowSignatures}
                 initialPrintFriendly={wizardPrintFriendly}
-                open={itisiDetailPreviewOpen} 
-                onOpenChange={setItisiDetailPreviewOpen} 
-                title="I-Tube Inspection Report (ROV) Preview" 
-                fileName={`ITube_Inspection_Report_ROV_${headerData.sowReportNo}`} 
-                generateReport={generateITISIDetailReportBlob} 
+                open={jtisiPreviewOpen}
+                onOpenChange={setJtisiPreviewOpen}
+                title="J-Tube Survey Inspection Sketch Report (ROV) Preview"
+                fileName={`ROV_JTube_Report_${headerData.sowReportNo}`}
+                generateReport={generateJTISIReportBlob}
             />
             <ReportPreviewDialog
                 reportConfig={reportConfig}
                 onBack={() => { isReturningFromPreview.current = true; setIsReportWizardOpen(true); }}
                 initialShowSignatures={wizardShowSignatures}
                 initialPrintFriendly={wizardPrintFriendly}
-                open={anodePreviewOpen} 
-                onOpenChange={setAnodePreviewOpen} 
-                title="ROV Anode Survey Report Preview" 
-                fileName={`ROV_Anode_Report_${headerData.sowReportNo}`} 
-                generateReport={generateAnodeReportBlob} 
+                open={jtisiDetailPreviewOpen}
+                onOpenChange={setJtisiDetailPreviewOpen}
+                title="J-Tube Inspection Report (ROV) Preview"
+                fileName={`JTube_Inspection_Report_ROV_${headerData.sowReportNo}`}
+                generateReport={generateJTISIDetailReportBlob}
             />
             <ReportPreviewDialog
                 reportConfig={reportConfig}
                 onBack={() => { isReturningFromPreview.current = true; setIsReportWizardOpen(true); }}
                 initialShowSignatures={wizardShowSignatures}
                 initialPrintFriendly={wizardPrintFriendly}
-                open={anodeRsaniPreviewOpen} 
-                onOpenChange={setAnodeRsaniPreviewOpen} 
-                title="ROV Selected Anode Report (SANI) Preview" 
-                fileName={`ROV_Selected_Anode_Report_${headerData.sowReportNo}`} 
-                generateReport={generateAnodeRsaniReportBlob} 
+                open={itisiPreviewOpen}
+                onOpenChange={setItisiPreviewOpen}
+                title="I-Tube Survey Inspection Sketch Report (ROV) Preview"
+                fileName={`ROV_ITube_Report_${headerData.sowReportNo}`}
+                generateReport={generateITISIReportBlob}
             />
             <ReportPreviewDialog
                 reportConfig={reportConfig}
                 onBack={() => { isReturningFromPreview.current = true; setIsReportWizardOpen(true); }}
                 initialShowSignatures={wizardShowSignatures}
                 initialPrintFriendly={wizardPrintFriendly}
-                open={cpPreviewOpen} 
-                onOpenChange={setCpPreviewOpen} 
-                title="ROV Cathodic Protection Survey Report Preview" 
-                fileName={`ROV_CP_Report_${headerData.sowReportNo}`} 
-                generateReport={generateCPReportBlob} 
+                open={itisiDetailPreviewOpen}
+                onOpenChange={setItisiDetailPreviewOpen}
+                title="I-Tube Inspection Report (ROV) Preview"
+                fileName={`ITube_Inspection_Report_ROV_${headerData.sowReportNo}`}
+                generateReport={generateITISIDetailReportBlob}
             />
             <ReportPreviewDialog
                 reportConfig={reportConfig}
                 onBack={() => { isReturningFromPreview.current = true; setIsReportWizardOpen(true); }}
                 initialShowSignatures={wizardShowSignatures}
                 initialPrintFriendly={wizardPrintFriendly}
-                open={divingAnodePreviewOpen} 
-                onOpenChange={setDivingAnodePreviewOpen} 
-                title="Diving Selected Anode Report Preview" 
-                fileName={`Diving_Anode_Report_${headerData.sowReportNo}`} 
-                generateReport={generateDivingAnodeReportBlob} 
+                open={anodePreviewOpen}
+                onOpenChange={setAnodePreviewOpen}
+                title="ROV Anode Survey Report Preview"
+                fileName={`ROV_Anode_Report_${headerData.sowReportNo}`}
+                generateReport={generateAnodeReportBlob}
             />
             <ReportPreviewDialog
                 reportConfig={reportConfig}
                 onBack={() => { isReturningFromPreview.current = true; setIsReportWizardOpen(true); }}
                 initialShowSignatures={wizardShowSignatures}
                 initialPrintFriendly={wizardPrintFriendly}
-                open={rgviPreviewOpen} 
-                onOpenChange={setRgviPreviewOpen} 
-                title="ROV General Visual Inspection Report Preview" 
-                fileName={`ROV_RGVI_Report_${headerData.sowReportNo}`} 
-                generateReport={generateRGVIReportBlob} 
+                open={anodeRsaniPreviewOpen}
+                onOpenChange={setAnodeRsaniPreviewOpen}
+                title="ROV Selected Anode Report (SANI) Preview"
+                fileName={`ROV_Selected_Anode_Report_${headerData.sowReportNo}`}
+                generateReport={generateAnodeRsaniReportBlob}
             />
             <ReportPreviewDialog
                 reportConfig={reportConfig}
                 onBack={() => { isReturningFromPreview.current = true; setIsReportWizardOpen(true); }}
                 initialShowSignatures={wizardShowSignatures}
                 initialPrintFriendly={wizardPrintFriendly}
-                open={rcasnPreviewOpen} 
-                onOpenChange={setRcasnPreviewOpen} 
-                title="ROV Caisson Inspection Report Preview" 
-                fileName={`ROV_Caisson_Report_${headerData.sowReportNo}`} 
-                generateReport={generateRCASNReportBlob} 
+                open={cpPreviewOpen}
+                onOpenChange={setCpPreviewOpen}
+                title="ROV Cathodic Protection Survey Report Preview"
+                fileName={`ROV_CP_Report_${headerData.sowReportNo}`}
+                generateReport={generateCPReportBlob}
             />
             <ReportPreviewDialog
                 reportConfig={reportConfig}
                 onBack={() => { isReturningFromPreview.current = true; setIsReportWizardOpen(true); }}
                 initialShowSignatures={wizardShowSignatures}
                 initialPrintFriendly={wizardPrintFriendly}
-                open={rcasnSketchPreviewOpen} 
-                onOpenChange={setRcasnSketchPreviewOpen} 
-                title="ROV Caisson Sketch Report Preview" 
-                fileName={`ROV_Caisson_Sketch_Report_${headerData.sowReportNo}`} 
-                generateReport={generateRCASNSketchReportBlob} 
+                open={divingAnodePreviewOpen}
+                onOpenChange={setDivingAnodePreviewOpen}
+                title="Diving Selected Anode Report Preview"
+                fileName={`Diving_Anode_Report_${headerData.sowReportNo}`}
+                generateReport={generateDivingAnodeReportBlob}
             />
             <ReportPreviewDialog
                 reportConfig={reportConfig}
                 onBack={() => { isReturningFromPreview.current = true; setIsReportWizardOpen(true); }}
                 initialShowSignatures={wizardShowSignatures}
                 initialPrintFriendly={wizardPrintFriendly}
-                open={rcondPreviewOpen} 
-                onOpenChange={setRcondPreviewOpen} 
-                title="ROV Conductor Inspection Report Preview" 
-                fileName={`ROV_Conductor_Report_${headerData.sowReportNo}`} 
-                generateReport={generateRCONDReportBlob} 
+                open={rgviPreviewOpen}
+                onOpenChange={setRgviPreviewOpen}
+                title="ROV General Visual Inspection Report Preview"
+                fileName={`ROV_RGVI_Report_${headerData.sowReportNo}`}
+                generateReport={generateRGVIReportBlob}
             />
             <ReportPreviewDialog
                 reportConfig={reportConfig}
                 onBack={() => { isReturningFromPreview.current = true; setIsReportWizardOpen(true); }}
                 initialShowSignatures={wizardShowSignatures}
                 initialPrintFriendly={wizardPrintFriendly}
-                open={rcondSketchPreviewOpen} 
-                onOpenChange={setRcondSketchPreviewOpen} 
-                title="ROV Conductor Sketch Report Preview" 
-                fileName={`ROV_Conductor_Sketch_Report_${headerData.sowReportNo}`} 
-                generateReport={generateRCONDSketchReportBlob} 
+                open={rcasnPreviewOpen}
+                onOpenChange={setRcasnPreviewOpen}
+                title="ROV Caisson Inspection Report Preview"
+                fileName={`ROV_Caisson_Report_${headerData.sowReportNo}`}
+                generateReport={generateRCASNReportBlob}
             />
             <ReportPreviewDialog
                 reportConfig={reportConfig}
                 onBack={() => { isReturningFromPreview.current = true; setIsReportWizardOpen(true); }}
                 initialShowSignatures={wizardShowSignatures}
                 initialPrintFriendly={wizardPrintFriendly}
-                open={pipelineEventSketchPreviewOpen || false} 
-                onOpenChange={setPipelineEventSketchPreviewOpen || (() => {})} 
-                title="Pipeline Navigation Event Sketch Report Preview" 
-                fileName={`Pipeline_Event_Sketch_Report_${headerData.sowReportNo}`} 
-                generateReport={generatePipelineEventSketchReportBlob || (async () => {})} 
+                open={rcasnSketchPreviewOpen}
+                onOpenChange={setRcasnSketchPreviewOpen}
+                title="ROV Caisson Sketch Report Preview"
+                fileName={`ROV_Caisson_Sketch_Report_${headerData.sowReportNo}`}
+                generateReport={generateRCASNSketchReportBlob}
             />
             <ReportPreviewDialog
                 reportConfig={reportConfig}
                 onBack={() => { isReturningFromPreview.current = true; setIsReportWizardOpen(true); }}
                 initialShowSignatures={wizardShowSignatures}
                 initialPrintFriendly={wizardPrintFriendly}
-                open={navigPreviewOpen || false} 
-                onOpenChange={setNavigPreviewOpen || (() => {})} 
-                title="Pipeline Visual Inspection Report Preview" 
-                fileName={`Pipeline_Visual_Inspection_Report_${headerData.sowReportNo}`} 
-                generateReport={generateROVNavigReportBlob || (async () => {})} 
+                open={rcondPreviewOpen}
+                onOpenChange={setRcondPreviewOpen}
+                title="ROV Conductor Inspection Report Preview"
+                fileName={`ROV_Conductor_Report_${headerData.sowReportNo}`}
+                generateReport={generateRCONDReportBlob}
+            />
+            <ReportPreviewDialog
+                reportConfig={reportConfig}
+                onBack={() => { isReturningFromPreview.current = true; setIsReportWizardOpen(true); }}
+                initialShowSignatures={wizardShowSignatures}
+                initialPrintFriendly={wizardPrintFriendly}
+                open={rcondSketchPreviewOpen}
+                onOpenChange={setRcondSketchPreviewOpen}
+                title="ROV Conductor Sketch Report Preview"
+                fileName={`ROV_Conductor_Sketch_Report_${headerData.sowReportNo}`}
+                generateReport={generateRCONDSketchReportBlob}
+            />
+            <ReportPreviewDialog
+                reportConfig={reportConfig}
+                onBack={() => { isReturningFromPreview.current = true; setIsReportWizardOpen(true); }}
+                initialShowSignatures={wizardShowSignatures}
+                initialPrintFriendly={wizardPrintFriendly}
+                open={pipelineEventSketchPreviewOpen || false}
+                onOpenChange={setPipelineEventSketchPreviewOpen || (() => { })}
+                title="Pipeline Navigation Event Sketch Report Preview"
+                fileName={`Pipeline_Event_Sketch_Report_${headerData.sowReportNo}`}
+                generateReport={generatePipelineEventSketchReportBlob || (async () => { })}
+            />
+            <ReportPreviewDialog
+                reportConfig={reportConfig}
+                onBack={() => { isReturningFromPreview.current = true; setIsReportWizardOpen(true); }}
+                initialShowSignatures={wizardShowSignatures}
+                initialPrintFriendly={wizardPrintFriendly}
+                open={navigPreviewOpen || false}
+                onOpenChange={setNavigPreviewOpen || (() => { })}
+                title="Pipeline Visual Inspection Report Preview"
+                fileName={`Pipeline_Visual_Inspection_Report_${headerData.sowReportNo}`}
+                generateReport={generateROVNavigReportBlob || (async () => { })}
             />
             <ReportPreviewDialog
                 reportConfig={reportConfig}
@@ -2935,85 +2984,73 @@ export function WorkspaceDialogs({
                     if (seabedTemplateType === 'seabed-survey-debris') return `Seabed_Survey_Debris_Sketch_Report_${headerData.sowReportNo}`;
                     return `Seabed_Survey_Inspection_Sketch_Report_${headerData.sowReportNo}`;
                 })()}
-                generateReport={generateSeabedReportBlob} 
+                generateReport={generateSeabedReportBlob}
             />
             <ReportPreviewDialog
                 reportConfig={reportConfig}
                 onBack={() => { isReturningFromPreview.current = true; setIsReportWizardOpen(true); }}
                 initialShowSignatures={wizardShowSignatures}
                 initialPrintFriendly={wizardPrintFriendly}
-                open={seabedDetailPreviewOpen} 
-                onOpenChange={setSeabedDetailPreviewOpen} 
-                title="Seabed Survey Debris Inspection Report (ROV) Preview" 
-                fileName={`Seabed_Survey_Debris_Inspection_Report_${headerData.sowReportNo}`} 
-                generateReport={generateSeabedDetailReportBlob} 
+                open={seabedDetailPreviewOpen}
+                onOpenChange={setSeabedDetailPreviewOpen}
+                title="Seabed Survey Debris Inspection Report (ROV) Preview"
+                fileName={`Seabed_Survey_Debris_Inspection_Report_${headerData.sowReportNo}`}
+                generateReport={generateSeabedDetailReportBlob}
             />
             <ReportPreviewDialog
                 reportConfig={reportConfig}
                 onBack={() => { isReturningFromPreview.current = true; setIsReportWizardOpen(true); }}
                 initialShowSignatures={wizardShowSignatures}
                 initialPrintFriendly={wizardPrintFriendly}
-                open={seabedGasDetailPreviewOpen} 
-                onOpenChange={setSeabedGasDetailPreviewOpen} 
-                title="Seabed Survey Gas Seepage Inspection Report (ROV) Preview" 
-                fileName={`Seabed_Survey_Gas_Seepage_Inspection_Report_${headerData.sowReportNo}`} 
-                generateReport={generateSeabedGasDetailReportBlob} 
+                open={seabedGasDetailPreviewOpen}
+                onOpenChange={setSeabedGasDetailPreviewOpen}
+                title="Seabed Survey Gas Seepage Inspection Report (ROV) Preview"
+                fileName={`Seabed_Survey_Gas_Seepage_Inspection_Report_${headerData.sowReportNo}`}
+                generateReport={generateSeabedGasDetailReportBlob}
             />
             <ReportPreviewDialog
                 reportConfig={reportConfig}
                 onBack={() => { isReturningFromPreview.current = true; setIsReportWizardOpen(true); }}
                 initialShowSignatures={wizardShowSignatures}
                 initialPrintFriendly={wizardPrintFriendly}
-                open={seabedCraterDetailPreviewOpen} 
-                onOpenChange={setSeabedCraterDetailPreviewOpen} 
-                title="Seabed Survey Crater Inspection Report (ROV) Preview" 
-                fileName={`Seabed_Survey_Crater_Inspection_Report_${headerData.sowReportNo}`} 
-                generateReport={generateSeabedCraterDetailReportBlob} 
+                open={seabedCraterDetailPreviewOpen}
+                onOpenChange={setSeabedCraterDetailPreviewOpen}
+                title="Seabed Survey Crater Inspection Report (ROV) Preview"
+                fileName={`Seabed_Survey_Crater_Inspection_Report_${headerData.sowReportNo}`}
+                generateReport={generateSeabedCraterDetailReportBlob}
             />
             <ReportPreviewDialog
                 reportConfig={reportConfig}
                 onBack={() => { isReturningFromPreview.current = true; setIsReportWizardOpen(true); }}
                 initialShowSignatures={wizardShowSignatures}
                 initialPrintFriendly={wizardPrintFriendly}
-                open={photographyPreviewOpen} 
-                onOpenChange={setPhotographyPreviewOpen} 
-                title="ROV Photography Report Preview" 
-                fileName={`ROV_Photography_Report_${headerData.sowReportNo}`} 
-                generateReport={generatePhotographyReportBlob} 
+                open={photographyPreviewOpen}
+                onOpenChange={setPhotographyPreviewOpen}
+                title="ROV Photography Report Preview"
+                fileName={`ROV_Photography_Report_${headerData.sowReportNo}`}
+                generateReport={generatePhotographyReportBlob}
             />
             <ReportPreviewDialog
                 reportConfig={reportConfig}
                 onBack={() => { isReturningFromPreview.current = true; setIsReportWizardOpen(true); }}
                 initialShowSignatures={wizardShowSignatures}
                 initialPrintFriendly={wizardPrintFriendly}
-                open={photographyLogPreviewOpen} 
-                onOpenChange={setPhotographyLogPreviewOpen} 
-                title="ROV Photography Log Report Preview" 
-                fileName={`ROV_Photography_Log_Report_${headerData.sowReportNo}`} 
-                generateReport={generatePhotographyLogReportBlob} 
+                open={photographyLogPreviewOpen}
+                onOpenChange={setPhotographyLogPreviewOpen}
+                title="ROV Photography Log Report Preview"
+                fileName={`ROV_Photography_Log_Report_${headerData.sowReportNo}`}
+                generateReport={generatePhotographyLogReportBlob}
             />
             <ReportPreviewDialog
                 reportConfig={reportConfig}
                 onBack={() => { isReturningFromPreview.current = true; setIsReportWizardOpen(true); }}
                 initialShowSignatures={wizardShowSignatures}
                 initialPrintFriendly={wizardPrintFriendly}
-                open={videoLogPreviewOpen || false} 
-                onOpenChange={setVideoLogPreviewOpen || (() => {})} 
-                title="ROV Video Log Report Preview" 
-                fileName={`ROV_Video_Log_Report_${headerData.sowReportNo}`} 
-                generateReport={generateVideoLogReportBlob || (async () => {})} 
-            />
-
-            <ReportPreviewDialog
-                reportConfig={reportConfig}
-                onBack={() => { isReturningFromPreview.current = true; setIsReportWizardOpen(true); }}
-                initialShowSignatures={wizardShowSignatures}
-                initialPrintFriendly={wizardPrintFriendly}
-                open={gvinsPreviewOpen} 
-                onOpenChange={setGvinsPreviewOpen} 
-                title="Diving General Visual Inspection Report Preview" 
-                fileName={`Diving_GVINS_Report_${headerData.sowReportNo}_${format(new Date(), 'yyyyMMdd')}`} 
-                generateReport={generateGVINSReportBlob} 
+                open={videoLogPreviewOpen || false}
+                onOpenChange={setVideoLogPreviewOpen || (() => { })}
+                title="ROV Video Log Report Preview"
+                fileName={`ROV_Video_Log_Report_${headerData.sowReportNo}`}
+                generateReport={generateVideoLogReportBlob || (async () => { })}
             />
 
             <ReportPreviewDialog
@@ -3021,11 +3058,11 @@ export function WorkspaceDialogs({
                 onBack={() => { isReturningFromPreview.current = true; setIsReportWizardOpen(true); }}
                 initialShowSignatures={wizardShowSignatures}
                 initialPrintFriendly={wizardPrintFriendly}
-                open={bsinsPreviewOpen} 
-                onOpenChange={setBsinsPreviewOpen} 
-                title="Diving Bolted Support (BSINS) Report Preview" 
-                fileName={`Diving_BSINS_Report_${headerData.sowReportNo}_${format(new Date(), 'yyyyMMdd')}`} 
-                generateReport={handlers.generateBSINSReportBlob} 
+                open={gvinsPreviewOpen}
+                onOpenChange={setGvinsPreviewOpen}
+                title="Diving General Visual Inspection Report Preview"
+                fileName={`Diving_GVINS_Report_${headerData.sowReportNo}_${format(new Date(), 'yyyyMMdd')}`}
+                generateReport={generateGVINSReportBlob}
             />
 
             <ReportPreviewDialog
@@ -3033,11 +3070,11 @@ export function WorkspaceDialogs({
                 onBack={() => { isReturningFromPreview.current = true; setIsReportWizardOpen(true); }}
                 initialShowSignatures={wizardShowSignatures}
                 initialPrintFriendly={wizardPrintFriendly}
-                open={cleanPreviewOpen} 
-                onOpenChange={setCleanPreviewOpen} 
-                title="Diving Cleaning Inspection (CLEAN) Report Preview" 
-                fileName={`Diving_CLEAN_Report_${headerData.sowReportNo}_${format(new Date(), 'yyyyMMdd')}`} 
-                generateReport={generateCLEANReportBlob} 
+                open={bsinsPreviewOpen}
+                onOpenChange={setBsinsPreviewOpen}
+                title="Diving Bolted Support (BSINS) Report Preview"
+                fileName={`Diving_BSINS_Report_${headerData.sowReportNo}_${format(new Date(), 'yyyyMMdd')}`}
+                generateReport={handlers.generateBSINSReportBlob}
             />
 
             <ReportPreviewDialog
@@ -3045,11 +3082,11 @@ export function WorkspaceDialogs({
                 onBack={() => { isReturningFromPreview.current = true; setIsReportWizardOpen(true); }}
                 initialShowSignatures={wizardShowSignatures}
                 initialPrintFriendly={wizardPrintFriendly}
-                open={cvinsPreviewOpen} 
-                onOpenChange={setCvinsPreviewOpen} 
-                title="Diving Close Visual Inspection (CVINS) Report Preview" 
-                fileName={`Diving_CVINS_Report_${headerData.sowReportNo}_${format(new Date(), 'yyyyMMdd')}`} 
-                generateReport={handlers.generateCVINSReportBlob} 
+                open={cleanPreviewOpen}
+                onOpenChange={setCleanPreviewOpen}
+                title="Diving Cleaning Inspection (CLEAN) Report Preview"
+                fileName={`Diving_CLEAN_Report_${headerData.sowReportNo}_${format(new Date(), 'yyyyMMdd')}`}
+                generateReport={generateCLEANReportBlob}
             />
 
             <ReportPreviewDialog
@@ -3057,11 +3094,11 @@ export function WorkspaceDialogs({
                 onBack={() => { isReturningFromPreview.current = true; setIsReportWizardOpen(true); }}
                 initialShowSignatures={wizardShowSignatures}
                 initialPrintFriendly={wizardPrintFriendly}
-                open={mpinsPreviewOpen} 
-                onOpenChange={setMpinsPreviewOpen} 
-                title="Diving Magnetic Particle (MPINS) Report Preview" 
-                fileName={`Diving_MPINS_Report_${headerData.sowReportNo}_${format(new Date(), 'yyyyMMdd')}`} 
-                generateReport={generateMPINSReportBlob} 
+                open={cvinsPreviewOpen}
+                onOpenChange={setCvinsPreviewOpen}
+                title="Diving Close Visual Inspection (CVINS) Report Preview"
+                fileName={`Diving_CVINS_Report_${headerData.sowReportNo}_${format(new Date(), 'yyyyMMdd')}`}
+                generateReport={handlers.generateCVINSReportBlob}
             />
 
             <ReportPreviewDialog
@@ -3069,23 +3106,11 @@ export function WorkspaceDialogs({
                 onBack={() => { isReturningFromPreview.current = true; setIsReportWizardOpen(true); }}
                 initialShowSignatures={wizardShowSignatures}
                 initialPrintFriendly={wizardPrintFriendly}
-                open={utwtkPreviewOpen} 
-                onOpenChange={setUtwtkPreviewOpen} 
-                title="Diving UT Wall Thickness Inspection (UTWTK) Report Preview" 
-                fileName={`Diving_UTWTK_Report_${headerData.sowReportNo}_${format(new Date(), 'yyyyMMdd')}`} 
-                generateReport={generateUTWTKReportBlob} 
-            />
-            
-            <ReportPreviewDialog
-                reportConfig={reportConfig}
-                onBack={() => { isReturningFromPreview.current = true; setIsReportWizardOpen(true); }}
-                initialShowSignatures={wizardShowSignatures}
-                initialPrintFriendly={wizardPrintFriendly}
-                open={szonePreviewOpen} 
-                onOpenChange={setSzonePreviewOpen} 
-                title="Diving Splash Zone Inspection Report Preview" 
-                fileName={`Diving_SZONE_Report_${headerData.sowReportNo}_${format(new Date(), 'yyyyMMdd')}`} 
-                generateReport={handlers.generateSZONEReportBlob} 
+                open={mpinsPreviewOpen}
+                onOpenChange={setMpinsPreviewOpen}
+                title="Diving Magnetic Particle (MPINS) Report Preview"
+                fileName={`Diving_MPINS_Report_${headerData.sowReportNo}_${format(new Date(), 'yyyyMMdd')}`}
+                generateReport={generateMPINSReportBlob}
             />
 
             <ReportPreviewDialog
@@ -3093,11 +3118,11 @@ export function WorkspaceDialogs({
                 onBack={() => { isReturningFromPreview.current = true; setIsReportWizardOpen(true); }}
                 initialShowSignatures={wizardShowSignatures}
                 initialPrintFriendly={wizardPrintFriendly}
-                open={cpsurvDivingPreviewOpen} 
-                onOpenChange={setCpsurvDivingPreviewOpen} 
-                title="Diving Cathodic Protection Survey Report Preview" 
-                fileName={`Diving_CP_Survey_Report_${headerData.sowReportNo}_${format(new Date(), 'yyyyMMdd')}`} 
-                generateReport={generateDivingCPSURVReportBlob} 
+                open={utwtkPreviewOpen}
+                onOpenChange={setUtwtkPreviewOpen}
+                title="Diving UT Wall Thickness Inspection (UTWTK) Report Preview"
+                fileName={`Diving_UTWTK_Report_${headerData.sowReportNo}_${format(new Date(), 'yyyyMMdd')}`}
+                generateReport={generateUTWTKReportBlob}
             />
 
             <ReportPreviewDialog
@@ -3105,11 +3130,11 @@ export function WorkspaceDialogs({
                 onBack={() => { isReturningFromPreview.current = true; setIsReportWizardOpen(true); }}
                 initialShowSignatures={wizardShowSignatures}
                 initialPrintFriendly={wizardPrintFriendly}
-                open={cpclbPreviewOpen} 
-                onOpenChange={setCpclbPreviewOpen} 
-                title="Diving CP Calibration Report Preview" 
-                fileName={`Diving_CP_Calibration_Report_${headerData.sowReportNo}_${format(new Date(), 'yyyyMMdd')}`} 
-                generateReport={generateCPCLBReportBlob} 
+                open={szonePreviewOpen}
+                onOpenChange={setSzonePreviewOpen}
+                title="Diving Splash Zone Inspection Report Preview"
+                fileName={`Diving_SZONE_Report_${headerData.sowReportNo}_${format(new Date(), 'yyyyMMdd')}`}
+                generateReport={handlers.generateSZONEReportBlob}
             />
 
             <ReportPreviewDialog
@@ -3117,11 +3142,11 @@ export function WorkspaceDialogs({
                 onBack={() => { isReturningFromPreview.current = true; setIsReportWizardOpen(true); }}
                 initialShowSignatures={wizardShowSignatures}
                 initialPrintFriendly={wizardPrintFriendly}
-                open={utclbPreviewOpen} 
-                onOpenChange={setUtclbPreviewOpen} 
-                title="Diving UT Calibration Report Preview" 
-                fileName={`Diving_UT_Calibration_Report_${headerData.sowReportNo}_${format(new Date(), 'yyyyMMdd')}`} 
-                generateReport={generateUTCLBReportBlob} 
+                open={cpsurvDivingPreviewOpen}
+                onOpenChange={setCpsurvDivingPreviewOpen}
+                title="Diving Cathodic Protection Survey Report Preview"
+                fileName={`Diving_CP_Survey_Report_${headerData.sowReportNo}_${format(new Date(), 'yyyyMMdd')}`}
+                generateReport={generateDivingCPSURVReportBlob}
             />
 
             <ReportPreviewDialog
@@ -3129,11 +3154,11 @@ export function WorkspaceDialogs({
                 onBack={() => { isReturningFromPreview.current = true; setIsReportWizardOpen(true); }}
                 initialShowSignatures={wizardShowSignatures}
                 initialPrintFriendly={wizardPrintFriendly}
-                open={divingMgiPreviewOpen} 
-                onOpenChange={setDivingMgiPreviewOpen} 
-                title="Diving Marine Growth Inspection Report Preview" 
-                fileName={`Diving_MGI_Report_${headerData.sowReportNo}_${format(new Date(), 'yyyyMMdd')}`} 
-                generateReport={generateDivingMGIReportBlob} 
+                open={cpclbPreviewOpen}
+                onOpenChange={setCpclbPreviewOpen}
+                title="Diving CP Calibration Report Preview"
+                fileName={`Diving_CP_Calibration_Report_${headerData.sowReportNo}_${format(new Date(), 'yyyyMMdd')}`}
+                generateReport={generateCPCLBReportBlob}
             />
 
             <ReportPreviewDialog
@@ -3141,11 +3166,11 @@ export function WorkspaceDialogs({
                 onBack={() => { isReturningFromPreview.current = true; setIsReportWizardOpen(true); }}
                 initialShowSignatures={wizardShowSignatures}
                 initialPrintFriendly={wizardPrintFriendly}
-                open={divingAcfmcPreviewOpen} 
-                onOpenChange={setDivingAcfmcPreviewOpen} 
-                title="ACFM Inspection Report (Diving) Preview" 
-                fileName={`ACFM_Inspection_Report_${headerData.sowReportNo}_${format(new Date(), 'yyyyMMdd')}`} 
-                generateReport={generateDivingACFMCReportBlob} 
+                open={utclbPreviewOpen}
+                onOpenChange={setUtclbPreviewOpen}
+                title="Diving UT Calibration Report Preview"
+                fileName={`Diving_UT_Calibration_Report_${headerData.sowReportNo}_${format(new Date(), 'yyyyMMdd')}`}
+                generateReport={generateUTCLBReportBlob}
             />
 
             <ReportPreviewDialog
@@ -3153,11 +3178,11 @@ export function WorkspaceDialogs({
                 onBack={() => { isReturningFromPreview.current = true; setIsReportWizardOpen(true); }}
                 initialShowSignatures={wizardShowSignatures}
                 initialPrintFriendly={wizardPrintFriendly}
-                open={divingPlcoPreviewOpen} 
-                onOpenChange={setDivingPlcoPreviewOpen} 
-                title="Diving Coating Damage Inspection Report Preview" 
-                fileName={`Diving_Coating_Damage_Report_${headerData.sowReportNo}_${format(new Date(), 'yyyyMMdd')}`} 
-                generateReport={generateDivingPLCOReportBlob} 
+                open={divingMgiPreviewOpen}
+                onOpenChange={setDivingMgiPreviewOpen}
+                title="Diving Marine Growth Inspection Report Preview"
+                fileName={`Diving_MGI_Report_${headerData.sowReportNo}_${format(new Date(), 'yyyyMMdd')}`}
+                generateReport={generateDivingMGIReportBlob}
             />
 
             <ReportPreviewDialog
@@ -3165,11 +3190,11 @@ export function WorkspaceDialogs({
                 onBack={() => { isReturningFromPreview.current = true; setIsReportWizardOpen(true); }}
                 initialShowSignatures={wizardShowSignatures}
                 initialPrintFriendly={wizardPrintFriendly}
-                open={rovRwdiPreviewOpen} 
-                onOpenChange={setRovRwdiPreviewOpen} 
-                title="ROV Water Depth Inspection Report Preview" 
-                fileName={`ROV_Water_Depth_Report_${headerData.sowReportNo}_${format(new Date(), 'yyyyMMdd')}`} 
-                generateReport={generateROVRWDIReportBlob} 
+                open={divingAcfmcPreviewOpen}
+                onOpenChange={setDivingAcfmcPreviewOpen}
+                title="ACFM Inspection Report (Diving) Preview"
+                fileName={`ACFM_Inspection_Report_${headerData.sowReportNo}_${format(new Date(), 'yyyyMMdd')}`}
+                generateReport={generateDivingACFMCReportBlob}
             />
 
             <ReportPreviewDialog
@@ -3177,11 +3202,11 @@ export function WorkspaceDialogs({
                 onBack={() => { isReturningFromPreview.current = true; setIsReportWizardOpen(true); }}
                 initialShowSignatures={wizardShowSignatures}
                 initialPrintFriendly={wizardPrintFriendly}
-                open={incompleteFlaggedPreviewOpen || false} 
-                onOpenChange={setIncompleteFlaggedPreviewOpen || (() => {})} 
-                title="Inspection Incomplete Summary Report Preview" 
-                fileName={`Inspection_Incomplete_Summary_Report_${headerData.sowReportNo}_${format(new Date(), 'yyyyMMdd')}`} 
-                generateReport={generateIncompleteFlaggedReportBlob as any} 
+                open={divingPlcoPreviewOpen}
+                onOpenChange={setDivingPlcoPreviewOpen}
+                title="Diving Coating Damage Inspection Report Preview"
+                fileName={`Diving_Coating_Damage_Report_${headerData.sowReportNo}_${format(new Date(), 'yyyyMMdd')}`}
+                generateReport={generateDivingPLCOReportBlob}
             />
 
             <ReportPreviewDialog
@@ -3189,11 +3214,11 @@ export function WorkspaceDialogs({
                 onBack={() => { isReturningFromPreview.current = true; setIsReportWizardOpen(true); }}
                 initialShowSignatures={wizardShowSignatures}
                 initialPrintFriendly={wizardPrintFriendly}
-                open={divingDcasnUwPreviewOpen} 
-                onOpenChange={setDivingDcasnUwPreviewOpen} 
-                title="Caisson Inspection Underwater Diving Report Preview" 
-                fileName={`Diving_Caisson_UW_Report_${headerData.sowReportNo}_${format(new Date(), 'yyyyMMdd')}`} 
-                generateReport={generateDivingDCASNUWReportBlob} 
+                open={rovRwdiPreviewOpen}
+                onOpenChange={setRovRwdiPreviewOpen}
+                title="ROV Water Depth Inspection Report Preview"
+                fileName={`ROV_Water_Depth_Report_${headerData.sowReportNo}_${format(new Date(), 'yyyyMMdd')}`}
+                generateReport={generateROVRWDIReportBlob}
             />
 
             <ReportPreviewDialog
@@ -3201,11 +3226,11 @@ export function WorkspaceDialogs({
                 onBack={() => { isReturningFromPreview.current = true; setIsReportWizardOpen(true); }}
                 initialShowSignatures={wizardShowSignatures}
                 initialPrintFriendly={wizardPrintFriendly}
-                open={divingDcasnTsPreviewOpen} 
-                onOpenChange={setDivingDcasnTsPreviewOpen} 
-                title="Caisson Inspection Above Water Diving Report Preview" 
-                fileName={`Diving_Caisson_TS_Report_${headerData.sowReportNo}_${format(new Date(), 'yyyyMMdd')}`} 
-                generateReport={generateDivingDCASNTSReportBlob} 
+                open={incompleteFlaggedPreviewOpen || false}
+                onOpenChange={setIncompleteFlaggedPreviewOpen || (() => { })}
+                title="Inspection Incomplete Summary Report Preview"
+                fileName={`Inspection_Incomplete_Summary_Report_${headerData.sowReportNo}_${format(new Date(), 'yyyyMMdd')}`}
+                generateReport={generateIncompleteFlaggedReportBlob as any}
             />
 
             <ReportPreviewDialog
@@ -3213,11 +3238,35 @@ export function WorkspaceDialogs({
                 onBack={() => { isReturningFromPreview.current = true; setIsReportWizardOpen(true); }}
                 initialShowSignatures={wizardShowSignatures}
                 initialPrintFriendly={wizardPrintFriendly}
-                open={divingDcondUwPreviewOpen} 
-                onOpenChange={setDivingDcondUwPreviewOpen} 
-                title="Conductor Inspection Underwater Diving Report Preview" 
-                fileName={`Diving_Conductor_UW_Report_${headerData.sowReportNo}_${format(new Date(), 'yyyyMMdd')}`} 
-                generateReport={generateDivingDCONDUWReportBlob} 
+                open={divingDcasnUwPreviewOpen}
+                onOpenChange={setDivingDcasnUwPreviewOpen}
+                title="Caisson Inspection Underwater Diving Report Preview"
+                fileName={`Diving_Caisson_UW_Report_${headerData.sowReportNo}_${format(new Date(), 'yyyyMMdd')}`}
+                generateReport={generateDivingDCASNUWReportBlob}
+            />
+
+            <ReportPreviewDialog
+                reportConfig={reportConfig}
+                onBack={() => { isReturningFromPreview.current = true; setIsReportWizardOpen(true); }}
+                initialShowSignatures={wizardShowSignatures}
+                initialPrintFriendly={wizardPrintFriendly}
+                open={divingDcasnTsPreviewOpen}
+                onOpenChange={setDivingDcasnTsPreviewOpen}
+                title="Caisson Inspection Above Water Diving Report Preview"
+                fileName={`Diving_Caisson_TS_Report_${headerData.sowReportNo}_${format(new Date(), 'yyyyMMdd')}`}
+                generateReport={generateDivingDCASNTSReportBlob}
+            />
+
+            <ReportPreviewDialog
+                reportConfig={reportConfig}
+                onBack={() => { isReturningFromPreview.current = true; setIsReportWizardOpen(true); }}
+                initialShowSignatures={wizardShowSignatures}
+                initialPrintFriendly={wizardPrintFriendly}
+                open={divingDcondUwPreviewOpen}
+                onOpenChange={setDivingDcondUwPreviewOpen}
+                title="Conductor Inspection Underwater Diving Report Preview"
+                fileName={`Diving_Conductor_UW_Report_${headerData.sowReportNo}_${format(new Date(), 'yyyyMMdd')}`}
+                generateReport={generateDivingDCONDUWReportBlob}
             />
 
             <ReportPreviewDialog
@@ -3225,11 +3274,11 @@ export function WorkspaceDialogs({
                 onBack={() => setPlatformSummaryPreviewOpen(false)}
                 initialShowSignatures={wizardShowSignatures}
                 initialPrintFriendly={wizardPrintFriendly}
-                open={platformSummaryPreviewOpen} 
-                onOpenChange={setPlatformSummaryPreviewOpen} 
-                title="Platform Jobpack Inspection Summary Report Preview" 
-                fileName={`Platform_Summary_Report_${headerData.sowReportNo || 'SUMMARY'}_${format(new Date(), 'yyyyMMdd')}`} 
-                generateReport={handlers.generateJobPackSummaryReportBlob} 
+                open={platformSummaryPreviewOpen}
+                onOpenChange={setPlatformSummaryPreviewOpen}
+                title="Platform Jobpack Inspection Summary Report Preview"
+                fileName={`Platform_Summary_Report_${headerData.sowReportNo || 'SUMMARY'}_${format(new Date(), 'yyyyMMdd')}`}
+                generateReport={handlers.generateJobPackSummaryReportBlob}
             />
 
             <ReportPreviewDialog
@@ -3237,11 +3286,11 @@ export function WorkspaceDialogs({
                 onBack={() => setInspectionSummaryPreviewOpen(false)}
                 initialShowSignatures={wizardShowSignatures}
                 initialPrintFriendly={wizardPrintFriendly}
-                open={inspectionSummaryPreviewOpen} 
-                onOpenChange={setInspectionSummaryPreviewOpen} 
-                title="Inspection Summary Report Preview" 
-                fileName={`Inspection_Summary_Report_${headerData.sowReportNo || 'SUMMARY'}_${format(new Date(), 'yyyyMMdd')}`} 
-                generateReport={handlers.generateInspectionSummaryReportBlob || handlers.generateJobPackSummaryReportBlob} 
+                open={inspectionSummaryPreviewOpen}
+                onOpenChange={setInspectionSummaryPreviewOpen}
+                title="Inspection Summary Report Preview"
+                fileName={`Inspection_Summary_Report_${headerData.sowReportNo || 'SUMMARY'}_${format(new Date(), 'yyyyMMdd')}`}
+                generateReport={handlers.generateInspectionSummaryReportBlob || handlers.generateJobPackSummaryReportBlob}
             />
 
             <ReportPreviewDialog
@@ -3249,11 +3298,11 @@ export function WorkspaceDialogs({
                 onBack={() => setInspectionSummaryGraphPreviewOpen(false)}
                 initialShowSignatures={wizardShowSignatures}
                 initialPrintFriendly={wizardPrintFriendly}
-                open={inspectionSummaryGraphPreviewOpen} 
-                onOpenChange={setInspectionSummaryGraphPreviewOpen} 
-                title="Inspection Summary by Graph Preview" 
-                fileName={`Inspection_Summary_Graph_Report_${headerData.sowReportNo || 'SUMMARY'}_${format(new Date(), 'yyyyMMdd')}`} 
-                generateReport={handlers.generateInspectionSummaryGraphReportBlob || handlers.generateInspectionSummaryReportBlob || handlers.generateJobPackSummaryReportBlob} 
+                open={inspectionSummaryGraphPreviewOpen}
+                onOpenChange={setInspectionSummaryGraphPreviewOpen}
+                title="Inspection Summary by Graph Preview"
+                fileName={`Inspection_Summary_Graph_Report_${headerData.sowReportNo || 'SUMMARY'}_${format(new Date(), 'yyyyMMdd')}`}
+                generateReport={handlers.generateInspectionSummaryGraphReportBlob || handlers.generateInspectionSummaryReportBlob || handlers.generateJobPackSummaryReportBlob}
             />
 
             <ReportPreviewDialog
@@ -3261,11 +3310,11 @@ export function WorkspaceDialogs({
                 onBack={() => { isReturningFromPreview.current = true; setIsReportWizardOpen(true); }}
                 initialShowSignatures={wizardShowSignatures}
                 initialPrintFriendly={wizardPrintFriendly}
-                open={divingDcondTsPreviewOpen} 
-                onOpenChange={setDivingDcondTsPreviewOpen} 
-                title="Conductor Inspection Above Water Diving Report Preview" 
-                fileName={`Diving_Conductor_TS_Report_${headerData.sowReportNo}_${format(new Date(), 'yyyyMMdd')}`} 
-                generateReport={generateDivingDCONDTSReportBlob} 
+                open={divingDcondTsPreviewOpen}
+                onOpenChange={setDivingDcondTsPreviewOpen}
+                title="Conductor Inspection Above Water Diving Report Preview"
+                fileName={`Diving_Conductor_TS_Report_${headerData.sowReportNo}_${format(new Date(), 'yyyyMMdd')}`}
+                generateReport={generateDivingDCONDTSReportBlob}
             />
 
 
@@ -3278,13 +3327,13 @@ export function WorkspaceDialogs({
                         </DialogTitle>
                     </DialogHeader>
                     <div className="flex-1 min-h-0 mt-4">
-                         {recordedFiles.length === 0 ? (
+                        {recordedFiles.length === 0 ? (
                             <div className="h-40 flex items-center justify-center text-slate-400 dark:text-slate-600 font-medium italic border-2 border-dashed border-slate-100 dark:border-slate-800 rounded-xl">
                                 No media captured in this session yet...
                             </div>
                         ) : (
                             <div className="grid grid-cols-2 md:grid-cols-3 gap-4 overflow-y-auto p-1 pr-4">
-                                 {recordedFiles.map((file) => (
+                                {recordedFiles.map((file) => (
                                     <Card key={file.id} className="overflow-hidden border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 group relative shadow-sm hover:shadow-md transition-all">
                                         <div className="aspect-video bg-slate-900 flex items-center justify-center text-white relative">
                                             {file.type === 'video' ? (
@@ -3300,7 +3349,7 @@ export function WorkspaceDialogs({
                                                 {file.type}
                                             </div>
                                         </div>
-                                         <div className="p-2 border-t border-slate-100 dark:border-slate-800">
+                                        <div className="p-2 border-t border-slate-100 dark:border-slate-800">
                                             <p className="text-[10px] font-bold truncate text-slate-700 dark:text-slate-200">{file.name}</p>
                                             <p className="text-[9px] text-slate-400 dark:text-slate-500 mt-0.5">{new Date(file.timestamp).toLocaleTimeString()}</p>
                                         </div>
@@ -3374,6 +3423,9 @@ export function WorkspaceDialogs({
                     generateVideoLogReport: () => setters.setVideoLogPreviewOpen ? setters.setVideoLogPreviewOpen(true) : handlers.generateVideoLogReport?.(),
                     generateFMDReport: () => setters.setFmdPreviewOpen(true),
                     generateDivingFMDReport: () => setters.setDivingFmdPreviewOpen ? setters.setDivingFmdPreviewOpen(true) : setters.setFmdPreviewOpen(true),
+                    generateDivingScourReport: () => setters.setDivingScourPreviewOpen ? setters.setDivingScourPreviewOpen(true) : setters.setRscorSurveyPreviewOpen?.(true),
+                    generateDivingScourSketchReport: () => setters.setDivingScourSketchPreviewOpen ? setters.setDivingScourSketchPreviewOpen(true) : setters.setRscorPreviewOpen(true),
+                    generateDivingScourSketchV2Report: () => setters.setDivingScourSketchV2PreviewOpen ? setters.setDivingScourSketchV2PreviewOpen(true) : setters.setRscorV2PreviewOpen(true),
                     generateDivingMEASUReport: () => setters.setDivingMeasuPreviewOpen ? setters.setDivingMeasuPreviewOpen(true) : setters.setFmdPreviewOpen(true),
                     generateDivingRRISIReport: () => setters.setDivingRrisiPreviewOpen ? setters.setDivingRrisiPreviewOpen(true) : handlers.generateDivingRRISIReport?.(),
                     generateDivingRRISIDetailReport: () => setters.setDivingRrisiDetailPreviewOpen ? setters.setDivingRrisiDetailPreviewOpen(true) : handlers.generateDivingRRISIDetailReport?.(),
@@ -3424,9 +3476,9 @@ export function WorkspaceDialogs({
                         const type = states.allInspectionTypes.find(t => t.id === id);
                         if (!type) return;
                         const code = type.code;
-                        
+
                         // Map code to setter
-                        switch(code) {
+                        switch (code) {
                             case 'RGVI': setters.setRgviPreviewOpen(true); break;
                             case 'GVINS': setters.setGvinsPreviewOpen(true); break;
                             case 'BSINS': setBsinsPreviewOpen(true); break;
@@ -3466,7 +3518,7 @@ export function WorkspaceDialogs({
                             case 'RSURV':
                             case 'DRSER':
                             case 'DRSI': setters.setDivingRrisiPreviewOpen ? setters.setDivingRrisiPreviewOpen(true) : setters.setFmdPreviewOpen(true); break;
-                            case 'FMD': 
+                            case 'FMD':
                                 if (inspMethod === 'DIVING' && setters.setDivingFmdPreviewOpen) {
                                     setters.setDivingFmdPreviewOpen(true);
                                 } else {
@@ -3477,26 +3529,46 @@ export function WorkspaceDialogs({
                             case 'MGI': setters.setMPreviewOpen(true); break;
                             case 'RMGI': setters.setRmgiPreviewOpen(true); break;
                             case 'SZCI': setters.setSzciPreviewOpen(true); break;
+                            case 'DSCOR':
+                            case 'DSCOUR':
+                                if (setters.setDivingScourPreviewOpen) {
+                                    setters.setDivingScourPreviewOpen(true);
+                                } else {
+                                    setters.setRscorPreviewOpen(true);
+                                }
+                                break;
                             case 'RSCOR':
                             case 'RSCOUR':
                             case 'SCOUR':
-                                if (setters.setRscorSurveyPreviewOpen) {
+                                if (inspMethod === 'DIVING' && setters.setDivingScourPreviewOpen) {
+                                    setters.setDivingScourPreviewOpen(true);
+                                } else if (setters.setRscorSurveyPreviewOpen) {
                                     setters.setRscorSurveyPreviewOpen(true);
                                 } else {
                                     setters.setRscorPreviewOpen(true);
                                 }
                                 break;
+                            case 'SCOUR-SKETCH':
                             case 'RSCOR-SKETCH':
                             case 'RSCOR_SKETCH':
-                                setters.setRscorPreviewOpen(true);
+                                if (inspMethod === 'DIVING' && setters.setDivingScourSketchPreviewOpen) {
+                                    setters.setDivingScourSketchPreviewOpen(true);
+                                } else {
+                                    setters.setRscorPreviewOpen(true);
+                                }
                                 break;
+                            case 'SCOUR-V2':
                             case 'RSCOR-V2':
                             case 'RSCOR_V2':
                             case 'RSCOR-V2-REPORT':
                             case 'ROV-SCOUR-V2-REPORT':
                             case 'ROV-RSCOR-V2-REPORT':
                             case 'RSCOR_V2_ROV':
-                                setters.setRscorV2PreviewOpen(true);
+                                if (inspMethod === 'DIVING' && setters.setDivingScourSketchV2PreviewOpen) {
+                                    setters.setDivingScourSketchV2PreviewOpen(true);
+                                } else {
+                                    setters.setRscorV2PreviewOpen(true);
+                                }
                                 break;
                             case 'RRISI': setters.setRrisiPreviewOpen(true); break;
                             case 'JTISI': setters.setJtisiPreviewOpen(true); break;

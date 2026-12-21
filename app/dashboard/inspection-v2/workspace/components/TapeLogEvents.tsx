@@ -31,6 +31,7 @@ import {
     X,
     Filter,
     ChevronsUpDown,
+    ArrowUpDown,
     Camera,
     Plus,
     RefreshCw,
@@ -155,6 +156,7 @@ export const TapeLogEvents: React.FC<TapeLogEventsProps> = ({
         return "ALL";
     });
     const [showInspectionLogs, setShowInspectionLogs] = useState<boolean>(true);
+    const [sortOrder, setSortOrder] = useState<"desc" | "asc">("desc");
     const [searchQuery, setSearchQuery] = useState<string>("");
     const [expandedTapes, setExpandedTapes] = useState<Set<string>>(new Set());
     const [expandedChapters, setExpandedChapters] = useState<Set<string>>(new Set());
@@ -242,7 +244,7 @@ export const TapeLogEvents: React.FC<TapeLogEventsProps> = ({
         return parseInt(tc, 10) || 0;
     };
 
-    // Sort events latest first: 1. Inspection Date & Time, 2. Counter No (Timecode), 3. ID
+    // Sort events by Inspection Date & Time (local timezone), then Counter No (Timecode), then ID
     const sortedEvents = useMemo(() => {
         const normalized = (localEvents || []).map((ev) => {
             let tNo = ev.tapeNo;
@@ -262,20 +264,35 @@ export const TapeLogEvents: React.FC<TapeLogEventsProps> = ({
                     if (!struct || struct === "N/A") struct = matched.structure_name || struct;
                 }
             }
+            const resolvedEventTime = (() => {
+                if (ev.eventTime) return ev.eventTime;
+                if (ev.rawRecord?.inspection_date && ev.rawRecord?.inspection_time) {
+                    return combineLocalDateAndTimeToUtcIso(ev.rawRecord.inspection_date, ev.rawRecord.inspection_time);
+                }
+                if (ev.rawRecord?.inspection_date) {
+                    return combineLocalDateAndTimeToUtcIso(ev.rawRecord.inspection_date, "00:00:00");
+                }
+                if (ev.rawRecord?.cr_date) {
+                    return parseClientDate(ev.rawRecord.cr_date).toISOString();
+                }
+                return null;
+            })();
             return {
                 ...ev,
                 tapeNo: tNo,
                 chapterNo: chNo,
                 diveNo: dNo,
                 structure: struct,
+                eventTime: resolvedEventTime,
             };
         });
 
+        const dir = sortOrder === "asc" ? 1 : -1;
         return normalized.sort((a, b) => {
             const timeA = a.eventTime ? parseClientDate(a.eventTime).getTime() : 0;
             const timeB = b.eventTime ? parseClientDate(b.eventTime).getTime() : 0;
             if (timeA !== timeB) {
-                return timeB - timeA;
+                return (timeA - timeB) * dir;
             }
             const counterA = a.tape_counter_start != null 
                 ? Number(a.tape_counter_start) 
@@ -284,11 +301,16 @@ export const TapeLogEvents: React.FC<TapeLogEventsProps> = ({
                 ? Number(b.tape_counter_start) 
                 : timecodeToSeconds(b.time || "00:00:00");
             if (counterA !== counterB) {
-                return counterB - counterA;
+                return (counterA - counterB) * dir;
             }
-            return (b.realId || b.id || 0) - (a.realId || a.id || 0);
+            const idA = Number(a.realId) || 0;
+            const idB = Number(b.realId) || 0;
+            if (idA !== idB) {
+                return (idA - idB) * dir;
+            }
+            return String(a.id || "").localeCompare(String(b.id || "")) * dir;
         });
-    }, [localEvents, jobTapes, activeDep]);
+    }, [localEvents, jobTapes, activeDep, sortOrder]);
 
     // Distinct tapes summary
     const distinctTapes = useMemo(() => {
@@ -1470,6 +1492,19 @@ export const TapeLogEvents: React.FC<TapeLogEventsProps> = ({
                             <span className="text-[9px] px-1.5 py-0.2 rounded-full bg-blue-950/60 border border-blue-500/30 text-blue-300 font-mono">
                                 {totalInspLogsCount}
                             </span>
+                        </Button>
+
+                        {/* Toggle Sort Order (Inspection Date & Time) */}
+                        <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() => setSortOrder(prev => prev === "desc" ? "asc" : "desc")}
+                            className="h-8 px-2.5 text-[11px] font-bold rounded-lg border bg-slate-800/80 text-slate-300 border-slate-700 hover:bg-slate-700 hover:text-white transition-all flex items-center gap-1.5 shrink-0"
+                            title="Sort by inspection date and time (local timezone)"
+                        >
+                            <ArrowUpDown className="w-3.5 h-3.5 text-cyan-400" />
+                            <span>{sortOrder === "desc" ? "Newest First" : "Oldest First"}</span>
                         </Button>
 
                         {/* + Add Tape Log Button */}

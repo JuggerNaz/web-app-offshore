@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@/utils/supabase/server";
+import { rejectViewerWrite } from "@/utils/tenant-auth";
 
 // Combo configuration mapping
 const COMBO_CONFIG: Record<string, { code1_lib: string; code2_lib: string }> = {
@@ -63,6 +64,8 @@ export async function POST(
     { params }: { params: Promise<{ lib_code: string }> }
 ) {
     try {
+        const denied = await rejectViewerWrite(request);
+        if (denied) return denied;
         const supabase = await createClient();
         const { lib_code } = await params;
         const body = await request.json();

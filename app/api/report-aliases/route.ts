@@ -1,6 +1,7 @@
 import { createClient } from "@/utils/supabase/server";
 import { NextRequest, NextResponse } from "next/server";
 import { withCacheHeaders } from "@/utils/api-cache";
+import { rejectViewerWrite } from "@/utils/tenant-auth";
 
 export async function GET(request: NextRequest) {
     try {
@@ -21,6 +22,8 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
     try {
+        const denied = await rejectViewerWrite(request);
+        if (denied) return denied;
         const supabase = await createClient();
         const body = await request.json();
         const { template_id, alias } = body;
@@ -52,6 +55,8 @@ export async function POST(request: NextRequest) {
 
 export async function DELETE(request: NextRequest) {
     try {
+        const denied = await rejectViewerWrite(request);
+        if (denied) return denied;
         const supabase = await createClient();
         const { searchParams } = new URL(request.url);
         const template_id = searchParams.get("template_id");
