@@ -40,7 +40,7 @@ import {
   DuplicateInconsistentGroup,
   DuplicateIssueCategory,
 } from "@/utils/qaqc-duplicate-inconsistent";
-import { QaqcSectionProps } from "../qaqc-types";
+import { QaqcSectionProps, stripRecordIds } from "../qaqc-types";
 import { QaqcSectionShell } from "../components/QaqcSectionShell";
 import { SortableTableHead, SortState, toggleSortState, compareValues } from "../components/SortableTableHead";
 import { InspectionModeBadge, getInspectionMode } from "../components/InspectionModeBadge";
@@ -80,10 +80,17 @@ export default function DuplicateInconsistentSection({
   sowId,
   reportNo,
   onCountChange,
+  globalSearch,
 }: QaqcSectionProps) {
   const [loading, setLoading] = useState(false);
   const [groups, setGroups] = useState<DuplicateInconsistentGroup[]>([]);
-  const [searchTerm, setSearchTerm] = useState("");
+  const [searchTerm, setSearchTerm] = useState(globalSearch || "");
+
+  useEffect(() => {
+    if (globalSearch !== undefined) {
+      setSearchTerm(globalSearch);
+    }
+  }, [globalSearch]);
   const [categoryFilter, setCategoryFilter] = useState<"ALL" | DuplicateIssueCategory>("ALL");
   const [showRules, setShowRules] = useState(false);
   const [modeFilter, setModeFilter] = useState<"ALL" | "ROV" | "Diving">("ALL");
@@ -225,7 +232,7 @@ export default function DuplicateInconsistentSection({
         !q ||
         g.componentQid.toLowerCase().includes(q) ||
         g.title.toLowerCase().includes(q) ||
-        g.details.toLowerCase().includes(q) ||
+        stripRecordIds(g.details).toLowerCase().includes(q) ||
         g.category.toLowerCase().includes(q);
       if (!matchesSearch) return false;
 

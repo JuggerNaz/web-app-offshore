@@ -22,12 +22,19 @@ export default function AssociationSection({
   sowId,
   reportNo,
   onCountChange,
+  globalSearch,
 }: QaqcSectionProps) {
   const [loading, setLoading] = useState(false);
   const [records, setRecords] = useState<any[]>([]);
   const [selectedRecord, setSelectedRecord] = useState<any>(null);
   const [dialogOpen, setDialogOpen] = useState(false);
-  const [searchTerm, setSearchTerm] = useState("");
+  const [searchTerm, setSearchTerm] = useState(globalSearch || "");
+
+  useEffect(() => {
+    if (globalSearch !== undefined) {
+      setSearchTerm(globalSearch);
+    }
+  }, [globalSearch]);
   const [compTypeFilter, setCompTypeFilter] = useState<string>("ALL");
   const [sortConfig, setSortConfig] = useState<SortState<"inspType" | "qid" | "compType"> | null>({
     key: "qid",
@@ -72,7 +79,6 @@ export default function AssociationSection({
         SW: "Support Weld",
         WN: "Support Weld",
         CG: "Conductor Guide",
-        CD: "Conductor Guide",
         CGF: "Conductor Guide Frame",
         CF: "Conductor Guide Frame",
       };
@@ -81,7 +87,7 @@ export default function AssociationSection({
         .filter((rec) => {
           const comp = (rec as any).component;
           if (!comp) return false;
-          if (!["CL", "SW", "WN", "CG", "CGF", "CD", "CF"].includes(comp.code)) return false;
+          if (!["CL", "SW", "WN", "CG", "CGF", "CF"].includes(comp.code)) return false;
           return !comp.metadata?.associated_comp_id;
         })
         .map((rec) => {
@@ -92,6 +98,7 @@ export default function AssociationSection({
             rov_job_id: rec.rov_job_id,
             dive_job_id: rec.dive_job_id,
             inspectionTypeName: typeData?.name || typeData?.code || "Unknown",
+            inspectionTypeCode: typeData?.code || "",
             componentTypeName: typeMap[comp.code] || comp.code || "Unknown",
           };
         });
@@ -128,7 +135,9 @@ export default function AssociationSection({
         (rec.q_id || "").toLowerCase().includes(q) ||
         (rec.comp_id || "").toString().toLowerCase().includes(q) ||
         (rec.componentTypeName || "").toLowerCase().includes(q) ||
-        (rec.inspectionTypeName || "").toLowerCase().includes(q);
+        (rec.code || "").toLowerCase().includes(q) ||
+        (rec.inspectionTypeName || "").toLowerCase().includes(q) ||
+        (rec.inspectionTypeCode || "").toLowerCase().includes(q);
       if (!matchesSearch) return false;
       if (compTypeFilter !== "ALL" && rec.componentTypeName !== compTypeFilter) return false;
       return true;

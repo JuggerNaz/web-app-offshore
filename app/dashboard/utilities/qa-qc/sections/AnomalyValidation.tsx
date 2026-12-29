@@ -97,10 +97,17 @@ export default function AnomalyValidationSection({
   sowId,
   reportNo,
   onCountChange,
+  globalSearch,
 }: QaqcSectionProps) {
   const [loading, setLoading] = useState(false);
   const [records, setRecords] = useState<any[]>([]);
-  const [searchTerm, setSearchTerm] = useState("");
+  const [searchTerm, setSearchTerm] = useState(globalSearch || "");
+
+  useEffect(() => {
+    if (globalSearch !== undefined) {
+      setSearchTerm(globalSearch);
+    }
+  }, [globalSearch]);
   const [issueFilter, setIssueFilter] = useState<"ALL" | AnomalyIssueType>("ALL");
   const [showRules, setShowRules] = useState(false);
   const [categoryFilter, setCategoryFilter] = useState<"ALL" | "ANOMALY" | "FINDING">("ALL");

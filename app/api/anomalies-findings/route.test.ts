@@ -22,7 +22,7 @@ type DbResult = { data: Row[] | Row | null; error: any; count?: number };
  */
 function makeQuery(result: DbResult) {
   const query: any = {};
-  for (const method of ["select", "eq", "or", "in", "is", "not", "order", "range", "limit"]) {
+  for (const method of ["select", "eq", "ilike", "or", "in", "is", "not", "order", "range", "limit"]) {
     query[method] = vi.fn().mockReturnValue(query);
   }
   query.maybeSingle = vi.fn().mockResolvedValue(result);
@@ -124,7 +124,7 @@ describe("GET /api/anomalies-findings (items mode)", () => {
 
     const query = supabase.calls.find((c) => c.table === "insp_anomalies")!.query;
     expect(query.or).toHaveBeenCalledWith(
-      "record_category.eq.FINDING,anomaly_ref_no.ilike.%/ F-%,anomaly_ref_no.ilike.F-%"
+      "record_category.eq.FINDING,anomaly_ref_no.ilike.%/ F-%,anomaly_ref_no.ilike.%/F-%,anomaly_ref_no.ilike.F-%"
     );
     expect(query.eq).toHaveBeenCalledWith("inspection.structure_id", 7);
     expect(query.order).toHaveBeenCalledWith("anomaly_id", { ascending: false });
@@ -320,5 +320,88 @@ describe("GET /api/anomalies-findings?id= (deep link)", () => {
     });
 
     expect(response.status).toBe(400);
+  });
+});
+
+describe("GET /api/anomalies-findings?mode=history", () => {
+  it("returns cross-campaign history for a QID sorted latest-first including findings and rectified records", async () => {
+    const supabase = setupSupabase({
+      structure_components: [
+        {
+          data: [
+            { id: 11, q_id: "LEG-A1" },
+            { id: 22, q_id: "LEG-A1" },
+          ],
+          error: null,
+        },
+      ],
+      insp_anomalies: [
+        {
+          data: [
+            {
+              anomaly_id: 200,
+              anomaly_ref_no: "2024 / JP-24 / F-001",
+              record_category: "FINDING",
+              status: "CLOSED",
+              is_rectified: true,
+              inspection: { insp_id: 1, component_id: 11, inspection_date: "2024-06-10" },
+            },
+            {
+              anomaly_id: 300,
+              anomaly_ref_no: "2026 / JP-26 / A-005",
+              record_category: "ANOMALY",
+              status: "OPEN",
+              is_rectified: false,
+              inspection: { insp_id: 2, component_id: 22, inspection_date: "2026-03-15" },
+            },
+            {
+              anomaly_id: 250,
+              anomaly_ref_no: "2025 / JP-25 / A-002R",
+              record_category: "ANOMALY",
+              status: "CLOSED",
+              is_rectified: true,
+              inspection: { insp_id: 3, component_id: 11, inspection_date: "2025-05-01" },
+            },
+          ],
+          error: null,
+        },
+      ],
+      attachment: [{ data: [], error: null }],
+      insp_media: [
+        { data: [], error: null },
+        { data: [], error: null },
+      ],
+    });
+
+    const response = await GET(
+      makeRequest("mode=history&structure_id=7&q_id=LEG-A1&include_findings=1&include_evidence=1"),
+      { params: Promise.resolve({}) }
+    );
+    const json = await response.json();
+
+    expect(json.success).toBe(true);
+    expect(json.data.map((r: any) => r.anomaly_id)).toEqual([300, 250, 200]);
+    expect(json.data.map((r: any) => r.normalized_category)).toEqual([
+      "ANOMALY",
+      "ANOMALY",
+      "FINDING",
+    ]);
+
+    const anomQuery = supabase.calls.find((c) => c.table === "insp_anomalies")!.query;
+    expect(anomQuery.in).toHaveBeenCalledWith("inspection.component_id", [11, 22]);
+  });
+
+  it("rejects history requests missing structure_id or q_id/component_id", async () => {
+    setupSupabase({});
+
+    const res1 = await GET(makeRequest("mode=history&q_id=LEG-A1"), {
+      params: Promise.resolve({}),
+    });
+    expect(res1.status).toBe(400);
+
+    const res2 = await GET(makeRequest("mode=history&structure_id=7"), {
+      params: Promise.resolve({}),
+    });
+    expect(res2.status).toBe(400);
   });
 });

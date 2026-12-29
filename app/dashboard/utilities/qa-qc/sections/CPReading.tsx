@@ -30,13 +30,20 @@ export default function CPReadingSection({
   sowId,
   reportNo,
   onCountChange,
+  globalSearch,
 }: QaqcSectionProps) {
   const [loading, setLoading] = useState(false);
   const [records, setRecords] = useState<any[]>([]);
   const [fixingRecord, setFixingRecord] = useState<any>(null);
   const [manualCP, setManualCP] = useState("");
   const [isUpdating, setIsUpdating] = useState(false);
-  const [searchTerm, setSearchTerm] = useState("");
+  const [searchTerm, setSearchTerm] = useState(globalSearch || "");
+
+  useEffect(() => {
+    if (globalSearch !== undefined) {
+      setSearchTerm(globalSearch);
+    }
+  }, [globalSearch]);
   const [issueFilter, setIssueFilter] = useState<"ALL" | "Missing Negative Sign" | "Mentioned in Finding, Field Empty">("ALL");
   const [sortConfig, setSortConfig] = useState<SortState<"type" | "qid" | "cp" | "status"> | null>({
     key: "qid",
@@ -118,6 +125,7 @@ export default function CPReadingSection({
                 cpKey: activeCpKey,
                 findings,
                 inspectionTypeName: typeData?.name || typeData?.code || "Unknown",
+                inspectionTypeCode: typeData?.code || "",
                 componentQid: (rec as any).component?.q_id || "N/A",
               }
             : null;
@@ -139,6 +147,7 @@ export default function CPReadingSection({
         !searchTerm.trim() ||
         rec.componentQid.toLowerCase().includes(searchTerm.toLowerCase()) ||
         rec.inspectionTypeName.toLowerCase().includes(searchTerm.toLowerCase()) ||
+        (rec.inspectionTypeCode || "").toLowerCase().includes(searchTerm.toLowerCase()) ||
         (rec.findings || "").toLowerCase().includes(searchTerm.toLowerCase());
 
       if (!matchesSearch) return false;

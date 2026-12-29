@@ -16,7 +16,7 @@ import {
   MovementValidationIssue,
   MovementIssueType,
 } from "@/utils/qaqc-dive-movements";
-import { QaqcSectionProps } from "../qaqc-types";
+import { QaqcSectionProps, stripRecordIds } from "../qaqc-types";
 import { QaqcSectionShell } from "../components/QaqcSectionShell";
 import { SortableTableHead, SortState, toggleSortState, compareValues } from "../components/SortableTableHead";
 import { InspectionModeBadge } from "../components/InspectionModeBadge";
@@ -64,10 +64,17 @@ export default function DiveMovementValidationSection({
   sowId,
   reportNo,
   onCountChange,
+  globalSearch,
 }: QaqcSectionProps) {
   const [loading, setLoading] = useState(false);
   const [issues, setIssues] = useState<MovementValidationIssue[]>([]);
-  const [searchTerm, setSearchTerm] = useState("");
+  const [searchTerm, setSearchTerm] = useState(globalSearch || "");
+
+  useEffect(() => {
+    if (globalSearch !== undefined) {
+      setSearchTerm(globalSearch);
+    }
+  }, [globalSearch]);
   const [modeFilter, setModeFilter] = useState<"ALL" | "ROV" | "Diving">("ALL");
   const [issueFilter, setIssueFilter] = useState<"ALL" | MovementIssueType>("ALL");
   const [showRules, setShowRules] = useState(false);
@@ -188,11 +195,9 @@ export default function DiveMovementValidationSection({
         iss.jobNo.toLowerCase().includes(q) ||
         iss.componentQid.toLowerCase().includes(q) ||
         iss.worksiteWindowLabel.toLowerCase().includes(q) ||
-        iss.details.toLowerCase().includes(q) ||
+        stripRecordIds(iss.details).toLowerCase().includes(q) ||
         iss.issueType.toLowerCase().includes(q) ||
-        iss.diveCategory.toLowerCase().includes(q) ||
-        String(iss.inspId || "").includes(q) ||
-        String(iss.movementId || "").includes(q)
+        iss.diveCategory.toLowerCase().includes(q)
       );
     });
 

@@ -125,6 +125,107 @@ function classifyMediaKind(row: any): "photo" | "video" | "other" {
 }
 
 /**
+ * Attach photo/video/total evidence counts to anomaly/finding rows.
+ */
+async function attachEvidenceCounts(supabase: any, rows: any[]): Promise<any[]> {
+  if (rows.length === 0) return rows;
+
+  const anomIds = Array.from(
+    new Set(rows.map((r: any) => Number(r.anomaly_id)).filter(Boolean))
+  );
+  const inspIds = Array.from(
+    new Set(
+      rows
+        .map((r: any) => Number(r.inspection?.insp_id || r.inspection_id))
+        .filter(Boolean)
+    )
+  );
+  const allSourceIds = Array.from(new Set([...anomIds, ...inspIds]));
+
+  const [attRes, mediaByInspRes, mediaByAnomRes] = await Promise.all([
+    allSourceIds.length > 0
+      ? (supabase as any)
+          .from("attachment")
+          .select("id, source_id, source_type, name, path, meta")
+          .in("source_id", allSourceIds)
+          .in("source_type", [
+            "inspection",
+            "INSPECTION",
+            "anomaly",
+            "ANOMALY",
+            "defect",
+            "DEFECT",
+            "insp_record",
+            "INSP_RECORD",
+          ])
+      : Promise.resolve({ data: [] }),
+    inspIds.length > 0
+      ? (supabase as any)
+          .from("insp_media")
+          .select("media_id, inspection_id, anomaly_id, file_name, file_path, media_type, meta")
+          .in("inspection_id", inspIds)
+      : Promise.resolve({ data: [] }),
+    anomIds.length > 0
+      ? (supabase as any)
+          .from("insp_media")
+          .select("media_id, inspection_id, anomaly_id, file_name, file_path, media_type, meta")
+          .in("anomaly_id", anomIds)
+      : Promise.resolve({ data: [] }),
+  ]);
+
+  const attList: any[] = attRes.data || [];
+  const mediaList: any[] = [
+    ...(mediaByInspRes.data || []),
+    ...(mediaByAnomRes.data || []),
+  ];
+
+  return rows.map((row: any) => {
+    const rAnomId = Number(row.anomaly_id) || null;
+    const rInspId = Number(row.inspection?.insp_id || row.inspection_id);
+
+    const seenPaths = new Set<string>();
+    let photos = 0;
+    let videos = 0;
+    let total = 0;
+
+    const countItem = (item: any, pathKey: string) => {
+      if (pathKey && seenPaths.has(pathKey)) return;
+      if (pathKey) seenPaths.add(pathKey);
+      total += 1;
+      const kind = classifyMediaKind(item);
+      if (kind === "video") videos += 1;
+      else if (kind === "photo") photos += 1;
+    };
+
+    attList.forEach((att: any) => {
+      const sid = Number(att.source_id);
+      const st = String(att.source_type || "").toLowerCase();
+      const matchesAnom = rAnomId && sid === rAnomId && (st === "anomaly" || st === "defect");
+      const matchesInsp =
+        rInspId &&
+        sid === rInspId &&
+        (st === "inspection" || st === "insp_record");
+      if (matchesAnom || matchesInsp) {
+        countItem(att, att.path || `att-${att.id}`);
+      }
+    });
+
+    mediaList.forEach((m: any) => {
+      const matchesAnom = rAnomId && Number(m.anomaly_id) === rAnomId;
+      const matchesInsp = rInspId && Number(m.inspection_id) === rInspId;
+      if (matchesAnom || matchesInsp) {
+        countItem(m, m.file_path || `media-${m.media_id}`);
+      }
+    });
+
+    return {
+      ...row,
+      evidence_counts: { photos, videos, total },
+    };
+  });
+}
+
+/**
  * GET /api/anomalies-findings
  *
  * ?mode=counts
@@ -134,6 +235,9 @@ function classifyMediaKind(row: any): "photo" | "video" | "other" {
  * ?mode=summary
  *   Split counts (total, open, rectified) per structure AND per (structure_id, jobpack_id)
  *   for both anomalies and findings.
+ *
+ * ?mode=history&structure_id=&q_id=&component_id=&include_findings=1&include_evidence=1
+ *   Cross-campaign / cross-jobpack history for a component QID (all statuses, newest first).
  *
  * ?view=anomalies|findings&structure_id=&jobpack_id=&status=&priority=&inspection_type=&defect_code=&page=&pageSize=&q=&id=
  *   Paged items for one structure with optional filters and evidence_counts ({ photos, videos, total }).
@@ -233,6 +337,95 @@ export const GET = withAuth(async (request: NextRequest) => {
   }
 
   // ------------------------------------------------------------------
+  // History mode: cross-campaign / cross-jobpack tracking by component QID
+  // ------------------------------------------------------------------
+  if (mode === "history") {
+    const structureIdRaw = searchParams.get("structure_id");
+    const structureId = structureIdRaw ? Number(structureIdRaw) : null;
+    const qIdParam = (searchParams.get("q_id") || "").trim();
+    const componentIdRaw = searchParams.get("component_id");
+    const componentId = componentIdRaw ? Number(componentIdRaw) : null;
+    const includeFindings = searchParams.get("include_findings") !== "0";
+    const includeEvidence = searchParams.get("include_evidence") !== "0";
+
+    if (structureId === null || isNaN(structureId)) {
+      return apiBadRequest("structure_id query parameter is required");
+    }
+    if (!qIdParam && (componentId === null || isNaN(componentId))) {
+      return apiBadRequest("q_id or component_id query parameter is required");
+    }
+
+    // Resolve all component_ids sharing this QID within the structure
+    // (catches components re-imported or recreated across campaigns).
+    const matchingComponentIds = new Set<number>();
+    if (componentId !== null && !isNaN(componentId)) {
+      matchingComponentIds.add(componentId);
+    }
+
+    if (qIdParam) {
+      const compRes = await supabase
+        .from("structure_components")
+        .select("id, q_id")
+        .eq("structure_id", structureId)
+        .ilike("q_id", qIdParam);
+
+      if (!compRes.error && Array.isArray(compRes.data)) {
+        const targetNorm = qIdParam.toLowerCase();
+        compRes.data.forEach((c: any) => {
+          if (String(c.q_id || "").trim().toLowerCase() === targetNorm && c.id) {
+            matchingComponentIds.add(Number(c.id));
+          }
+        });
+      }
+    }
+
+    if (matchingComponentIds.size === 0) {
+      return apiSuccess([]);
+    }
+
+    const { data, error } = await supabase
+      .from("insp_anomalies")
+      .select(ANOMALY_SELECT)
+      .eq("inspection.structure_id", structureId)
+      .in("inspection.component_id", Array.from(matchingComponentIds))
+      .order("anomaly_id", { ascending: false })
+      .limit(1000);
+
+    if (error) {
+      return handleSupabaseError(error, "Failed to fetch historical anomalies & findings");
+    }
+
+    let historyRows = (data || []).map((row: any) => ({
+      ...row,
+      normalized_category: isFindingRecord(row) ? "FINDING" : "ANOMALY",
+    }));
+
+    if (!includeFindings) {
+      historyRows = historyRows.filter((r: any) => r.normalized_category !== "FINDING");
+    }
+
+    // Sort newest first by inspection_date, tie-breaking by anomaly_id descending
+    historyRows.sort((a: any, b: any) => {
+      const dateA = a.inspection?.inspection_date
+        ? new Date(a.inspection.inspection_date).getTime()
+        : 0;
+      const dateB = b.inspection?.inspection_date
+        ? new Date(b.inspection.inspection_date).getTime()
+        : 0;
+      const validA = Number.isFinite(dateA) ? dateA : 0;
+      const validB = Number.isFinite(dateB) ? dateB : 0;
+      if (validB !== validA) return validB - validA;
+      return Number(b.anomaly_id || 0) - Number(a.anomaly_id || 0);
+    });
+
+    if (includeEvidence && historyRows.length > 0) {
+      historyRows = await attachEvidenceCounts(supabase, historyRows);
+    }
+
+    return apiSuccess(historyRows);
+  }
+
+  // ------------------------------------------------------------------
   // Items mode
   // ------------------------------------------------------------------
   const idParam = searchParams.get("id");
@@ -257,7 +450,7 @@ export const GET = withAuth(async (request: NextRequest) => {
 
   if (isFindings) {
     query = query.or(
-      "record_category.eq.FINDING,anomaly_ref_no.ilike.%/ F-%,anomaly_ref_no.ilike.F-%"
+      "record_category.eq.FINDING,anomaly_ref_no.ilike.%/ F-%,anomaly_ref_no.ilike.%/F-%,anomaly_ref_no.ilike.F-%"
     );
   } else {
     query = query.or("record_category.is.null,record_category.neq.FINDING");
@@ -331,99 +524,7 @@ export const GET = withAuth(async (request: NextRequest) => {
   }
 
   if (includeEvidence && rows.length > 0) {
-    const anomIds = Array.from(
-      new Set(rows.map((r: any) => Number(r.anomaly_id)).filter(Boolean))
-    );
-    const inspIds = Array.from(
-      new Set(
-        rows
-          .map((r: any) => Number(r.inspection?.insp_id || r.inspection_id))
-          .filter(Boolean)
-      )
-    );
-    const allSourceIds = Array.from(new Set([...anomIds, ...inspIds]));
-
-    const [attRes, mediaByInspRes, mediaByAnomRes] = await Promise.all([
-      allSourceIds.length > 0
-        ? (supabase as any)
-            .from("attachment")
-            .select("id, source_id, source_type, name, path, meta")
-            .in("source_id", allSourceIds)
-            .in("source_type", [
-              "inspection",
-              "INSPECTION",
-              "anomaly",
-              "ANOMALY",
-              "defect",
-              "DEFECT",
-              "insp_record",
-              "INSP_RECORD",
-            ])
-        : Promise.resolve({ data: [] }),
-      inspIds.length > 0
-        ? (supabase as any)
-            .from("insp_media")
-            .select("media_id, inspection_id, anomaly_id, file_name, file_path, media_type, meta")
-            .in("inspection_id", inspIds)
-        : Promise.resolve({ data: [] }),
-      anomIds.length > 0
-        ? (supabase as any)
-            .from("insp_media")
-            .select("media_id, inspection_id, anomaly_id, file_name, file_path, media_type, meta")
-            .in("anomaly_id", anomIds)
-        : Promise.resolve({ data: [] }),
-    ]);
-
-    const attList: any[] = attRes.data || [];
-    const mediaList: any[] = [
-      ...(mediaByInspRes.data || []),
-      ...(mediaByAnomRes.data || []),
-    ];
-
-    rows = rows.map((row: any) => {
-      const rAnomId = Number(row.anomaly_id) || null;
-      const rInspId = Number(row.inspection?.insp_id || row.inspection_id);
-
-      const seenPaths = new Set<string>();
-      let photos = 0;
-      let videos = 0;
-      let total = 0;
-
-      const countItem = (item: any, pathKey: string) => {
-        if (pathKey && seenPaths.has(pathKey)) return;
-        if (pathKey) seenPaths.add(pathKey);
-        total += 1;
-        const kind = classifyMediaKind(item);
-        if (kind === "video") videos += 1;
-        else if (kind === "photo") photos += 1;
-      };
-
-      attList.forEach((att: any) => {
-        const sid = Number(att.source_id);
-        const st = String(att.source_type || "").toLowerCase();
-        const matchesAnom = rAnomId && sid === rAnomId && (st === "anomaly" || st === "defect");
-        const matchesInsp =
-          rInspId &&
-          sid === rInspId &&
-          (st === "inspection" || st === "insp_record");
-        if (matchesAnom || matchesInsp) {
-          countItem(att, att.path || `att-${att.id}`);
-        }
-      });
-
-      mediaList.forEach((m: any) => {
-        const matchesAnom = rAnomId && Number(m.anomaly_id) === rAnomId;
-        const matchesInsp = rInspId && Number(m.inspection_id) === rInspId;
-        if (matchesAnom || matchesInsp) {
-          countItem(m, m.file_path || `media-${m.media_id}`);
-        }
-      });
-
-      return {
-        ...row,
-        evidence_counts: { photos, videos, total },
-      };
-    });
+    rows = await attachEvidenceCounts(supabase, rows);
   }
 
   const pagination = createPaginationMeta(paginationParams, totalCount);

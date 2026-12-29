@@ -129,6 +129,14 @@ import { generateROVCasnReport } from "@/utils/report-generators/rov-rcasn-repor
 import { generateROVCasnSketchReport } from "@/utils/report-generators/rov-rcasn-sketch-report";
 import { generateROVCondReport } from "@/utils/report-generators/rov-rcond-report";
 import { getMGIProfileForJobpack, calculateInterpolatedMgiThreshold } from "@/utils/mgi-profile-helper";
+import {
+  stripRefSpaces,
+  buildAnomalyRefNo,
+  normalizeBaseRefKey,
+  resolveAnomalyCategory,
+  getMaxSequenceForCategory,
+  resolveUniqueAnomalyRef,
+} from "@/utils/anomaly-ref";
 import dynamic from "next/dynamic";
 const Inspection3DViewer = dynamic(
   () => import("./_components/Inspection3DViewer").then((mod) => mod.Inspection3DViewer),
@@ -1962,11 +1970,11 @@ function V10PreviewLayout() {
   };
 
   const validateAnomalyRef = async (newRef: string) => {
-    if (!newRef || newRef.trim() === "" || newRef.trim() === prevRefNo.trim()) return true;
+    const cleanedNew = stripRefSpaces(newRef);
+    if (!cleanedNew || cleanedNew === stripRefSpaces(prevRefNo)) return true;
 
-    const trimmedNew = newRef.trim();
-    const targetBaseSeq = extractBaseSeq(trimmedNew);
-    const currentRecordBaseSeq = extractBaseSeq(prevRefNo);
+    const targetBaseSeq = normalizeBaseRefKey(cleanedNew);
+    const currentRecordBaseSeq = normalizeBaseRefKey(prevRefNo);
 
     try {
       const { data: allAnoms } = await supabase
@@ -1981,18 +1989,18 @@ function V10PreviewLayout() {
           if (editingRecordId && a.inspection_id === editingRecordId) continue;
 
           const existingRef = (a.anomaly_ref_no || "").trim();
-          const existingBaseSeq = extractBaseSeq(existingRef);
+          const existingCompact = stripRefSpaces(existingRef);
+          const existingBaseSeq = normalizeBaseRefKey(existingRef);
 
-          // 1. Check exact full reference string duplicate match
-          if (existingRef.toLowerCase() === trimmedNew.toLowerCase()) {
-            toast.error(`Duplicate Reference No: "${newRef}" already exists on another record.`);
+          // 1. Check exact full reference string duplicate match (ignoring spaces)
+          if (existingCompact.toLowerCase() === cleanedNew.toLowerCase()) {
+            toast.error(`Duplicate Reference No: "${cleanedNew}" already exists on another record.`);
             setAnomalyData((prev) => ({ ...prev, referenceNo: prevRefNo }));
             return false;
           }
 
-          // 2. Check base sequence conflict:
+          // 2. Check base sequence conflict (handles both spaced and no-space refs):
           // A-003, A-003A, and A-003R share the same base sequence (A-003).
-          // If sequence A-003 belongs to another existing record, block reassigning it to this record.
           if (
             targetBaseSeq &&
             existingBaseSeq &&
@@ -2005,6 +2013,10 @@ function V10PreviewLayout() {
             return false;
           }
         }
+      }
+      // Keep canonical space-free format in state
+      if (cleanedNew !== newRef) {
+        setAnomalyData((prev) => ({ ...prev, referenceNo: cleanedNew }));
       }
       return true;
     } catch (e) {
@@ -2790,18 +2802,20 @@ function V10PreviewLayout() {
       const isAnomaly = findingType === "Anomaly";
       const category = isAnomaly ? "ANOMALY" : "FINDING";
       const prefix = isAnomaly ? "A" : "F";
-      const targetPrefix = `/ ${prefix}-`;
 
       const currentRef = anomalyData?.referenceNo || "";
-      const isWrongPrefix = currentRef.length > 0 && !currentRef.includes(targetPrefix);
-      const isMissingRef = !currentRef || currentRef.trim() === "";
+      const compactRef = stripRefSpaces(currentRef);
+      const isWrongPrefix =
+        compactRef.length > 0 &&
+        resolveAnomalyCategory({ record_category: null, anomaly_ref_no: compactRef }) !== category;
+      const isMissingRef = !compactRef;
 
       if (isMissingRef || isWrongPrefix) {
         const generateRef = async () => {
           try {
             let query = supabase
               .from("insp_anomalies")
-              .select("sequence_no, anomaly_ref_no, insp_records!inner(structure_id, jobpack_id, sow_report_no)")
+              .select("sequence_no, anomaly_ref_no, record_category, insp_records!inner(structure_id, jobpack_id, sow_report_no)")
               .eq("insp_records.structure_id", parseInt(structureId || "0"))
               .eq("insp_records.jobpack_id", parseInt(jobPackId || "0"));
 
@@ -2810,20 +2824,20 @@ function V10PreviewLayout() {
             }
 
             const { data: allAnoms } = await query;
-
-            let vMaxSeq = 0;
-            if (allAnoms) {
-              for (const a of allAnoms) {
-                const refCategory = a.anomaly_ref_no?.includes(` / ${prefix}-`) ? category : (isAnomaly ? "FINDING" : "ANOMALY");
-                if (refCategory === category && (a.sequence_no || 0) > vMaxSeq) {
-                  vMaxSeq = a.sequence_no;
-                }
-              }
-            }
-            const seq = vMaxSeq + 1;
-            const structLabel = headerData?.platformName || headerData?.structureName || selectedComp?.name || selectedComp?.str_name || "REF";
-            const baseRef = `${new Date().getFullYear()} / ${structLabel} / ${prefix}-${seq.toString().padStart(3, "0")}`;
-            const finalRef = anomalyData?.rectify ? baseRef + "R" : baseRef;
+            const maxSeq = getMaxSequenceForCategory(allAnoms || [], category);
+            const structLabel =
+              headerData?.platformName ||
+              headerData?.structureName ||
+              selectedComp?.name ||
+              selectedComp?.str_name ||
+              "REF";
+            const finalRef = buildAnomalyRefNo({
+              year: new Date().getFullYear(),
+              structureLabel: structLabel,
+              prefix,
+              seq: maxSeq + 1,
+              isRectified: Boolean(anomalyData?.rectify),
+            });
 
             setAnomalyData((prev: any) => ({ ...prev, referenceNo: finalRef }));
           } catch (e) {
@@ -8982,6 +8996,8 @@ function V10PreviewLayout() {
         const isAnomaly = findingType === "Anomaly";
         const category = isAnomaly ? "ANOMALY" : "FINDING";
         const prefix = isAnomaly ? "A" : "F";
+        const parsedStructId = parseInt(structureId || "0");
+        const parsedJpId = parseInt(jobPackId || "0");
 
         const { data: existingAnomaly } = await supabase
           .from("insp_anomalies")
@@ -8989,58 +9005,67 @@ function V10PreviewLayout() {
           .eq("inspection_id", opData.insp_id)
           .maybeSingle();
 
-        let finalSeq = existingAnomaly?.sequence_no || 0;
-
-        if (!existingAnomaly) {
-          // Calculate sequence directly in JS since the DB column might be missing
-          const { data: allAnoms } = await supabase
+        // Fetch existing anomalies/findings in the same scope to enforce uniqueness
+        // and auto-correct duplicates when multiple users save simultaneously.
+        const fetchScopeAnomalies = async () => {
+          let q = supabase
             .from("insp_anomalies")
             .select(
-              "sequence_no, anomaly_ref_no, insp_records!inner(structure_id, jobpack_id, sow_report_no)"
+              "anomaly_id, inspection_id, sequence_no, anomaly_ref_no, record_category, insp_records!inner(structure_id, jobpack_id, sow_report_no)"
             )
-            .eq("insp_records.structure_id", parseInt(structureId || "0"))
-            .eq("insp_records.jobpack_id", parseInt(jobPackId || "0"))
-            .eq("insp_records.sow_report_no", headerData.sowReportNo);
-
-          let vMaxSeq = 0;
-          if (allAnoms) {
-            for (const a of allAnoms) {
-              const refCategory = a.anomaly_ref_no?.includes(" / A-") ? "ANOMALY" : "FINDING";
-              if (refCategory === category && a.sequence_no > vMaxSeq) {
-                vMaxSeq = a.sequence_no;
-              }
-            }
+            .eq("insp_records.structure_id", parsedStructId)
+            .eq("insp_records.jobpack_id", parsedJpId);
+          if (headerData.sowReportNo) {
+            q = q.eq("insp_records.sow_report_no", headerData.sowReportNo);
           }
-          const seq = vMaxSeq + 1;
-          finalSeq = seq;
+          const { data } = await q;
+          return data || [];
+        };
 
-          // If user manually edited the reference, use it. Otherwise generate default.
-          if (anomalyData.referenceNo && anomalyData.referenceNo.trim() !== "") {
-            autoRefNo = anomalyData.referenceNo.trim();
-          } else {
-            const baseRef = `${new Date().getFullYear()} / ${headerData.platformName} / ${prefix}-${seq.toString().padStart(3, "0")}`;
-            if (anomalyData.rectify) {
-              autoRefNo = baseRef + "R";
-            } else {
-              autoRefNo = baseRef;
-            }
-          }
+        const scopeAnoms = await fetchScopeAnomalies();
+        let finalSeq = existingAnomaly?.sequence_no || 0;
+        let wasAutoCorrected = false;
+
+        if (!existingAnomaly) {
+          const resolved = resolveUniqueAnomalyRef({
+            existingRows: scopeAnoms,
+            preferredRef: anomalyData.referenceNo,
+            category,
+            year: new Date().getFullYear(),
+            structureLabel: headerData.platformName,
+            isRectified: Boolean(anomalyData.rectify),
+            excludeInspectionId: opData.insp_id,
+          });
+          autoRefNo = resolved.referenceNo;
+          finalSeq = resolved.sequenceNo;
+          wasAutoCorrected = resolved.autoCorrected;
         } else {
-          // Honor user manual edit if present; otherwise fallback to postfix logic
-          if (anomalyData.referenceNo && anomalyData.referenceNo.trim() !== "") {
-            autoRefNo = anomalyData.referenceNo.trim();
-          } else {
-            const baseRef = (existingAnomaly.anomaly_ref_no || "").replace(/[AR]$/, "");
-            if (anomalyData.rectify) {
-              autoRefNo = baseRef + "R";
-            } else {
-              autoRefNo = baseRef + "A";
-            }
+          const existingClean = stripRefSpaces(existingAnomaly.anomaly_ref_no);
+          const preferredClean = stripRefSpaces(anomalyData.referenceNo);
+          let candidateRef = preferredClean;
+
+          if (!candidateRef) {
+            const baseRef = existingClean.replace(/[AR]$/i, "");
+            candidateRef = anomalyData.rectify ? `${baseRef}R` : `${baseRef}A`;
           }
+
+          const resolved = resolveUniqueAnomalyRef({
+            existingRows: scopeAnoms,
+            preferredRef: candidateRef,
+            category,
+            year: new Date().getFullYear(),
+            structureLabel: headerData.platformName,
+            isRectified: Boolean(anomalyData.rectify),
+            excludeAnomalyId: existingAnomaly.anomaly_id,
+            excludeInspectionId: opData.insp_id,
+          });
+          autoRefNo = resolved.referenceNo;
+          finalSeq = resolved.sequenceNo;
+          wasAutoCorrected = resolved.autoCorrected;
         }
 
-        // If anomalyData was empty on state but got generated now, we might want to update it
-        if (!anomalyData.referenceNo) {
+        // Always sync the canonical space-free reference back to state
+        if (autoRefNo !== anomalyData.referenceNo) {
           setAnomalyData((prev) => ({ ...prev, referenceNo: autoRefNo }));
         }
 
@@ -9063,6 +9088,8 @@ function V10PreviewLayout() {
         };
 
         let anomalyErr: any = null;
+        let savedAnomalyId: number | null = existingAnomaly?.anomaly_id || null;
+
         if (existingAnomaly) {
           const { error } = await supabase
             .from("insp_anomalies")
@@ -9070,8 +9097,52 @@ function V10PreviewLayout() {
             .eq("anomaly_id", existingAnomaly.anomaly_id);
           anomalyErr = error;
         } else {
-          const { error } = await supabase.from("insp_anomalies").insert(anomalyPayload);
+          const { data: insertedRow, error } = await supabase
+            .from("insp_anomalies")
+            .insert(anomalyPayload)
+            .select("anomaly_id")
+            .single();
           anomalyErr = error;
+          savedAnomalyId = insertedRow?.anomaly_id || null;
+
+          // Post-insert conflict check: if two users inserted the exact same
+          // reference number simultaneously, the higher anomaly_id auto-corrects itself.
+          if (!anomalyErr && savedAnomalyId) {
+            const latestScope = await fetchScopeAnomalies();
+            const targetKey = normalizeBaseRefKey(autoRefNo);
+            const colliding = latestScope
+              .filter(
+                (r: any) =>
+                  targetKey && normalizeBaseRefKey(r.anomaly_ref_no) === targetKey
+              )
+              .sort((a: any, b: any) => Number(a.anomaly_id) - Number(b.anomaly_id));
+
+            if (colliding.length > 1 && Number(colliding[0].anomaly_id) !== Number(savedAnomalyId)) {
+              const reassigned = resolveUniqueAnomalyRef({
+                existingRows: latestScope,
+                preferredRef: "",
+                category,
+                year: new Date().getFullYear(),
+                structureLabel: headerData.platformName,
+                isRectified: Boolean(anomalyData.rectify),
+                excludeAnomalyId: savedAnomalyId,
+              });
+              const { error: fixErr } = await supabase
+                .from("insp_anomalies")
+                .update({
+                  anomaly_ref_no: reassigned.referenceNo,
+                  sequence_no: reassigned.sequenceNo,
+                })
+                .eq("anomaly_id", savedAnomalyId);
+
+              if (!fixErr) {
+                autoRefNo = reassigned.referenceNo;
+                finalSeq = reassigned.sequenceNo;
+                wasAutoCorrected = true;
+                setAnomalyData((prev) => ({ ...prev, referenceNo: autoRefNo }));
+              }
+            }
+          }
         }
 
         if (anomalyErr) {
@@ -9081,6 +9152,11 @@ function V10PreviewLayout() {
             { duration: 6000 }
           );
         } else {
+          if (wasAutoCorrected) {
+            toast.info(
+              `${category} reference no. auto-corrected to "${autoRefNo}" to prevent duplicate.`
+            );
+          }
           toast.success(`Record and ${category} saved successfully!`);
 
           // Invalidate React Query cache for SOW and Events

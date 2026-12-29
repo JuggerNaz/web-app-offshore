@@ -67,6 +67,7 @@ interface SpellRecord {
   findings: string;
   mode: string;
   inspectionTypeName: string;
+  inspectionTypeCode: string;
   componentQid: string;
   issues: TextIssue[];
   suggestedText: string;
@@ -78,6 +79,7 @@ export default function SpellCheckSection({
   sowId,
   reportNo,
   onCountChange,
+  globalSearch,
 }: QaqcSectionProps) {
   const [loading, setLoading] = useState(false);
   const [records, setRecords] = useState<SpellRecord[]>([]);
@@ -94,7 +96,13 @@ export default function SpellCheckSection({
   const [selectedId, setSelectedId] = useState<number | null>(null);
 
   // Filters & Sort
-  const [searchTerm, setSearchTerm] = useState("");
+  const [searchTerm, setSearchTerm] = useState(globalSearch || "");
+
+  useEffect(() => {
+    if (globalSearch !== undefined) {
+      setSearchTerm(globalSearch);
+    }
+  }, [globalSearch]);
   const [categoryFilter, setCategoryFilter] = useState<"ALL" | IssueCategory>("ALL");
   const [showRules, setShowRules] = useState(false);
   const [modeFilter, setModeFilter] = useState<"ALL" | "ROV" | "Diving">("ALL");
@@ -174,6 +182,7 @@ export default function SpellCheckSection({
             findings,
             mode,
             inspectionTypeName: typeData?.name || typeData?.code || "Unknown",
+            inspectionTypeCode: typeData?.code || "",
             componentQid: compData?.q_id || compData?.id_no || `REC #${rec.insp_id}`,
             issues: analysis.issues,
             suggestedText: analysis.suggestedText,
@@ -207,6 +216,7 @@ export default function SpellCheckSection({
         !searchTerm.trim() ||
         rec.componentQid.toLowerCase().includes(searchTerm.toLowerCase()) ||
         rec.inspectionTypeName.toLowerCase().includes(searchTerm.toLowerCase()) ||
+        (rec.inspectionTypeCode || "").toLowerCase().includes(searchTerm.toLowerCase()) ||
         rec.findings.toLowerCase().includes(searchTerm.toLowerCase());
 
       if (!matchesSearch) return false;

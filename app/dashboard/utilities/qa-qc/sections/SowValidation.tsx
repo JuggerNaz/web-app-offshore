@@ -35,7 +35,7 @@ import {
   SowValidationIssue,
   SowIssueType,
 } from "@/utils/qaqc-sow-validation";
-import { QaqcSectionProps } from "../qaqc-types";
+import { QaqcSectionProps, stripRecordIds } from "../qaqc-types";
 import { QaqcSectionShell } from "../components/QaqcSectionShell";
 import { SortableTableHead, SortState, toggleSortState, compareValues } from "../components/SortableTableHead";
 import { InspectionModeBadge } from "../components/InspectionModeBadge";
@@ -96,10 +96,17 @@ export default function SowValidationSection({
   sowId,
   reportNo,
   onCountChange,
+  globalSearch,
 }: QaqcSectionProps) {
   const [loading, setLoading] = useState(false);
   const [issues, setIssues] = useState<SowValidationIssue[]>([]);
-  const [searchTerm, setSearchTerm] = useState("");
+  const [searchTerm, setSearchTerm] = useState(globalSearch || "");
+
+  useEffect(() => {
+    if (globalSearch !== undefined) {
+      setSearchTerm(globalSearch);
+    }
+  }, [globalSearch]);
   const [issueFilter, setIssueFilter] = useState<"ALL" | SowIssueType>("ALL");
   const [showRules, setShowRules] = useState(false);
   const [sortConfig, setSortConfig] = useState<SortState<"qid" | "task" | "sow" | "insp" | "type"> | null>({
@@ -367,7 +374,7 @@ export default function SowValidationSection({
         iss.inspectionName.toLowerCase().includes(q) ||
         iss.sowStatus.toLowerCase().includes(q) ||
         iss.expectedStatus.toLowerCase().includes(q) ||
-        iss.details.toLowerCase().includes(q)
+        stripRecordIds(iss.details).toLowerCase().includes(q)
       );
     });
 

@@ -74,10 +74,17 @@ export default function MissingRequiredFieldsSection({
   sowId,
   reportNo,
   onCountChange,
+  globalSearch,
 }: QaqcSectionProps) {
   const [loading, setLoading] = useState(false);
   const [records, setRecords] = useState<any[]>([]);
-  const [searchTerm, setSearchTerm] = useState("");
+  const [searchTerm, setSearchTerm] = useState(globalSearch || "");
+
+  useEffect(() => {
+    if (globalSearch !== undefined) {
+      setSearchTerm(globalSearch);
+    }
+  }, [globalSearch]);
   const [typeFilter, setTypeFilter] = useState<string>("ALL");
   const [statusFilter, setStatusFilter] = useState<"ALL" | "COMPLETED" | "ANOMALY">("ALL");
   const [sortConfig, setSortConfig] = useState<SortState<"type" | "qid" | "status" | "missing"> | null>({
@@ -154,6 +161,7 @@ export default function MissingRequiredFieldsSection({
             ...rec,
             missingFields,
             inspectionTypeName: typeObj?.name || typeObj?.code || rec.inspection_type_code || "Unknown",
+            inspectionTypeCode: typeObj?.code || rec.inspection_type_code || "",
             componentQid: compObj?.q_id || compObj?.id_no || `REC #${rec.insp_id}`,
           };
         })
@@ -185,8 +193,8 @@ export default function MissingRequiredFieldsSection({
         !q ||
         rec.componentQid.toLowerCase().includes(q) ||
         rec.inspectionTypeName.toLowerCase().includes(q) ||
-        missingText.includes(q) ||
-        String(rec.insp_id).includes(q);
+        (rec.inspectionTypeCode || "").toLowerCase().includes(q) ||
+        missingText.includes(q);
       if (!matchesSearch) return false;
 
       if (typeFilter !== "ALL" && rec.inspectionTypeName !== typeFilter) return false;

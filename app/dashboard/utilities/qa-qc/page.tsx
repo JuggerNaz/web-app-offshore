@@ -24,6 +24,9 @@ import {
   CopyCheck,
   Video,
   Navigation,
+  Eye,
+  EyeOff,
+  X,
 } from "lucide-react";
 import { useAtom } from "jotai";
 import { urlId, urlType } from "@/utils/client-state";
@@ -36,7 +39,7 @@ import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 
 import { QaqcPriority, QaqcSectionId } from "./qaqc-types";
-import { useQaqcSummary } from "./useQaqcSummary";
+import { useQaqcSummary, GLOBAL_SEARCH_APPLICABLE } from "./useQaqcSummary";
 
 // --- Section Components ---
 import SpellCheckSection from "./sections/SpellCheck";
@@ -243,6 +246,8 @@ export default function QAQCPage() {
   const [loading, setLoading] = useState(true);
   const [activeSection, setActiveSection] = useState<QaqcSectionId>("findings");
   const [priorityFilter, setPriorityFilter] = useState<"ALL" | QaqcPriority>("ALL");
+  const [hideClean, setHideClean] = useState(true);
+  const [globalSearch, setGlobalSearch] = useState("");
 
   // Raw data from Supabase
   const [rawSows, setRawSows] = useState<any[]>([]);
@@ -458,47 +463,79 @@ export default function QAQCPage() {
   const [currentSowId, currentReportNo] = selectedReportId ? selectedReportId.split(":") : ["", ""];
   const hasContext = Boolean(selectedStructure && selectedJobpack && selectedReportId);
 
-  // Live summary counts for the top dashboard
-  const { counts, loadingCounts, updateCount, refreshSummary } = useQaqcSummary(
+  const hasGlobalSearch = globalSearch.trim().length > 0;
+
+  // Live summary counts for the top dashboard (filtered instantaneously when globalSearch is set)
+  const { counts, rawCounts, loadingCounts, updateCount, refreshSummary } = useQaqcSummary(
     selectedJobpack,
     selectedStructure,
     currentSowId,
-    currentReportNo
+    currentReportNo,
+    globalSearch
   );
 
   const summaryStats = useMemo(() => {
-    const values = Object.values(counts);
-    const loadedValues = values.filter((v): v is number => v !== null);
-    const totalIssues = loadedValues.reduce((acc, v) => acc + v, 0);
-    const cleanCategories = loadedValues.filter((v) => v === 0).length;
+    const rawValues = Object.values(rawCounts);
+    const loadedRaw = rawValues.filter((v): v is number => v !== null);
+    const cleanCategories = loadedRaw.filter((v) => v === 0).length;
     const progressPct =
-      loadedValues.length > 0 ? Math.round((cleanCategories / DASHBOARD_CARDS.length) * 100) : 0;
+      loadedRaw.length > 0 ? Math.round((cleanCategories / DASHBOARD_CARDS.length) * 100) : 0;
 
+    let totalIssues = 0;
+    let hiddenCleanCount = 0;
+    let excludedCount = 0;
     const byPriority: Record<QaqcPriority, number> = {
       Critical: 0,
       Warning: 0,
       Suggestion: 0,
     };
+
     DASHBOARD_CARDS.forEach((card) => {
+      if (hasGlobalSearch && !GLOBAL_SEARCH_APPLICABLE[card.id]) {
+        excludedCount++;
+        return;
+      }
       const c = counts[card.id];
       if (typeof c === "number") {
+        totalIssues += c;
         byPriority[card.priority] += c;
+        if (c === 0) hiddenCleanCount++;
       }
     });
 
     return {
       totalIssues,
       cleanCategories,
+      hiddenCleanCount,
+      excludedCount,
       progressPct,
-      isReady: loadedValues.length === DASHBOARD_CARDS.length,
+      isReady: loadedRaw.length === DASHBOARD_CARDS.length,
       byPriority,
     };
-  }, [counts]);
+  }, [counts, rawCounts, hasGlobalSearch]);
 
   const visibleDashboardCards = useMemo(() => {
-    if (priorityFilter === "ALL") return DASHBOARD_CARDS;
-    return DASHBOARD_CARDS.filter((c) => c.priority === priorityFilter);
-  }, [priorityFilter]);
+    return DASHBOARD_CARDS.filter((card) => {
+      // 1. Skip tools where global search is not applicable
+      if (hasGlobalSearch && !GLOBAL_SEARCH_APPLICABLE[card.id]) return false;
+      // 2. Priority filter
+      if (priorityFilter !== "ALL" && card.priority !== priorityFilter) return false;
+      // 3. Hide 0-count (clean / no match) tools when hideClean is enabled
+      const c = counts[card.id];
+      if (hideClean && c === 0) return false;
+      return true;
+    });
+  }, [priorityFilter, hideClean, counts, hasGlobalSearch]);
+
+  // Keep activeSection pointing to a visible card whenever filters/counts change
+  useEffect(() => {
+    if (!hasContext) return;
+    if (visibleDashboardCards.length === 0) return;
+    const stillVisible = visibleDashboardCards.some((c) => c.id === activeSection);
+    if (!stillVisible) {
+      setActiveSection(visibleDashboardCards[0].id);
+    }
+  }, [visibleDashboardCards, activeSection, hasContext]);
 
   return (
     <div className="flex flex-col h-full overflow-y-auto bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
@@ -755,9 +792,11 @@ export default function QAQCPage() {
                     </div>
                     <p className="text-xs text-slate-500 dark:text-slate-400">
                       {summaryStats.isReady
-                        ? summaryStats.totalIssues === 0
-                          ? "All 7 validation checks passed with zero open issues."
-                          : `${summaryStats.totalIssues} total issue${summaryStats.totalIssues === 1 ? "" : "s"} detected across ${DASHBOARD_CARDS.length - summaryStats.cleanCategories} check${DASHBOARD_CARDS.length - summaryStats.cleanCategories === 1 ? "" : "s"}. Select a card below to review and fix.`
+                        ? hasGlobalSearch
+                          ? `${summaryStats.totalIssues} matching issue${summaryStats.totalIssues === 1 ? "" : "s"} for "${globalSearch.trim()}" across ${DASHBOARD_CARDS.length - summaryStats.excludedCount - summaryStats.hiddenCleanCount} applicable check${DASHBOARD_CARDS.length - summaryStats.excludedCount - summaryStats.hiddenCleanCount === 1 ? "" : "s"}${summaryStats.excludedCount > 0 ? ` (${summaryStats.excludedCount} non-applicable skipped)` : ""}.`
+                          : summaryStats.totalIssues === 0
+                            ? `All ${DASHBOARD_CARDS.length} validation checks passed with zero open issues.`
+                            : `${summaryStats.totalIssues} total issue${summaryStats.totalIssues === 1 ? "" : "s"} detected across ${DASHBOARD_CARDS.length - summaryStats.cleanCategories} check${DASHBOARD_CARDS.length - summaryStats.cleanCategories === 1 ? "" : "s"}. Select a card below to review and fix.`
                         : "Scanning inspection records and calculating issue counts..."}
                     </p>
                   </div>
@@ -793,8 +832,8 @@ export default function QAQCPage() {
                 </div>
               </div>
 
-              {/* Priority Classification Filter Bar */}
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-100 dark:border-slate-800/80">
+              {/* Global Search + Priority Filter + Show/Hide Clean Bar */}
+              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 pt-2 border-t border-slate-100 dark:border-slate-800/80">
                 <div className="flex flex-wrap items-center gap-1.5">
                   <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 mr-1">
                     Priority:
@@ -820,10 +859,6 @@ export default function QAQCPage() {
                         type="button"
                         onClick={() => {
                           setPriorityFilter(prio);
-                          const firstMatching = DASHBOARD_CARDS.find((c) => c.priority === prio);
-                          if (firstMatching && DASHBOARD_CARDS.find((c) => c.id === activeSection)?.priority !== prio) {
-                            setActiveSection(firstMatching.id);
-                          }
                         }}
                         className={cn(
                           "inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold border transition-colors",
@@ -837,80 +872,161 @@ export default function QAQCPage() {
                     );
                   })}
                 </div>
+
+                {/* Right controls: Global Item Search & Hide/Show Clean Toggle */}
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="relative flex-1 sm:flex-none sm:w-[260px]">
+                    <Search className="absolute left-2.5 top-2 h-3.5 w-3.5 text-slate-400 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={globalSearch}
+                      onChange={(e) => setGlobalSearch(e.target.value)}
+                      placeholder="Global search (e.g. Ban001, ref no)..."
+                      className="h-8 w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-950/60 pl-8 pr-7 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/40 focus:border-blue-500"
+                    />
+                    {hasGlobalSearch && (
+                      <button
+                        type="button"
+                        onClick={() => setGlobalSearch("")}
+                        title="Clear global search"
+                        className="absolute right-2 top-2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </div>
+
+                  <Button
+                    type="button"
+                    variant={hideClean ? "outline" : "secondary"}
+                    size="sm"
+                    onClick={() => setHideClean((prev) => !prev)}
+                    className={cn(
+                      "h-8 rounded-lg text-xs font-semibold gap-1.5 whitespace-nowrap border-slate-200 dark:border-slate-700",
+                      !hideClean && "bg-slate-900 text-white hover:bg-slate-800 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-slate-200"
+                    )}
+                  >
+                    {hideClean ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
+                    <span>
+                      {hideClean
+                        ? `Show All${summaryStats.hiddenCleanCount > 0 ? ` (+${summaryStats.hiddenCleanCount} clean)` : ""}`
+                        : "Hide Clean (0)"}
+                    </span>
+                  </Button>
+                </div>
               </div>
 
               {/* Interactive KPI Cards */}
-              <div className={cn(
-                "grid gap-2.5",
-                visibleDashboardCards.length <= 4
-                  ? "grid-cols-2 sm:grid-cols-4"
-                  : "grid-cols-2 sm:grid-cols-4 lg:grid-cols-6"
-              )}>
-                {visibleDashboardCards.map((card) => {
-                  const Icon = card.icon;
-                  const count = counts[card.id];
-                  const isActive = activeSection === card.id;
-                  const isClean = count === 0;
-                  const prioStyle = PRIORITY_STYLES[card.priority];
+              {visibleDashboardCards.length === 0 ? (
+                <div className="flex flex-col sm:flex-row items-center justify-between gap-3 rounded-xl border border-dashed border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/40 dark:bg-emerald-950/20 px-4 py-3">
+                  <div className="flex items-center gap-2.5 text-xs text-emerald-800 dark:text-emerald-300">
+                    <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                    <span>
+                      {hasGlobalSearch
+                        ? `No issues found matching "${globalSearch.trim()}" across applicable QA-QC checks.`
+                        : priorityFilter !== "ALL"
+                          ? `No ${priorityFilter.toLowerCase()} issues remaining — all matching checks are clean.`
+                          : "All validation checks are clean with zero issues!"}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {hasGlobalSearch && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => setGlobalSearch("")}
+                        className="h-7 text-xs rounded-lg"
+                      >
+                        Clear Search
+                      </Button>
+                    )}
+                    {hideClean && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => setHideClean(false)}
+                        className="h-7 text-xs rounded-lg"
+                      >
+                        Show All Tools
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              ) : (
+                <div className={cn(
+                  "grid gap-2.5",
+                  visibleDashboardCards.length <= 4
+                    ? "grid-cols-2 sm:grid-cols-4"
+                    : "grid-cols-2 sm:grid-cols-4 lg:grid-cols-6"
+                )}>
+                  {visibleDashboardCards.map((card) => {
+                    const Icon = card.icon;
+                    const count = counts[card.id];
+                    const isActive = activeSection === card.id;
+                    const isClean = count === 0;
+                    const prioStyle = PRIORITY_STYLES[card.priority];
 
-                  return (
-                    <button
-                      key={card.id}
-                      type="button"
-                      onClick={() => setActiveSection(card.id)}
-                      className={cn(
-                        "group text-left rounded-xl border p-3 transition-all duration-150 focus:outline-none",
-                        isActive
-                          ? card.activeRing
-                          : cn(
-                              "bg-slate-50/60 dark:bg-slate-950/40 hover:bg-white dark:hover:bg-slate-800/70",
-                              !isClean && count !== null
-                                ? prioStyle.cardTint
-                                : "border-slate-200/80 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700"
-                            )
-                      )}
-                    >
-                      <div className="flex items-center justify-between gap-2 mb-2">
-                        <span className={cn("p-1.5 rounded-lg", card.accentBg)}>
-                          <Icon className={cn("h-4 w-4", card.accentText)} />
-                        </span>
-                        {count === null ? (
-                          <span className="h-5 w-7 rounded-md bg-slate-200 dark:bg-slate-800 animate-pulse" />
-                        ) : isClean ? (
-                          <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/60 px-1.5 py-0.5 rounded-md">
-                            <CheckCircle2 className="h-3 w-3" /> 0
-                          </span>
-                        ) : (
-                          <span className="text-lg font-extrabold font-mono leading-none text-slate-900 dark:text-white">
-                            {count}
-                          </span>
+                    return (
+                      <button
+                        key={card.id}
+                        type="button"
+                        onClick={() => setActiveSection(card.id)}
+                        className={cn(
+                          "group text-left rounded-xl border p-3 transition-all duration-150 focus:outline-none",
+                          isActive
+                            ? card.activeRing
+                            : cn(
+                                "bg-slate-50/60 dark:bg-slate-950/40 hover:bg-white dark:hover:bg-slate-800/70",
+                                !isClean && count !== null
+                                  ? prioStyle.cardTint
+                                  : "border-slate-200/80 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700"
+                              )
                         )}
-                      </div>
-                      <div className="flex items-center justify-between gap-1.5">
-                        <span className="font-bold text-xs text-slate-900 dark:text-slate-100 truncate">
-                          {card.label}
-                        </span>
-                      </div>
-                      <div className="flex items-center justify-between gap-1.5 mt-1">
-                        <span className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                          {card.shortDesc}
-                        </span>
-                        <Badge
-                          variant="outline"
-                          className={cn(
-                            "text-[9px] px-1.5 py-0 h-4 font-bold shrink-0",
-                            isClean
-                              ? "bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800"
-                              : prioStyle.badge
+                      >
+                        <div className="flex items-center justify-between gap-2 mb-2">
+                          <span className={cn("p-1.5 rounded-lg", card.accentBg)}>
+                            <Icon className={cn("h-4 w-4", card.accentText)} />
+                          </span>
+                          {count === null ? (
+                            <span className="h-5 w-7 rounded-md bg-slate-200 dark:bg-slate-800 animate-pulse" />
+                          ) : isClean ? (
+                            <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/60 px-1.5 py-0.5 rounded-md">
+                              <CheckCircle2 className="h-3 w-3" /> 0
+                            </span>
+                          ) : (
+                            <span className="text-lg font-extrabold font-mono leading-none text-slate-900 dark:text-white">
+                              {count}
+                            </span>
                           )}
-                        >
-                          {isClean ? "Clean" : card.priority}
-                        </Badge>
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
+                        </div>
+                        <div className="flex items-center justify-between gap-1.5">
+                          <span className="font-bold text-xs text-slate-900 dark:text-slate-100 truncate">
+                            {card.label}
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between gap-1.5 mt-1">
+                          <span className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                            {card.shortDesc}
+                          </span>
+                          <Badge
+                            variant="outline"
+                            className={cn(
+                              "text-[9px] px-1.5 py-0 h-4 font-bold shrink-0",
+                              isClean
+                                ? "bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800"
+                                : prioStyle.badge
+                            )}
+                          >
+                            {isClean ? "Clean" : card.priority}
+                          </Badge>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </section>
 
             {/* Active Section Content */}
@@ -922,6 +1038,7 @@ export default function QAQCPage() {
                   sowId={currentSowId}
                   reportNo={currentReportNo}
                   onCountChange={updateCount}
+                  globalSearch={globalSearch}
                 />
               )}
               {activeSection === "inventory" && (
@@ -940,6 +1057,7 @@ export default function QAQCPage() {
                   sowId={currentSowId}
                   reportNo={currentReportNo}
                   onCountChange={updateCount}
+                  globalSearch={globalSearch}
                 />
               )}
               {activeSection === "association" && (
@@ -949,6 +1067,7 @@ export default function QAQCPage() {
                   sowId={currentSowId}
                   reportNo={currentReportNo}
                   onCountChange={updateCount}
+                  globalSearch={globalSearch}
                 />
               )}
               {activeSection === "cp" && (
@@ -958,6 +1077,7 @@ export default function QAQCPage() {
                   sowId={currentSowId}
                   reportNo={currentReportNo}
                   onCountChange={updateCount}
+                  globalSearch={globalSearch}
                 />
               )}
               {activeSection === "findings" && (
@@ -967,6 +1087,7 @@ export default function QAQCPage() {
                   sowId={currentSowId}
                   reportNo={currentReportNo}
                   onCountChange={updateCount}
+                  globalSearch={globalSearch}
                 />
               )}
               {activeSection === "required_fields" && (
@@ -976,6 +1097,7 @@ export default function QAQCPage() {
                   sowId={currentSowId}
                   reportNo={currentReportNo}
                   onCountChange={updateCount}
+                  globalSearch={globalSearch}
                 />
               )}
               {activeSection === "anomalies" && (
@@ -985,6 +1107,7 @@ export default function QAQCPage() {
                   sowId={currentSowId}
                   reportNo={currentReportNo}
                   onCountChange={updateCount}
+                  globalSearch={globalSearch}
                 />
               )}
               {activeSection === "duplicates" && (
@@ -994,6 +1117,7 @@ export default function QAQCPage() {
                   sowId={currentSowId}
                   reportNo={currentReportNo}
                   onCountChange={updateCount}
+                  globalSearch={globalSearch}
                 />
               )}
               {activeSection === "video_logs" && (
@@ -1003,6 +1127,7 @@ export default function QAQCPage() {
                   sowId={currentSowId}
                   reportNo={currentReportNo}
                   onCountChange={updateCount}
+                  globalSearch={globalSearch}
                 />
               )}
               {activeSection === "dive_movements" && (
@@ -1012,6 +1137,7 @@ export default function QAQCPage() {
                   sowId={currentSowId}
                   reportNo={currentReportNo}
                   onCountChange={updateCount}
+                  globalSearch={globalSearch}
                 />
               )}
               {activeSection === "sow_validation" && (
@@ -1021,6 +1147,7 @@ export default function QAQCPage() {
                   sowId={currentSowId}
                   reportNo={currentReportNo}
                   onCountChange={updateCount}
+                  globalSearch={globalSearch}
                 />
               )}
               {activeSection === "seabed" && (
@@ -1030,6 +1157,7 @@ export default function QAQCPage() {
                   sowId={currentSowId}
                   reportNo={currentReportNo}
                   onCountChange={updateCount}
+                  globalSearch={globalSearch}
                 />
               )}
             </section>

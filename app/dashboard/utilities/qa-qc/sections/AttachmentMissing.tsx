@@ -30,9 +30,16 @@ export default function AttachmentSection({
   sowId,
   reportNo,
   onCountChange,
+  globalSearch,
 }: QaqcSectionProps) {
   const [loading, setLoading] = useState(false);
-  const [searchTerm, setSearchTerm] = useState("");
+  const [searchTerm, setSearchTerm] = useState(globalSearch || "");
+
+  useEffect(() => {
+    if (globalSearch !== undefined) {
+      setSearchTerm(globalSearch);
+    }
+  }, [globalSearch]);
   const [mediaFilter, setMediaFilter] = useState<"ALL" | "IMAGE" | "VIDEO">("ALL");
   const [sortConfig, setSortConfig] = useState<SortState<string>>({
     key: "anomaly_ref_no",
@@ -74,7 +81,13 @@ export default function AttachmentSection({
       if (mediaFilter === "VIDEO" && !a.missingVideo) return false;
       if (!q) return true;
       const ref = (a.anomaly_ref_no || "").toLowerCase();
-      const qid = (a.component?.q_id || a.insp_records?.component?.q_id || `REC #${a.insp_id}`).toLowerCase();
+      const qid = (a.component?.q_id || a.insp_records?.component?.q_id || "").toLowerCase();
+      const inspTypeCode = (a.inspectionTypeCode || a.inspection_type_code || a.insp_records?.inspection_type_code || "").toLowerCase();
+      const inspTypeName = (
+        (Array.isArray(a.inspection_type) ? a.inspection_type[0]?.name : a.inspection_type?.name) ||
+        (Array.isArray(a.insp_records?.inspection_type) ? a.insp_records?.inspection_type[0]?.name : a.insp_records?.inspection_type?.name) ||
+        ""
+      ).toLowerCase();
       const findings = (
         a.insp_records?.inspection_data?.findings ||
         a.insp_records?.inspection_data?.finding ||
@@ -84,7 +97,7 @@ export default function AttachmentSection({
         a.defect_description ||
         ""
       ).toLowerCase();
-      return ref.includes(q) || qid.includes(q) || findings.includes(q);
+      return ref.includes(q) || qid.includes(q) || inspTypeCode.includes(q) || inspTypeName.includes(q) || findings.includes(q);
     });
 
     if (!sortConfig) return filtered;

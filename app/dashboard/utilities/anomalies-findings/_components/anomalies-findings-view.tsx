@@ -54,12 +54,14 @@ import {
   Wrench,
   Eye,
   Paperclip,
+  History,
 } from "lucide-react";
 import { toast } from "sonner";
 import { AttachmentSection } from "@/components/component/attachment-section";
 import { ComponentSpecDialog } from "@/components/dialogs/component-spec-dialog";
 import { ReportPreviewDialog } from "@/components/ReportPreviewDialog";
 import { EvidenceViewerDialog } from "./evidence-viewer-dialog";
+import { HistoricalViewDialog } from "./historical-view-dialog";
 import { exportAnomaliesFindingsToXls, ExportRow } from "./export-xls";
 
 interface ComponentSpec {
@@ -380,7 +382,10 @@ export function AnomaliesFindingsView() {
   const [isSpecOpen, setIsSpecOpen] = useState(false);
   const [selectedCompForSpec, setSelectedCompForSpec] = useState<ComponentSpec | null>(null);
   const [evidenceViewerItem, setEvidenceViewerItem] = useState<any>(null);
+  const [evidenceViewerMode, setEvidenceViewerMode] = useState<"anomalies" | "findings">("anomalies");
   const [isEvidenceOpen, setIsEvidenceOpen] = useState(false);
+  const [historyItem, setHistoryItem] = useState<any>(null);
+  const [isHistoryOpen, setIsHistoryOpen] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
 
   // Detail Form State
@@ -1005,9 +1010,16 @@ export function AnomaliesFindingsView() {
     }
   };
 
-  const openEvidenceViewer = (item: any) => {
+  const openEvidenceViewer = (item: any, modeOverride?: "anomalies" | "findings") => {
     setEvidenceViewerItem(item);
+    setEvidenceViewerMode(modeOverride || viewMode);
     setIsEvidenceOpen(true);
+  };
+
+  const openHistoricalView = (item: any) => {
+    if (!item) return;
+    setHistoryItem(item);
+    setIsHistoryOpen(true);
   };
 
   const selectedItemComp = useMemo(() => {
@@ -1764,6 +1776,16 @@ export function AnomaliesFindingsView() {
                           >
                             <Printer className="h-3.5 w-3.5" />
                           </Button>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            className="h-7 w-7 p-0 text-muted-foreground hover:text-violet-600 dark:hover:text-violet-400"
+                            title="Historical View (across Jobpacks)"
+                            onClick={() => openHistoricalView(item)}
+                          >
+                            <History className="h-3.5 w-3.5" />
+                          </Button>
                         </div>
                       </td>
                     </tr>
@@ -1861,6 +1883,16 @@ export function AnomaliesFindingsView() {
                           title="Print Report"
                         >
                           <Printer className="h-3.5 w-3.5" />
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          className="h-7 w-7 p-0 text-muted-foreground hover:text-violet-600 dark:hover:text-violet-400"
+                          onClick={() => openHistoricalView(item)}
+                          title="Historical View (across Jobpacks)"
+                        >
+                          <History className="h-3.5 w-3.5" />
                         </Button>
                       </div>
                     </div>
@@ -1975,16 +2007,28 @@ export function AnomaliesFindingsView() {
                   Review specifications, attachments, and rectify or rollback status.
                 </DialogDescription>
               </div>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => handlePrintReport(selectedItem)}
-                className="gap-1.5 text-xs font-semibold h-8 border-border bg-background hover:bg-muted"
-              >
-                <Printer className="h-3.5 w-3.5 text-primary" />
-                <span>Print Report</span>
-              </Button>
+              <div className="flex items-center gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => openHistoricalView(selectedItem)}
+                  className="gap-1.5 text-xs font-semibold h-8 border-violet-500/30 text-violet-700 dark:text-violet-300 bg-violet-500/5 hover:bg-violet-500/15"
+                >
+                  <History className="h-3.5 w-3.5" />
+                  <span>Historical View</span>
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => handlePrintReport(selectedItem)}
+                  className="gap-1.5 text-xs font-semibold h-8 border-border bg-background hover:bg-muted"
+                >
+                  <Printer className="h-3.5 w-3.5 text-primary" />
+                  <span>Print Report</span>
+                </Button>
+              </div>
             </div>
           </DialogHeader>
 
@@ -2319,8 +2363,21 @@ export function AnomaliesFindingsView() {
         open={isEvidenceOpen}
         onOpenChange={setIsEvidenceOpen}
         item={evidenceViewerItem}
-        viewMode={viewMode}
+        viewMode={evidenceViewerMode}
         qid={evidenceViewerItem ? getItemFields(evidenceViewerItem).qid : undefined}
+      />
+
+      {/* Historical View Dialog (cross-campaign tracking by QID) */}
+      <HistoricalViewDialog
+        open={isHistoryOpen}
+        onOpenChange={setIsHistoryOpen}
+        currentItem={historyItem}
+        structureId={selectedStructureId}
+        jobpacks={jobpacks}
+        inspectionTypeMap={inspectionTypeMap}
+        priorityColors={priorityColors}
+        onOpenEvidence={(item, cat) => openEvidenceViewer(item, cat)}
+        onPrintReport={(item) => handlePrintReport(item)}
       />
 
       {/* Component Spec Dialog */}

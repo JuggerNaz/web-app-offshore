@@ -30,10 +30,17 @@ export default function SeabedSurveySection({
   sowId,
   reportNo,
   onCountChange,
+  globalSearch,
 }: QaqcSectionProps) {
   const [loading, setLoading] = useState(false);
   const [records, setRecords] = useState<any[]>([]);
-  const [searchTerm, setSearchTerm] = useState("");
+  const [searchTerm, setSearchTerm] = useState(globalSearch || "");
+
+  useEffect(() => {
+    if (globalSearch !== undefined) {
+      setSearchTerm(globalSearch);
+    }
+  }, [globalSearch]);
   const [typeFilter, setTypeFilter] = useState<string>("ALL");
   const [sortConfig, setSortConfig] = useState<SortState<"id" | "code" | "data"> | null>({
     key: "id",
@@ -91,7 +98,6 @@ export default function SeabedSurveySection({
     const list = records.filter((rec) => {
       const matchesSearch =
         !q ||
-        String(rec.insp_id).includes(q) ||
         (rec.inspection_type_code || "").toLowerCase().includes(q) ||
         JSON.stringify(rec.inspection_data || {}).toLowerCase().includes(q);
       if (!matchesSearch) return false;

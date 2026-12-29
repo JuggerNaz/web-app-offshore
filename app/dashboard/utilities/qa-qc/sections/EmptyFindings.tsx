@@ -63,6 +63,7 @@ export default function EmptyFindingsSection({
   sowId,
   reportNo,
   onCountChange,
+  globalSearch,
 }: QaqcSectionProps) {
   const [loading, setLoading] = useState(false);
   const [records, setRecords] = useState<any[]>([]);
@@ -76,7 +77,13 @@ export default function EmptyFindingsSection({
   const [isSaving, setIsSaving] = useState(false);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
-  const [searchTerm, setSearchTerm] = useState("");
+  const [searchTerm, setSearchTerm] = useState(globalSearch || "");
+
+  useEffect(() => {
+    if (globalSearch !== undefined) {
+      setSearchTerm(globalSearch);
+    }
+  }, [globalSearch]);
   const [typeFilter, setTypeFilter] = useState<string>("ALL");
   const [anomalyFilter, setAnomalyFilter] = useState<"ALL" | "ANOMALY" | "STANDARD">("ALL");
   const [sortConfig, setSortConfig] = useState<SortState<"type" | "qid" | "status"> | null>({
@@ -211,13 +218,14 @@ export default function EmptyFindingsSection({
     const list = records.filter((rec) => {
       const typeObj = Array.isArray(rec.inspection_type) ? rec.inspection_type[0] : rec.inspection_type;
       const typeName = typeObj?.name || typeObj?.code || "Unknown";
+      const typeCode = typeObj?.code || rec.inspection_type_code || "";
       const qid = (rec as any).component?.q_id || String(rec.component_id || "");
 
       const matchesSearch =
         !q ||
         qid.toLowerCase().includes(q) ||
         typeName.toLowerCase().includes(q) ||
-        String(rec.insp_id).includes(q);
+        typeCode.toLowerCase().includes(q);
       if (!matchesSearch) return false;
 
       if (typeFilter !== "ALL" && typeName !== typeFilter) return false;

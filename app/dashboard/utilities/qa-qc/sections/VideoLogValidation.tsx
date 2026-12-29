@@ -28,7 +28,7 @@ import {
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { validateVideoLogs, VideoLogIssue, VideoLogIssueType } from "@/utils/qaqc-video-log";
-import { QaqcSectionProps } from "../qaqc-types";
+import { QaqcSectionProps, stripRecordIds } from "../qaqc-types";
 import { QaqcSectionShell } from "../components/QaqcSectionShell";
 import { SortableTableHead, SortState, toggleSortState, compareValues } from "../components/SortableTableHead";
 import { InspectionModeBadge } from "../components/InspectionModeBadge";
@@ -83,11 +83,18 @@ export default function VideoLogValidationSection({
   sowId,
   reportNo,
   onCountChange,
+  globalSearch,
 }: QaqcSectionProps) {
   const [loading, setLoading] = useState(false);
   const [issues, setIssues] = useState<VideoLogIssue[]>([]);
   const [tapes, setTapes] = useState<any[]>([]);
-  const [searchTerm, setSearchTerm] = useState("");
+  const [searchTerm, setSearchTerm] = useState(globalSearch || "");
+
+  useEffect(() => {
+    if (globalSearch !== undefined) {
+      setSearchTerm(globalSearch);
+    }
+  }, [globalSearch]);
   const [modeFilter, setModeFilter] = useState<"ALL" | "ROV" | "Diving">("ALL");
   const [issueFilter, setIssueFilter] = useState<"ALL" | VideoLogIssueType>("ALL");
   const [showRules, setShowRules] = useState(false);
@@ -231,7 +238,7 @@ export default function VideoLogValidationSection({
         iss.tapeNo.toLowerCase().includes(q) ||
         iss.chapterNo.toLowerCase().includes(q) ||
         iss.componentQid.toLowerCase().includes(q) ||
-        iss.details.toLowerCase().includes(q);
+        stripRecordIds(iss.details).toLowerCase().includes(q);
       if (!matchesSearch) return false;
 
       if (modeFilter !== "ALL" && iss.mode !== modeFilter) return false;
