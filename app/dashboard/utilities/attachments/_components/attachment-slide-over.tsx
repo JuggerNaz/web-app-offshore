@@ -438,7 +438,7 @@ export function AttachmentSlideOver() {
 
                                 {category !== "VIDEO" && (
                                     <div className="absolute inset-0 bg-black/0 hover:bg-black/10 transition-colors flex items-center justify-center opacity-0 hover:opacity-100">
-                                        <Button variant="secondary" size="sm" onClick={() => fileUrl && window.open(fileUrl, "_blank")}>
+                                        <Button variant="secondary" size="sm" onClick={() => fileUrl && window.open(fileUrl, "_blank", "noopener,noreferrer")}>
                                             <ExternalLink className="mr-2 h-4 w-4" /> Open Original
                                         </Button>
                                     </div>

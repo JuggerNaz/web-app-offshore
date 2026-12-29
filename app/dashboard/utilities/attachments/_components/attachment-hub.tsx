@@ -151,6 +151,7 @@ export function AttachmentHub() {
   const [selectedJobpack, setSelectedJobpack] = useState<string>("ALL");
   const [activeCategory, setActiveCategory] = useState<CategoryTab>("ALL");
   const [sourceGroup, setSourceGroup] = useState<SourceGroupFilter>("ALL");
+  const [originFilter, setOriginFilter] = useState<"ALL" | "STORED" | "LIVE">("ALL");
 
   // Search, Filters & Sort
   const [searchQuery, setSearchQuery] = useState("");
@@ -381,6 +382,11 @@ export function AttachmentHub() {
     [jobpackScopedItems]
   );
 
+  const storedItemCount = useMemo(
+    () => jobpackScopedItems.filter((it) => !it.is_live_report).length,
+    [jobpackScopedItems]
+  );
+
   // Full filtered + sorted list
   const filteredItems = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -388,6 +394,8 @@ export function AttachmentHub() {
     const toTime = dateTo ? new Date(dateTo).setHours(23, 59, 59, 999) : null;
 
     const list = jobpackScopedItems.filter((it) => {
+      if (originFilter === "LIVE" && !it.is_live_report) return false;
+      if (originFilter === "STORED" && it.is_live_report) return false;
       if (activeCategory !== "ALL" && it.category !== activeCategory) return false;
       if (sourceGroup === "component") {
         // Show direct component files AND live anomaly reports linked to a component QID
@@ -573,6 +581,7 @@ export function AttachmentHub() {
   }, [
     jobpackScopedItems,
     activeCategory,
+    originFilter,
     sourceGroup,
     taskFilter,
     dateFrom,
@@ -957,6 +966,7 @@ export function AttachmentHub() {
     dateFrom !== "" ||
     dateTo !== "" ||
     sourceGroup !== "ALL" ||
+    originFilter !== "ALL" ||
     selectedJobpack !== "ALL";
 
   const clearFilters = () => {
@@ -965,6 +975,7 @@ export function AttachmentHub() {
     setDateFrom("");
     setDateTo("");
     setSourceGroup("ALL");
+    setOriginFilter("ALL");
     setSelectedJobpack("ALL");
   };
 
@@ -1431,19 +1442,51 @@ export function AttachmentHub() {
         </div>
       )}
 
-      {/* ── Files Header Label ── */}
+      {/* ── Origin Filter Bar: All / Stored Files / Live Reports ── */}
       <div className="flex flex-wrap items-center justify-between gap-2 px-1">
-        <div className="flex items-center gap-2">
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800 px-2.5 py-0.5 text-[10px] font-black uppercase tracking-wider text-blue-700 dark:text-blue-300">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setOriginFilter("ALL")}
+            className={cn(
+              "inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-bold border transition-all",
+              originFilter === "ALL"
+                ? "bg-slate-900 text-white border-slate-900 dark:bg-white dark:text-slate-900 dark:border-white shadow-xs"
+                : "bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
+            )}
+          >
+            All ({jobpackScopedItems.length.toLocaleString()})
+          </button>
+          <button
+            type="button"
+            onClick={() => setOriginFilter(originFilter === "STORED" ? "ALL" : "STORED")}
+            className={cn(
+              "inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-black uppercase tracking-wider border transition-all",
+              originFilter === "STORED"
+                ? "bg-blue-600 text-white border-blue-600 shadow-xs"
+                : "bg-blue-50 dark:bg-blue-950/60 border-blue-200 dark:border-blue-800 text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/50"
+            )}
+            title="Show only stored uploaded files"
+          >
             <Database className="h-3 w-3" />
-            STORED FILES
-          </span>
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 px-2.5 py-0.5 text-[10px] font-black uppercase tracking-wider text-emerald-700 dark:text-emerald-300">
+            STORED FILES ({storedItemCount.toLocaleString()})
+          </button>
+          <button
+            type="button"
+            onClick={() => setOriginFilter(originFilter === "LIVE" ? "ALL" : "LIVE")}
+            className={cn(
+              "inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-black uppercase tracking-wider border transition-all",
+              originFilter === "LIVE"
+                ? "bg-emerald-600 text-white border-emerald-600 shadow-xs"
+                : "bg-emerald-50 dark:bg-emerald-950/60 border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/50"
+            )}
+            title="Show only live anomaly reports"
+          >
             <Radio className="h-2.5 w-2.5 animate-pulse" />
-            LIVE REPORT
-          </span>
+            LIVE REPORT ({liveReportItemCount.toLocaleString()})
+          </button>
           <span className="text-xs text-slate-500 dark:text-slate-400">
-            Live anomaly reports appear inline by QID &amp; ref no alongside stored files
+            Click a badge to filter between stored attachments and live anomaly reports
           </span>
         </div>
       </div>

@@ -445,19 +445,23 @@ export const GET = withTenant(async (request: NextRequest, { companyId }) => {
       let allAttQuery = (supabase as any)
         .from("attachment")
         .select("*")
-        .order("cr_date", { ascending: false })
         .limit(10000);
-      if (companyId) {
-        allAttQuery = allAttQuery.or(`company_id.eq.${companyId},company_id.is.null`);
+      if (safeCompanyId) {
+        allAttQuery = allAttQuery.or(`company_id.eq.${safeCompanyId},company_id.is.null`);
       }
-      const { data: allAtts } = await allAttQuery;
+      const { data: allAtts, error: allAttErr } = await allAttQuery;
+      if (allAttErr) {
+        console.error("[GET /api/attachment/hub] all attachment error:", allAttErr);
+      }
       (allAtts || []).forEach(pushAtt);
 
-      const { data: allMedia } = await (supabase as any)
+      const { data: allMedia, error: allMediaErr } = await (supabase as any)
         .from("insp_media")
         .select("*")
-        .order("captured_at", { ascending: false })
         .limit(10000);
+      if (allMediaErr) {
+        console.error("[GET /api/attachment/hub] all insp_media error:", allMediaErr);
+      }
       (allMedia || []).forEach(pushMedia);
 
       // Collect referenced component, inspection, and anomaly IDs
