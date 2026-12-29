@@ -48,6 +48,156 @@ export function getAttachmentCategory(att: any): AttachmentCategory {
   return "OTHER";
 }
 
+export type DetailedAttachmentCategory =
+  | "REPORT"
+  | "PHOTO"
+  | "VIDEO"
+  | "DRAWING"
+  | "DOCUMENT";
+
+export const DETAILED_CATEGORY_LABELS: Record<DetailedAttachmentCategory, string> = {
+  REPORT: "Reports",
+  PHOTO: "Photos",
+  VIDEO: "Videos",
+  DRAWING: "Drawings",
+  DOCUMENT: "Documents",
+};
+
+const DRAWING_EXT = [
+  "dwg",
+  "dxf",
+  "step",
+  "stp",
+  "iges",
+  "igs",
+  "stl",
+  "obj",
+  "glb",
+  "gltf",
+  "vsd",
+  "vsdx",
+  "ai",
+  "eps",
+  "cdr",
+];
+
+const REPORT_KEYWORDS = [
+  "report",
+  "exec summary",
+  "executive summary",
+  "anomaly report",
+  "defect report",
+  "inspection report",
+  "sow",
+  "datasheet",
+  "certificate",
+  "cert",
+  "final report",
+  "summary",
+  "log report",
+  "rpt",
+];
+
+const DRAWING_KEYWORDS = [
+  "drawing",
+  "dwg",
+  "general arrangement",
+  "p&id",
+  "isometric",
+  "elevation",
+  "framing plan",
+  "framing",
+  "schematic",
+  "layout",
+  "blueprint",
+  "cad",
+  "plan view",
+  "face view",
+  "sketch",
+];
+
+export function getDetailedAttachmentCategory(att: any): DetailedAttachmentCategory {
+  const meta = (att?.meta && typeof att.meta === "object" ? att.meta : {}) as any;
+
+  // Live generated reports are always REPORT
+  if (att?.origin === "LIVE" || att?.is_live_report) return "REPORT";
+
+  const explicit = String(meta.category || meta.type || "").toUpperCase();
+  if (explicit === "REPORT") return "REPORT";
+  if (explicit === "DRAWING" || explicit === "CAD") return "DRAWING";
+  if (explicit === "PHOTO" || explicit === "IMAGE") return "PHOTO";
+  if (explicit === "VIDEO") return "VIDEO";
+
+  const rawFileName = String(meta.original_file_name || att?.name || att?.path || "");
+  const cleanPath = rawFileName.split("?")[0].split("#")[0];
+  const ext = cleanPath.includes(".") ? cleanPath.split(".").pop()?.toLowerCase() || "" : "";
+  const mime = String(meta.file_type || meta.mime || "").toLowerCase();
+
+  // Check video first (strong mime/ext signal)
+  if (mime.startsWith("video/") || (ext && VIDEO_EXT.includes(ext))) {
+    return "VIDEO";
+  }
+
+  // Check CAD / drawing extensions
+  if (ext && DRAWING_EXT.includes(ext)) {
+    return "DRAWING";
+  }
+
+  const haystack = [
+    att?.name,
+    meta.title,
+    meta.description,
+    meta.original_file_name,
+    meta.document_type,
+    att?.source_type,
+  ]
+    .filter(Boolean)
+    .join(" ")
+    .toLowerCase();
+
+  // Drawings can also be PDF/PNG/SVG when titled/named as drawings
+  const isDrawingByKeyword =
+    DRAWING_KEYWORDS.some((kw) => haystack.includes(kw)) ||
+    /\bga[-_\s]/.test(haystack) ||
+    /\bpid[-_\s]/.test(haystack);
+
+  // Check photo (unless explicitly labeled as a drawing PDF; raster drawings still show nicely as drawings)
+  if (mime.startsWith("image/") || (ext && IMAGE_EXT.includes(ext))) {
+    if (isDrawingByKeyword && ext === "svg") return "DRAWING";
+    if (meta.is_drawing || String(meta.tag || "").toLowerCase() === "drawing") return "DRAWING";
+    return "PHOTO";
+  }
+
+  if (isDrawingByKeyword) {
+    return "DRAWING";
+  }
+
+  // Check reports (PDFs / docs matching report keywords or anomaly report metadata)
+  const isReportByKeyword =
+    REPORT_KEYWORDS.some((kw) => haystack.includes(kw)) ||
+    Boolean(meta.is_report) ||
+    Boolean(meta.report_type);
+
+  if (
+    isReportByKeyword ||
+    (ext === "pdf" && (att?.anomaly_ref_no || att?.sow_report_no))
+  ) {
+    return "REPORT";
+  }
+
+  if (
+    mime.includes("pdf") ||
+    mime.includes("document") ||
+    mime.includes("sheet") ||
+    mime.startsWith("text/") ||
+    (ext && DOC_EXT.includes(ext))
+  ) {
+    return "DOCUMENT";
+  }
+
+  return "DOCUMENT";
+}
+
 const MEDIA_ID_RE = /^(?:m|media)-(?:anom-)?(\d+)$/;
 
 /** Returns the numeric `insp_media.media_id` for media-style ids, otherwise null. */

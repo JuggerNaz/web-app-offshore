@@ -4,161 +4,222 @@ import { withTenant } from "@/utils/tenant-auth";
 
 export const dynamic = "force-dynamic";
 
+function chunkArray<T>(arr: T[], size = 250): T[][] {
+  const chunks: T[][] = [];
+  for (let i = 0; i < arr.length; i += size) {
+    chunks.push(arr.slice(i, i + size));
+  }
+  return chunks;
+}
+
+function parseMeta(raw: any): Record<string, any> {
+  if (!raw) return {};
+  if (typeof raw === "object") return raw;
+  if (typeof raw === "string") {
+    try {
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === "object" ? parsed : {};
+    } catch {
+      return {};
+    }
+  }
+  return {};
+}
+
 /**
  * GET /api/attachment/counts
- * Returns total attachment counts grouped by platform_id:
- * {
- *   [platform_id: number]: number
- * }
- * Aggregates:
- *  1. Direct platform attachments (source_type = 'platform')
- *  2. Component attachments belonging to the platform (source_type = 'component')
- *  3. Inspection attachments belonging to the platform (source_type = 'inspection')
- *  4. Insp_media photos/videos belonging to the platform
+ * Returns exact deduplicated attachment counts grouped by structure_id (platform_id),
+ * using the same resolution rules as GET /api/attachment/hub:
+ *  1. Direct platform/pipeline/structure/structure_image attachments
+ *  2. Component attachments (via structure_components.structure_id)
+ *  3. Inspection attachments (via insp_records.structure_id or component_id -> structure_id)
+ *  4. Anomaly/defect attachments (via insp_anomalies.inspection_id -> insp_records.structure_id or component_id)
+ *  5. insp_media rows (via inspection_id OR anomaly_id)
  */
 export const GET = withTenant(async (request: NextRequest, { companyId }) => {
   const useAdmin = !!process.env.SUPABASE_SERVICE_ROLE_KEY;
   const supabase = useAdmin ? createAdminClient() : createClient();
 
   try {
-    // Helper to chunk arrays
-    const chunkArray = <T>(arr: T[], size = 300): T[][] => {
-      const chunks: T[][] = [];
-      for (let i = 0; i < arr.length; i += size) {
-        chunks.push(arr.slice(i, i + size));
+    // 1. Load all company attachments
+    let attQuery = (supabase as any)
+      .from("attachment")
+      .select("id, source_type, source_id, meta")
+      .limit(100000);
+    if (companyId) {
+      attQuery = attQuery.or(`company_id.eq.${companyId},company_id.is.null`);
+    }
+    const { data: allAtts } = await attQuery;
+
+    // 2. Load all insp_media rows
+    const { data: allMedia } = await (supabase as any)
+      .from("insp_media")
+      .select("media_id, inspection_id, anomaly_id")
+      .limit(100000);
+
+    // 3. Collect all referenced IDs
+    const refCompIds = new Set<number>();
+    const refInspIds = new Set<number>();
+    const refAnomIds = new Set<number>();
+
+    (allAtts || []).forEach((a: any) => {
+      const st = String(a.source_type || "").toLowerCase();
+      const sid = Number(a.source_id);
+      const meta = parseMeta(a.meta);
+      if (sid) {
+        if (st.includes("component") || st === "comp") refCompIds.add(sid);
+        else if (st.includes("anomaly") || st.includes("defect")) refAnomIds.add(sid);
+        else if (st.includes("insp")) refInspIds.add(sid);
       }
-      return chunks;
-    };
+      if (meta.insp_id) refInspIds.add(Number(meta.insp_id));
+      if (meta.inspection_id) refInspIds.add(Number(meta.inspection_id));
+      if (meta.anomaly_id) refAnomIds.add(Number(meta.anomaly_id));
+    });
 
-    // 1. Direct platform attachments
-    let platAttQuery = (supabase as any)
-      .from("attachment")
-      .select("source_id")
-      .in("source_type", ["platform", "PLATFORM"])
-      .limit(100000);
-    if (companyId) {
-      platAttQuery = platAttQuery.or(`company_id.eq.${companyId},company_id.is.null`);
+    (allMedia || []).forEach((m: any) => {
+      if (m.inspection_id) refInspIds.add(Number(m.inspection_id));
+      if (m.anomaly_id) refAnomIds.add(Number(m.anomaly_id));
+    });
+
+    // 4. Fetch anomalies to map anomaly_id -> { inspection_id, component_id }
+    const anomMap = new Map<number, { inspection_id: number | null; component_id: number | null }>();
+    if (refAnomIds.size > 0) {
+      for (const chunk of chunkArray(Array.from(refAnomIds), 250)) {
+        const { data: anoms, error: anomErr } = await (supabase as any)
+          .from("insp_anomalies")
+          .select("*")
+          .in("anomaly_id", chunk)
+          .limit(10000);
+        if (anomErr) {
+          console.error("[GET /api/attachment/counts] insp_anomalies error:", anomErr);
+        }
+        (anoms || []).forEach((an: any) => {
+          const aid = Number(an.anomaly_id);
+          const iid = an.inspection_id ? Number(an.inspection_id) : null;
+          const cid = an.component_id ? Number(an.component_id) : null;
+          anomMap.set(aid, { inspection_id: iid, component_id: cid });
+          if (iid) refInspIds.add(iid);
+          if (cid) refCompIds.add(cid);
+        });
+      }
     }
-    const { data: platAtts } = await platAttQuery;
 
-    // 2. Component attachments
-    let compAttQuery = (supabase as any)
-      .from("attachment")
-      .select("source_id")
-      .in("source_type", ["component", "COMPONENT", "structure_component", "STRUCTURE_COMPONENT"])
-      .limit(100000);
-    if (companyId) {
-      compAttQuery = compAttQuery.or(`company_id.eq.${companyId},company_id.is.null`);
+    // 5. Fetch inspection records to map insp_id -> { structure_id, component_id }
+    const inspMap = new Map<number, { structure_id: number | null; component_id: number | null }>();
+    if (refInspIds.size > 0) {
+      for (const chunk of chunkArray(Array.from(refInspIds), 250)) {
+        const { data: insps } = await (supabase as any)
+          .from("insp_records")
+          .select("insp_id, structure_id, component_id")
+          .in("insp_id", chunk)
+          .limit(10000);
+        (insps || []).forEach((r: any) => {
+          const iid = Number(r.insp_id);
+          const sid = r.structure_id ? Number(r.structure_id) : null;
+          const cid = r.component_id ? Number(r.component_id) : null;
+          inspMap.set(iid, { structure_id: sid, component_id: cid });
+          if (cid) refCompIds.add(cid);
+        });
+      }
     }
-    const { data: compAtts } = await compAttQuery;
 
-    const compIds: number[] = Array.from(
-      new Set((compAtts || []).map((a: any) => Number(a.source_id)).filter(Boolean))
-    );
-
-    const compToPlatMap = new Map<number, number>();
-    if (compIds.length > 0) {
-      for (const chunk of chunkArray<number>(compIds)) {
+    // 6. Fetch components to map component_id -> structure_id
+    const compToPlat = new Map<number, number>();
+    if (refCompIds.size > 0) {
+      for (const chunk of chunkArray(Array.from(refCompIds), 250)) {
         const { data: comps } = await (supabase as any)
           .from("structure_components")
           .select("id, structure_id")
           .in("id", chunk)
           .limit(10000);
         (comps || []).forEach((c: any) => {
-          if (c.structure_id) compToPlatMap.set(c.id, c.structure_id);
+          if (c.structure_id) compToPlat.set(Number(c.id), Number(c.structure_id));
         });
       }
     }
 
-    // 3. Inspection attachments
-    let inspAttQuery = (supabase as any)
-      .from("attachment")
-      .select("source_id, meta")
-      .in("source_type", ["inspection", "INSPECTION", "insp_record", "INSP_RECORD", "anomaly", "ANOMALY"])
-      .limit(100000);
-    if (companyId) {
-      inspAttQuery = inspAttQuery.or(`company_id.eq.${companyId},company_id.is.null`);
-    }
-    const { data: inspAtts } = await inspAttQuery;
+    const resolveStructureFromInsp = (inspId: number | null | undefined): number | null => {
+      if (!inspId) return null;
+      const r = inspMap.get(Number(inspId));
+      if (!r) return null;
+      if (r.structure_id) return r.structure_id;
+      if (r.component_id) return compToPlat.get(r.component_id) || null;
+      return null;
+    };
 
-    const inspIdsSet = new Set<number>();
-    (inspAtts || []).forEach((a: any) => {
-      const sid = Number(a.source_id);
-      if (sid) inspIdsSet.add(sid);
-      const metaInspId = Number(a.meta?.insp_id);
-      if (metaInspId) inspIdsSet.add(metaInspId);
+    const resolveStructureFromAnom = (anomId: number | null | undefined): number | null => {
+      if (!anomId) return null;
+      const a = anomMap.get(Number(anomId));
+      if (!a) return null;
+      const fromInsp = resolveStructureFromInsp(a.inspection_id);
+      if (fromInsp) return fromInsp;
+      if (a.component_id) return compToPlat.get(a.component_id) || null;
+      return null;
+    };
+
+    // 7. Count deduplicated keys per platform
+    const perPlatSets = new Map<number, Set<string>>();
+    const addCount = (platId: number | null, key: string) => {
+      if (!platId || isNaN(platId)) return;
+      if (!perPlatSets.has(platId)) perPlatSets.set(platId, new Set());
+      perPlatSets.get(platId)!.add(key);
+    };
+
+    (allAtts || []).forEach((a: any) => {
+      const key = `att-${a.id}`;
+      const st = String(a.source_type || "").toLowerCase();
+      const sid = a.source_id ? Number(a.source_id) : null;
+      const meta = parseMeta(a.meta);
+      let platId: number | null = null;
+
+      if (
+        st === "platform" ||
+        st === "pipeline" ||
+        st === "structure" ||
+        st.includes("structure_image") ||
+        st.includes("platform_visual") ||
+        st.includes("pipeline_visual")
+      ) {
+        platId = sid;
+      } else if (st.includes("component") || st === "comp") {
+        platId = sid ? compToPlat.get(sid) || null : null;
+      } else if (st.includes("anomaly") || st.includes("defect")) {
+        platId =
+          resolveStructureFromAnom(sid) ||
+          resolveStructureFromInsp(meta.inspection_id) ||
+          resolveStructureFromInsp(meta.insp_id) ||
+          resolveStructureFromInsp(sid);
+      } else {
+        platId =
+          resolveStructureFromInsp(sid) ||
+          resolveStructureFromInsp(meta.inspection_id) ||
+          resolveStructureFromInsp(meta.insp_id) ||
+          resolveStructureFromAnom(meta.anomaly_id) ||
+          resolveStructureFromAnom(sid);
+      }
+
+      if (platId) addCount(platId, key);
     });
 
-    const inspIds: number[] = Array.from(inspIdsSet);
-    const inspToPlatMap = new Map<number, number>();
+    (allMedia || []).forEach((m: any) => {
+      const key = `m-${m.media_id}`;
+      const platId =
+        resolveStructureFromInsp(m.inspection_id) ||
+        resolveStructureFromAnom(m.anomaly_id);
+      if (platId) addCount(platId, key);
+    });
 
-    if (inspIds.length > 0) {
-      for (const chunk of chunkArray<number>(inspIds)) {
-        const { data: insps } = await (supabase as any)
-          .from("insp_records")
-          .select("insp_id, structure_id")
-          .in("insp_id", chunk)
-          .limit(10000);
-        (insps || []).forEach((i: any) => {
-          if (i.structure_id) inspToPlatMap.set(i.insp_id, i.structure_id);
-        });
-      }
-    }
-
-    // 4. Inspection media
-    const { data: media } = await (supabase as any)
-      .from("insp_media")
-      .select("inspection_id")
-      .limit(100000);
-    const mediaInspIds: number[] = Array.from(
-      new Set((media || []).map((m: any) => Number(m.inspection_id)).filter(Boolean))
-    );
-
-    if (mediaInspIds.length > 0) {
-      const missingInspIds: number[] = mediaInspIds.filter((id) => !inspToPlatMap.has(id));
-      if (missingInspIds.length > 0) {
-        for (const chunk of chunkArray<number>(missingInspIds)) {
-          const { data: mInsps } = await (supabase as any)
-            .from("insp_records")
-            .select("insp_id, structure_id")
-            .in("insp_id", chunk)
-            .limit(10000);
-          (mInsps || []).forEach((i: any) => {
-            if (i.structure_id) inspToPlatMap.set(i.insp_id, i.structure_id);
-          });
-        }
-      }
-    }
-
-    // Calculate aggregated counts
     const counts: Record<number, number> = {};
-
-    (platAtts || []).forEach((a: any) => {
-      const pid = Number(a.source_id);
-      if (pid) counts[pid] = (counts[pid] || 0) + 1;
-    });
-
-    (compAtts || []).forEach((a: any) => {
-      const pid = compToPlatMap.get(Number(a.source_id));
-      if (pid) counts[pid] = (counts[pid] || 0) + 1;
-    });
-
-    (inspAtts || []).forEach((a: any) => {
-      let pid = inspToPlatMap.get(Number(a.source_id));
-      if (!pid && a.meta?.insp_id) {
-        pid = inspToPlatMap.get(Number(a.meta.insp_id));
-      }
-      if (pid) counts[pid] = (counts[pid] || 0) + 1;
-    });
-
-    (media || []).forEach((m: any) => {
-      const pid = inspToPlatMap.get(Number(m.inspection_id));
-      if (pid) counts[pid] = (counts[pid] || 0) + 1;
+    perPlatSets.forEach((set, pid) => {
+      counts[pid] = set.size;
     });
 
     return NextResponse.json({ success: true, counts });
   } catch (err: any) {
     console.error("[GET /api/attachment/counts] Error:", err);
-    return NextResponse.json({ error: err.message || "Failed to calculate counts" }, { status: 500 });
+    return NextResponse.json(
+      { error: err.message || "Failed to calculate counts" },
+      { status: 500 }
+    );
   }
 });
