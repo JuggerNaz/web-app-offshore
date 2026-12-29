@@ -166,15 +166,24 @@ export const GET = withTenant(async (request: NextRequest, { companyId }) => {
     const { searchParams } = new URL(request.url);
     const rawStructureId = searchParams.get("structure_id");
     const isAllStructures = !rawStructureId || rawStructureId === "all" || rawStructureId === "ALL";
-    const filterStructureId = !isAllStructures && !isNaN(Number(rawStructureId)) ? Number(rawStructureId) : null;
+    const filterStructureId = !isAllStructures ? Number(rawStructureId) : null;
+    if (!isAllStructures && (filterStructureId === null || !Number.isInteger(filterStructureId) || filterStructureId <= 0)) {
+      return NextResponse.json({ error: "Invalid structure_id parameter" }, { status: 400 });
+    }
+
+    // Validate companyId before using in PostgREST .or() filter strings
+    const safeCompanyId =
+      companyId && /^[a-zA-Z0-9_-]+$/.test(String(companyId))
+        ? String(companyId)
+        : null;
 
     // 1. Load platforms & field descriptions for fast enrichment
     let platQuery = (supabase as any)
       .from("platform")
       .select("plat_id, title, ptype, pfield, company_id")
       .limit(5000);
-    if (companyId) {
-      platQuery = platQuery.or(`company_id.eq.${companyId},company_id.is.null`);
+    if (safeCompanyId) {
+      platQuery = platQuery.or(`company_id.eq.${safeCompanyId},company_id.is.null`);
     }
     const { data: platforms } = await platQuery;
     const platMap = new Map<number, any>();
@@ -185,8 +194,8 @@ export const GET = withTenant(async (request: NextRequest, { companyId }) => {
       .from("pipeline")
       .select("pipe_id, title, pfield, company_id")
       .limit(5000);
-    if (companyId) {
-      pipeQuery = pipeQuery.or(`company_id.eq.${companyId},company_id.is.null`);
+    if (safeCompanyId) {
+      pipeQuery = pipeQuery.or(`company_id.eq.${safeCompanyId},company_id.is.null`);
     }
     const { data: pipelines } = await pipeQuery;
     (pipelines || []).forEach((p: any) => {
@@ -199,6 +208,11 @@ export const GET = withTenant(async (request: NextRequest, { companyId }) => {
         });
       }
     });
+
+    // Authorization check (IDOR protection): reject access to structures outside the caller's tenant
+    if (filterStructureId !== null && safeCompanyId && !platMap.has(filterStructureId)) {
+      return NextResponse.json({ error: "Structure not found or access denied" }, { status: 403 });
+    }
 
     // Field descriptions lookup from u_lib_list (best effort)
     const fieldMap = new Map<string, string>();
@@ -644,9 +658,13 @@ export const GET = withTenant(async (request: NextRequest, { companyId }) => {
           : null;
       }
 
-      // Skip items belonging to a different company's platform when in All Structures mode
-      if (isAllStructures && companyId && structureId && !platMap.has(structureId)) {
-        continue;
+      // Tenant isolation: in All Structures mode, skip rows not owned by the caller's tenant
+      if (isAllStructures && safeCompanyId) {
+        if (structureId !== null) {
+          if (!platMap.has(structureId)) continue;
+        } else if (meta.is_insp_media || !att.company_id || String(att.company_id) !== safeCompanyId) {
+          continue;
+        }
       }
 
       const plat = structureId ? platMap.get(structureId) : null;
@@ -770,7 +788,7 @@ export const GET = withTenant(async (request: NextRequest, { companyId }) => {
         ? Number(comp.structure_id)
         : filterStructureId;
       if (filterStructureId && sId !== filterStructureId) return;
-      if (isAllStructures && companyId && sId && !platMap.has(sId)) return;
+      if (isAllStructures && safeCompanyId && (sId === null || !platMap.has(sId))) return;
 
       const plat = sId ? platMap.get(sId) : null;
       const jpId = insp?.jobpack_id ? Number(insp.jobpack_id) : null;
@@ -913,7 +931,7 @@ export const GET = withTenant(async (request: NextRequest, { companyId }) => {
   } catch (err: any) {
     console.error("[GET /api/attachment/hub] Error:", err);
     return NextResponse.json(
-      { error: err.message || "Failed to load attachment hub" },
+      { error: "Failed to load attachment hub" },
       { status: 500 }
     );
   }

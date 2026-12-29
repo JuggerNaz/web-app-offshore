@@ -41,13 +41,36 @@ export const GET = withTenant(async (request: NextRequest, { companyId }) => {
   const supabase = useAdmin ? createAdminClient() : createClient();
 
   try {
+    const safeCompanyId =
+      companyId && /^[a-zA-Z0-9_-]+$/.test(String(companyId))
+        ? String(companyId)
+        : null;
+
+    // 0. Resolve allowed platform/pipeline IDs for the caller's tenant (prevents cross-tenant count disclosure)
+    const allowedPlatIds = new Set<number>();
+    if (safeCompanyId) {
+      const { data: plats } = await (supabase as any)
+        .from("platform")
+        .select("plat_id")
+        .or(`company_id.eq.${safeCompanyId},company_id.is.null`)
+        .limit(5000);
+      (plats || []).forEach((p: any) => allowedPlatIds.add(Number(p.plat_id)));
+
+      const { data: pipes } = await (supabase as any)
+        .from("pipeline")
+        .select("pipe_id")
+        .or(`company_id.eq.${safeCompanyId},company_id.is.null`)
+        .limit(5000);
+      (pipes || []).forEach((p: any) => allowedPlatIds.add(Number(p.pipe_id)));
+    }
+
     // 1. Load all company attachments
     let attQuery = (supabase as any)
       .from("attachment")
       .select("id, source_type, source_id, meta")
       .limit(100000);
-    if (companyId) {
-      attQuery = attQuery.or(`company_id.eq.${companyId},company_id.is.null`);
+    if (safeCompanyId) {
+      attQuery = attQuery.or(`company_id.eq.${safeCompanyId},company_id.is.null`);
     }
     const { data: allAtts } = await attQuery;
 
@@ -161,6 +184,7 @@ export const GET = withTenant(async (request: NextRequest, { companyId }) => {
     const perPlatSets = new Map<number, Set<string>>();
     const addCount = (platId: number | null, key: string) => {
       if (!platId || isNaN(platId)) return;
+      if (safeCompanyId && !allowedPlatIds.has(platId)) return;
       if (!perPlatSets.has(platId)) perPlatSets.set(platId, new Set());
       perPlatSets.get(platId)!.add(key);
     };
@@ -218,7 +242,7 @@ export const GET = withTenant(async (request: NextRequest, { companyId }) => {
   } catch (err: any) {
     console.error("[GET /api/attachment/counts] Error:", err);
     return NextResponse.json(
-      { error: err.message || "Failed to calculate counts" },
+      { error: "Failed to calculate counts" },
       { status: 500 }
     );
   }

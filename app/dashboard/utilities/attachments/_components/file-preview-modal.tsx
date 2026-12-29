@@ -44,8 +44,10 @@ import {
   getDisplayDate,
   isPdfFile,
   isPreviewableDrawing,
+  isSafePreviewUrl,
   resolveActualFileName,
   resolveFileDownloadUrl,
+  sanitizeDownloadFileName,
   type HubAttachmentItem,
   type LiveJobpackReport,
 } from "./types";
@@ -218,7 +220,7 @@ export function FilePreviewModal({
                 type="button"
                 size="icon"
                 variant="ghost"
-                onClick={() => window.open(fileUrl, "_blank")}
+                onClick={() => window.open(fileUrl, "_blank", "noopener,noreferrer")}
                 className="h-8 w-8 text-slate-300 hover:text-white"
                 title="Open in new tab"
               >
@@ -313,7 +315,7 @@ export function FilePreviewModal({
                     size="sm"
                     variant="outline"
                     className="border-slate-700 text-slate-200 hover:bg-slate-800"
-                    onClick={() => window.open(fileUrl, "_blank")}
+                    onClick={() => window.open(fileUrl, "_blank", "noopener,noreferrer")}
                   >
                     <ExternalLink className="h-4 w-4 mr-1.5" />
                     Open External
@@ -451,19 +453,18 @@ export function LiveReportPreviewModal({
     if (iframeRef.current?.contentWindow) {
       iframeRef.current.contentWindow.focus();
       iframeRef.current.contentWindow.print();
-    } else if (blobUrl) {
-      const w = window.open(blobUrl, "_blank");
+    } else if (blobUrl && isSafePreviewUrl(blobUrl)) {
+      const w = window.open(blobUrl, "_blank", "noopener,noreferrer");
       w?.focus();
     }
   };
 
   const handleDownloadPdf = () => {
-    if (!blobUrl || !report) return;
+    if (!blobUrl || !report || !isSafePreviewUrl(blobUrl)) return;
     const a = document.createElement("a");
     a.href = blobUrl;
-    const safeName = `${report.jobpack_name}_${report.structure_name}_Live_Anomaly_Report.pdf`.replace(
-      /[<>:"/\\|?*\s]+/g,
-      "_"
+    const safeName = sanitizeDownloadFileName(
+      `${report.jobpack_name}_${report.structure_name}_Live_Anomaly_Report.pdf`.replace(/\s+/g, "_")
     );
     a.download = safeName;
     document.body.appendChild(a);

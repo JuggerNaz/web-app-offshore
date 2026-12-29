@@ -74,10 +74,34 @@ export const SORT_OPTIONS: { value: SortOption; label: string }[] = [
   { value: "source_desc", label: "Source (Z–A)" },
 ];
 
+export function isSafePreviewUrl(url: string | null | undefined): boolean {
+  if (!url || typeof url !== "string") return false;
+  const trimmed = url.trim();
+  if (!trimmed) return false;
+  if (trimmed.startsWith("/") && !trimmed.startsWith("//")) return true;
+  if (trimmed.startsWith("blob:")) return true;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === "https:" || parsed.protocol === "http:";
+  } catch {
+    return false;
+  }
+}
+
+export function sanitizeDownloadFileName(name: string): string {
+  const base = String(name || "attachment").split(/[/\\]/).pop() || "attachment";
+  const cleaned = base
+    .replace(/\.\.+/g, "_")
+    .replace(/[<>:"/\\|?*\x00-\x1f]/g, "_")
+    .trim();
+  return cleaned || "attachment";
+}
+
 export function resolveFileDownloadUrl(item: HubAttachmentItem): string {
   const publicUrl = getAttachmentUrl(item);
   const { fileUrl: rawFileUrl } = processAttachmentUrl(item as any);
-  return publicUrl || rawFileUrl || "";
+  const candidate = publicUrl || rawFileUrl || "";
+  return isSafePreviewUrl(candidate) ? candidate : "";
 }
 
 export function resolveActualFileName(item: HubAttachmentItem): string {
@@ -119,7 +143,7 @@ export function getDisplayDate(item: HubAttachmentItem): string | null {
 export async function downloadSingleFile(item: HubAttachmentItem): Promise<void> {
   const url = resolveFileDownloadUrl(item);
   if (!url) throw new Error("Download URL not found for this attachment.");
-  const saveName = resolveActualFileName(item);
+  const saveName = sanitizeDownloadFileName(resolveActualFileName(item));
   const downloadUrl = url.includes("/api/attachment/")
     ? `${url}${url.includes("?") ? "&" : "?"}download=true`
     : url;
@@ -141,7 +165,7 @@ export async function downloadBulkZip(
   let failed = 0;
 
   const makeUniqueName = (base: string): string => {
-    const clean = base.replace(/[<>:"/\\|?*]/g, "_");
+    const clean = sanitizeDownloadFileName(base);
     const count = usedNames.get(clean) || 0;
     usedNames.set(clean, count + 1);
     if (count === 0) return clean;
