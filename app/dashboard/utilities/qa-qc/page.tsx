@@ -55,6 +55,7 @@ import DiveMovementValidationSection from "./sections/DiveMovementValidation";
 import SowValidationSection from "./sections/SowValidation";
 import SeabedSurveySection from "./sections/SeabedSurvey";
 import InventoryCheckingSection from "./sections/InventoryChecking";
+import ExecutiveSummaryValidationSection from "./sections/ExecutiveSummaryValidation";
 
 interface DashboardCardConfig {
   id: QaqcSectionId;
@@ -239,6 +240,16 @@ const DASHBOARD_CARDS: DashboardCardConfig[] = [
     accentText: "text-blue-600 dark:text-blue-400",
     accentBg: "bg-blue-50 dark:bg-blue-950/60",
     activeRing: "ring-2 ring-blue-500 border-blue-500 dark:border-blue-400 bg-blue-50/40 dark:bg-blue-950/30",
+  },
+  {
+    id: "exsum",
+    label: "Executive Summary",
+    shortDesc: "EXSUM pre-final check",
+    priority: "Warning",
+    icon: FileText,
+    accentText: "text-amber-600 dark:text-amber-400",
+    accentBg: "bg-amber-50 dark:bg-amber-950/60",
+    activeRing: "ring-2 ring-amber-500 border-amber-500 dark:border-amber-400 bg-amber-50/40 dark:bg-amber-950/30",
   },
 ];
 
@@ -1152,6 +1163,16 @@ export default function QAQCPage() {
               )}
               {activeSection === "seabed" && (
                 <SeabedSurveySection
+                  jobpackId={selectedJobpack}
+                  structureId={selectedStructure}
+                  sowId={currentSowId}
+                  reportNo={currentReportNo}
+                  onCountChange={updateCount}
+                  globalSearch={globalSearch}
+                />
+              )}
+              {activeSection === "exsum" && (
+                <ExecutiveSummaryValidationSection
                   jobpackId={selectedJobpack}
                   structureId={selectedStructure}
                   sowId={currentSowId}

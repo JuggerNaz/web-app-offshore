@@ -9,6 +9,7 @@ import { detectDuplicatesAndInconsistencies } from "@/utils/qaqc-duplicate-incon
 import { validateVideoLogs } from "@/utils/qaqc-video-log";
 import { validateDiveMovements } from "@/utils/qaqc-dive-movements";
 import { validateSowAndTasks } from "@/utils/qaqc-sow-validation";
+import { normalizeExsumSections, validateExecutiveSummary } from "@/utils/qaqc-executive-summary";
 import { QaqcCountsMap, QaqcSectionId, stripRecordIds } from "./qaqc-types";
 
 const INITIAL_COUNTS: QaqcCountsMap = {
@@ -25,6 +26,7 @@ const INITIAL_COUNTS: QaqcCountsMap = {
   dive_movements: null,
   sow_validation: null,
   seabed: null,
+  exsum: null,
 };
 
 const REQUIRED_ATTACHMENT_CODES = ["BB", "FD", "BL", "CL", "CG", "CU", "SG", "CF", "FV", "WP", "RG", "GP"];
@@ -186,6 +188,7 @@ const INITIAL_TOKENS: QaqcSectionTokensMap = {
   dive_movements: null,
   sow_validation: null,
   seabed: null,
+  exsum: null,
 };
 
 /**
@@ -206,6 +209,7 @@ export const GLOBAL_SEARCH_APPLICABLE: Record<QaqcSectionId, boolean> = {
   dive_movements: true,
   sow_validation: true,
   seabed: true,
+  exsum: true,
 };
 
 function buildRecordToken(rec: any, extra: (string | number | null | undefined)[] = []): string {
@@ -264,7 +268,7 @@ export function useQaqcSummary(
 
     try {
       // Fetch shared insp_records once for SpellCheck, CP, EmptyFindings, Seabed, Association
-      const [inspRes, anomRes, platRes, compRes, diveRes, rovRes] = await Promise.all([
+      const [inspRes, anomRes, platRes, compRes, diveRes, rovRes, exsumRes] = await Promise.all([
         supabase
           .from("insp_records")
           .select(`
@@ -302,7 +306,8 @@ export function useQaqcSummary(
               has_anomaly,
               inspection_data,
               inspection_type_code,
-              component:component_id (id, q_id, code)
+              inspection_type:inspection_type_id (name, code),
+              component:component_id (id, q_id, code, metadata)
             )
           `)
           .eq("insp_records.jobpack_id", jobpackId)
@@ -330,10 +335,20 @@ export function useQaqcSummary(
           .select("rov_job_id, deployment_no, deployment_date, start_time, end_time")
           .eq("jobpack_id", jobpackId)
           .eq("structure_id", structureId),
+
+        fetch(
+          `/api/executive-summary?jobpack_id=${encodeURIComponent(jobpackId)}&structure_id=${encodeURIComponent(cleanStructId)}&sow_report_no=${encodeURIComponent(reportNo)}`
+        )
+          .then((r) => (r.ok ? r.json() : { data: null }))
+          .catch(() => ({ data: null })),
       ]);
+
+      if (inspRes.error) console.error("QA-QC summary insp_records error:", inspRes.error);
+      if (anomRes.error) console.error("QA-QC summary insp_anomalies error:", anomRes.error);
 
       const records = inspRes.data || [];
       const anomalies = anomRes.data || [];
+      const exsumRecord = exsumRes?.data || null;
 
       // 1. Spell & Grammar count & tokens
       const spellTokens: string[] = [];
@@ -351,6 +366,17 @@ export function useQaqcSummary(
           "";
         if (findings && analyzeSentence(findings).hasIssues) {
           spellTokens.push(buildRecordToken(rec, [findings]));
+        }
+      }
+      // Include Executive Summary (EXSUM) TOC sections in Spell & Grammar count & tokens
+      if (exsumRecord?.sections) {
+        const exsumSections = normalizeExsumSections(exsumRecord.sections);
+        for (const sec of exsumSections) {
+          if (sec.plainText && analyzeSentence(sec.plainText).hasIssues) {
+            spellTokens.push(
+              `exsum executive summary ${sec.id} ${sec.title} ${sec.plainText}`.toLowerCase()
+            );
+          }
         }
       }
       const spellCount = spellTokens.length;
@@ -616,6 +642,19 @@ export function useQaqcSummary(
       });
       const inventoryCount = countInventoryMismatches(platRes.data || null, activeComps);
 
+      // 9. Executive Summary (EXSUM) quality check
+      const exsumIssues = validateExecutiveSummary({
+        exsumRecord,
+        records,
+        anomalies,
+        sowItems: sowItemsRes.data || [],
+        reportNo,
+      });
+      const exsumTokens = exsumIssues.map((iss) =>
+        `exsum executive summary ${iss.sectionId} ${iss.sectionTitle} ${iss.issueType} ${iss.details} ${iss.snippet || ""}`.toLowerCase()
+      );
+      const exsumCount = exsumIssues.length;
+
       setTokensMap({
         spellcheck: spellTokens,
         inventory: null,
@@ -630,6 +669,7 @@ export function useQaqcSummary(
         dive_movements: diveMovementTokens,
         sow_validation: sowValidationTokens,
         seabed: seabedTokens,
+        exsum: exsumTokens,
       });
 
       setCounts({
@@ -646,6 +686,7 @@ export function useQaqcSummary(
         dive_movements: diveMovementsCount,
         sow_validation: sowValidationCount,
         seabed: seabedCount,
+        exsum: exsumCount,
       });
     } catch (err) {
       console.error("Error computing QA-QC summary counts:", err);

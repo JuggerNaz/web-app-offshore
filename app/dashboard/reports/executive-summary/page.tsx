@@ -88,9 +88,26 @@ const ImportHistoricalDialog = dynamic(
 
 
 
-export default function ExecutiveSummaryPage() {
+export interface ExecutiveSummaryEditorProps {
+    embedMode?: boolean;
+    initialStructureId?: string;
+    initialJobpackId?: string;
+    initialSowReportNo?: string;
+    initialSectionId?: string;
+    onSaved?: () => void;
+}
+
+export function ExecutiveSummaryEditor({
+    embedMode = false,
+    initialStructureId,
+    initialJobpackId,
+    initialSowReportNo,
+    initialSectionId,
+    onSaved,
+}: ExecutiveSummaryEditorProps = {}) {
     const [isMounted, setIsMounted] = useState(false);
     const [enableInsightFetch, setEnableInsightFetch] = useState(false);
+    const [isEmbedded, setIsEmbedded] = useState(embedMode);
 
     useEffect(() => {
         setIsMounted(true);
@@ -98,27 +115,71 @@ export default function ExecutiveSummaryPage() {
         return () => clearTimeout(timer);
     }, []);
     const [selections, setSelections] = useState({
-        jobpackId: "",
-        structureId: "",
-        sowReportNo: ""
+        jobpackId: initialJobpackId || "",
+        structureId: initialStructureId || "",
+        sowReportNo: initialSowReportNo || ""
     });
 
-    // Safe load on mount
+    // Safe load on mount — prioritize explicit props, then URL query parameters, then localStorage
     useEffect(() => {
+        if (embedMode) {
+            setIsEmbedded(true);
+            if (initialStructureId || initialJobpackId || initialSowReportNo) {
+                setSelections({
+                    structureId: initialStructureId || "",
+                    jobpackId: initialJobpackId || "",
+                    sowReportNo: initialSowReportNo || "",
+                });
+            }
+            if (initialSectionId && EXECUTIVE_SUMMARY_TOC.some((t) => t.id === initialSectionId)) {
+                setActiveSectionId(initialSectionId);
+            }
+            return;
+        }
+
+        const params = new URLSearchParams(window.location.search);
+        const qpStruct = params.get("structure_id");
+        const qpJobpack = params.get("jobpack_id");
+        const qpReport = params.get("sow_report_no");
+        const qpSection = params.get("section");
+        if (params.get("embed") === "1") {
+            setIsEmbedded(true);
+        }
+
+        if (qpStruct || qpJobpack || qpReport) {
+            setSelections({
+                structureId: qpStruct || "",
+                jobpackId: qpJobpack || "",
+                sowReportNo: qpReport || "",
+            });
+            if (qpSection && EXECUTIVE_SUMMARY_TOC.some((t) => t.id === qpSection)) {
+                setActiveSectionId(qpSection);
+            }
+            return;
+        }
+
         const saved = localStorage.getItem("executive_summary_selections");
         if (saved) {
             try {
                 setSelections(JSON.parse(saved));
+                if (qpSection && EXECUTIVE_SUMMARY_TOC.some((t) => t.id === qpSection)) {
+                    setActiveSectionId(qpSection);
+                }
             } catch (e) {}
         }
-    }, []);
+    }, [embedMode, initialStructureId, initialJobpackId, initialSowReportNo, initialSectionId]);
 
-    // Safe save on selections change
+    // Safe save on selections change (skip overwriting user's last standalone selection when embedded)
     useEffect(() => {
+        if (isEmbedded) return;
         localStorage.setItem("executive_summary_selections", JSON.stringify(selections));
-    }, [selections]);
+    }, [selections, isEmbedded]);
 
-    const [activeSectionId, setActiveSectionId] = useState("intro");
+    const [activeSectionId, setActiveSectionId] = useState(
+        initialSectionId && EXECUTIVE_SUMMARY_TOC.some((t) => t.id === initialSectionId)
+            ? initialSectionId
+            : "intro"
+    );
     const [sectionsData, setSectionsData] = useState<Record<string, string>>({});
     const [isSaving, setIsSaving] = useState(false);
     const [showInsight, setShowInsight] = useState(false);
@@ -235,6 +296,20 @@ export default function ExecutiveSummaryPage() {
             (a.str_name || "").localeCompare(b.str_name || "", undefined, { numeric: true })
         );
     }, [structuresRes]);
+
+    // If structureId came from URL as a bare numeric ID (e.g. "123"), normalize it to match the loaded option ID (e.g. "platform-123")
+    useEffect(() => {
+        if (!selections.structureId || structures.length === 0) return;
+        const exactMatch = structures.find((s: any) => String(s.id) === String(selections.structureId));
+        if (exactMatch) return;
+        const bare = String(selections.structureId).replace(/^(platform|pipeline)-/, "");
+        const fuzzyMatch = structures.find(
+            (s: any) => String(s.id).replace(/^(platform|pipeline)-/, "") === bare
+        );
+        if (fuzzyMatch) {
+            setSelections((prev) => ({ ...prev, structureId: String(fuzzyMatch.id) }));
+        }
+    }, [selections.structureId, structures]);
 
     const cleanStructureId = useMemo(() => {
         if (!selections.structureId) return "";
@@ -4166,6 +4241,7 @@ export default function ExecutiveSummaryPage() {
     return (
         <div className="flex flex-col h-full bg-slate-50/50 dark:bg-slate-950/50">
             {/* Header / Context Selection */}
+            {!isEmbedded && (
             <header className="flex flex-wrap lg:flex-nowrap items-center justify-between gap-3 px-4 sm:px-6 py-2.5 sm:py-3.5 bg-white dark:bg-slate-900 border-b shadow-sm z-10 min-w-0">
                 <div className="flex items-center gap-3 shrink-0">
                     <div className="bg-blue-600 p-2 rounded-lg text-white shadow-blue-500/20 shadow-md shrink-0">
@@ -4287,9 +4363,11 @@ export default function ExecutiveSummaryPage() {
                     </div>
                 </div>
             </header>
+            )}
 
             <div className="flex grow overflow-hidden">
                 {/* TOC Sidebar */}
+                {!isEmbedded && (
                 <aside className="w-80 bg-white dark:bg-slate-900 border-r flex flex-col">
                     <div className="p-4 border-b flex items-center justify-between bg-slate-50/50 dark:bg-slate-900/50">
                         <h2 className="text-sm font-bold uppercase tracking-widest text-slate-500">Table of Contents</h2>
@@ -4320,9 +4398,10 @@ export default function ExecutiveSummaryPage() {
                         </div>
                     </ScrollArea>
                 </aside>
+                )}
 
                 {/* Main Content Editor */}
-                <main className="grow flex flex-col bg-white dark:bg-slate-900 m-4 rounded-2xl border shadow-sm overflow-hidden">
+                <main className={isEmbedded ? "grow flex flex-col bg-white dark:bg-slate-900 overflow-hidden" : "grow flex flex-col bg-white dark:bg-slate-900 m-4 rounded-2xl border shadow-sm overflow-hidden"}>
                     {!selections.sowReportNo ? (
                         <div className="grow flex flex-col items-center justify-center text-center p-8 space-y-4">
                             <div className="bg-slate-100 dark:bg-slate-800 p-4 rounded-full">
@@ -4361,6 +4440,17 @@ export default function ExecutiveSummaryPage() {
                                         <RefreshCw className="h-3.5 w-3.5" />
                                         Auto-populate
                                     </Button>
+                                    {isEmbedded && (
+                                        <Button
+                                            size="sm"
+                                            onClick={handleSave}
+                                            disabled={isSaving || !selections.sowReportNo}
+                                            className="bg-blue-600 hover:bg-blue-700 text-white gap-1.5"
+                                        >
+                                            {isSaving ? <RefreshCw className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
+                                            Save
+                                        </Button>
+                                    )}
                                     <Button variant="ghost" size="icon" onClick={() => setShowInsight(!showInsight)} className={showInsight ? "text-blue-600 bg-blue-50 dark:bg-blue-900/30" : ""}>
                                         <PanelRightOpen className="h-4 w-4" />
                                     </Button>
@@ -4796,4 +4886,8 @@ export default function ExecutiveSummaryPage() {
             </Dialog>
         </div>
     );
+}
+
+export default function ExecutiveSummaryPage() {
+    return <ExecutiveSummaryEditor />;
 }

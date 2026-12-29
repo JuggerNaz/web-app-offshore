@@ -11,7 +11,8 @@ export type QaqcSectionId =
   | "video_logs"
   | "dive_movements"
   | "sow_validation"
-  | "seabed";
+  | "seabed"
+  | "exsum";
 
 export type QaqcPriority = "Critical" | "Warning" | "Suggestion";
 

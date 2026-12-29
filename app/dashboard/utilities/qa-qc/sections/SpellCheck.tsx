@@ -25,6 +25,7 @@ import {
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { analyzeSentence, IssueCategory, OFFSHORE_TERMS, TextIssue } from "@/utils/qaqc-spell-grammar";
+import { normalizeExsumSections } from "@/utils/qaqc-executive-summary";
 import { QaqcSectionProps } from "../qaqc-types";
 import { QaqcSectionShell } from "../components/QaqcSectionShell";
 import { SortableTableHead, SortState, toggleSortState, compareValues } from "../components/SortableTableHead";
@@ -71,6 +72,8 @@ interface SpellRecord {
   componentQid: string;
   issues: TextIssue[];
   suggestedText: string;
+  source?: "INSPECTION" | "EXSUM";
+  exsumSectionId?: string;
 }
 
 export default function SpellCheckSection({
@@ -116,6 +119,8 @@ export default function SpellCheckSection({
   const [isManualEdit, setIsManualEdit] = useState(false);
   const [manualText, setManualText] = useState("");
   const [isSaving, setIsSaving] = useState(false);
+  const exsumRecordRef = React.useRef<any>(null);
+  const hasLoadedRef = React.useRef(false);
 
   const supabase = createClient();
 
@@ -129,28 +134,38 @@ export default function SpellCheckSection({
   const fetchFindings = async () => {
     setLoading(true);
     try {
-      const { data, error } = await supabase
-        .from("insp_records")
-        .select(`
-          insp_id,
-          description,
-          inspection_data,
-          rov_job_id,
-          dive_job_id,
-          inspection_type:inspection_type_id (
-            name,
-            code
-          ),
-          component:component_id (
-            q_id,
-            id_no
-          )
-        `)
-        .eq("jobpack_id", jobpackId)
-        .eq("structure_id", structureId)
-        .eq("sow_report_no", reportNo);
+      const cleanStructId = String(structureId).replace(/^(platform|pipeline)-/, "").trim();
+      const [{ data, error }, exsumRes] = await Promise.all([
+        supabase
+          .from("insp_records")
+          .select(`
+            insp_id,
+            description,
+            inspection_data,
+            rov_job_id,
+            dive_job_id,
+            inspection_type:inspection_type_id (
+              name,
+              code
+            ),
+            component:component_id (
+              q_id,
+              id_no
+            )
+          `)
+          .eq("jobpack_id", jobpackId)
+          .eq("structure_id", structureId)
+          .eq("sow_report_no", reportNo),
+
+        fetch(
+          `/api/executive-summary?jobpack_id=${encodeURIComponent(jobpackId)}&structure_id=${encodeURIComponent(cleanStructId)}&sow_report_no=${encodeURIComponent(reportNo)}`
+        )
+          .then((r) => (r.ok ? r.json() : { data: null }))
+          .catch(() => ({ data: null })),
+      ]);
 
       if (error) throw error;
+      exsumRecordRef.current = exsumRes?.data || null;
 
       const processed: SpellRecord[] = (data || [])
         .map((rec: any) => {
@@ -186,10 +201,38 @@ export default function SpellCheckSection({
             componentQid: compData?.q_id || compData?.id_no || `REC #${rec.insp_id}`,
             issues: analysis.issues,
             suggestedText: analysis.suggestedText,
+            source: "INSPECTION",
           };
         })
         .filter((r): r is SpellRecord => r !== null);
 
+      // Include Executive Summary (EXSUM) TOC sections in Spell & Grammar review
+      if (exsumRes?.data?.sections) {
+        const exsumSections = normalizeExsumSections(exsumRes.data.sections);
+        exsumSections.forEach((sec, idx) => {
+          if (!sec.plainText) return;
+          const analysis = analyzeSentence(sec.plainText, customDict);
+          if (!analysis.hasIssues) return;
+          processed.push({
+            insp_id: -(1000 + idx),
+            description: sec.plainText,
+            inspection_data: null,
+            rov_job_id: null,
+            dive_job_id: null,
+            findings: sec.plainText,
+            mode: "EXSUM",
+            inspectionTypeName: "Executive Summary",
+            inspectionTypeCode: "EXSUM",
+            componentQid: sec.title,
+            issues: analysis.issues,
+            suggestedText: analysis.suggestedText,
+            source: "EXSUM",
+            exsumSectionId: sec.id,
+          });
+        });
+      }
+
+      hasLoadedRef.current = true;
       setRecords(processed);
       onCountChange?.("spellcheck", processed.length);
     } catch (err) {
@@ -207,6 +250,7 @@ export default function SpellCheckSection({
   );
 
   useEffect(() => {
+    if (!hasLoadedRef.current) return;
     onCountChange?.("spellcheck", activeRecords.length);
   }, [activeRecords.length, onCountChange]);
 
@@ -294,6 +338,53 @@ export default function SpellCheckSection({
 
     setIsSaving(true);
     try {
+      // Save Executive Summary (EXSUM) TOC section edits via API
+      if (selectedRecord.source === "EXSUM" && selectedRecord.exsumSectionId) {
+        const exsumRec = exsumRecordRef.current;
+        if (!exsumRec) throw new Error("Executive Summary record not loaded");
+
+        const htmlContent = textToSave
+          .split(/\n+/)
+          .map((line) => line.trim())
+          .filter(Boolean)
+          .map((line) => `<p>${line.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")}</p>`)
+          .join("");
+
+        const rawSections = Array.isArray(exsumRec.sections) ? [...exsumRec.sections] : [];
+        let updated = false;
+        const nextSections = rawSections.map((s: any) => {
+          if (s && (s.id === selectedRecord.exsumSectionId || s.section_id === selectedRecord.exsumSectionId)) {
+            updated = true;
+            return { ...s, content: htmlContent };
+          }
+          return s;
+        });
+        if (!updated) {
+          nextSections.push({
+            id: selectedRecord.exsumSectionId,
+            title: selectedRecord.componentQid,
+            content: htmlContent,
+          });
+        }
+
+        const res = await fetch("/api/executive-summary", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            jobpack_id: jobpackId,
+            structure_id: String(structureId).replace(/^(platform|pipeline)-/, "").trim(),
+            sow_report_no: reportNo,
+            sections: nextSections,
+            metadata: exsumRec.metadata || {},
+          }),
+        });
+        if (!res.ok) throw new Error("Failed to update Executive Summary");
+
+        toast.success(`Updated Executive Summary — ${selectedRecord.componentQid}`);
+        await fetchFindings();
+        return;
+      }
+
       const updatePayload: any = {};
       if (selectedRecord.description === selectedRecord.findings) {
         updatePayload.description = textToSave;
