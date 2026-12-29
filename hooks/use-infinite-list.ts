@@ -4,6 +4,7 @@ import { useCallback, useMemo } from "react";
 import {
   useInfiniteQuery,
   useQueryClient,
+  keepPreviousData as tanstackKeepPreviousData,
   type InfiniteData,
 } from "@tanstack/react-query";
 
@@ -39,6 +40,8 @@ export interface UseInfiniteListOptions<T> {
   enabled?: boolean;
   /** Rows per page. Must match what `getPageUrl` requests. Default 50. */
   pageSize?: number;
+  /** Keep showing the previous query's rows while a new queryKey (e.g. search) is loading. */
+  keepPreviousData?: boolean;
 }
 
 export interface UseInfiniteListResult<T> {
@@ -49,6 +52,8 @@ export interface UseInfiniteListResult<T> {
   loadedCount: number;
   isEmpty: boolean;
   isLoading: boolean;
+  isFetching: boolean;
+  isPlaceholderData: boolean;
   isFetchingNextPage: boolean;
   hasNextPage: boolean;
   error: string | null;
@@ -78,7 +83,14 @@ const DEFAULT_PAGE_SIZE = 50;
 export function useInfiniteList<T>(
   options: UseInfiniteListOptions<T>
 ): UseInfiniteListResult<T> {
-  const { queryKey, getPageUrl, getHeaders, enabled = true, pageSize = DEFAULT_PAGE_SIZE } = options;
+  const {
+    queryKey,
+    getPageUrl,
+    getHeaders,
+    enabled = true,
+    pageSize = DEFAULT_PAGE_SIZE,
+    keepPreviousData = false,
+  } = options;
   const queryClient = useQueryClient();
 
   const query = useInfiniteQuery<
@@ -115,6 +127,7 @@ export function useInfiniteList<T>(
     enabled,
     staleTime: 30_000,
     refetchOnWindowFocus: false,
+    placeholderData: keepPreviousData ? tanstackKeepPreviousData : undefined,
   });
 
   const items = useMemo(
@@ -181,6 +194,8 @@ export function useInfiniteList<T>(
     loadedCount: items.length,
     isEmpty: !query.isLoading && items.length === 0,
     isLoading: query.isLoading,
+    isFetching: query.isFetching,
+    isPlaceholderData: query.isPlaceholderData,
     isFetchingNextPage: query.isFetchingNextPage,
     hasNextPage: Boolean(query.hasNextPage),
     error: errorMessage,
