@@ -15,6 +15,7 @@ import {
   Compass,
   Database,
   LayoutDashboard,
+  History,
   ClipboardCheck,
   Crown,
   AlertTriangle,
@@ -79,6 +80,13 @@ const DashboardMenu = ({ isCollapsed }: { isCollapsed?: boolean }) => {
             label="Analytics"
             icon={<LayoutDashboard className="h-[18px] w-[18px]" />}
             text="Analytics"
+          />
+          <MenuLink
+            href="/dashboard/historical-comparison"
+            isCollapsed={isCollapsed}
+            label="Historical Comparison"
+            icon={<History className="h-[18px] w-[18px]" />}
+            text="Historical Comparison"
           />
           <RoleGate minRole="manager" hide>
             <MenuLink
