@@ -5,6 +5,7 @@ import Docxtemplater from "docxtemplater";
 import ImageModule from "docxtemplater-image-module-free";
 import { saveAs } from "file-saver";
 import { toast } from "sonner";
+import { injectDocxImages, type DocxImageAsset } from "./html-to-docx-xml";
 
 
 
@@ -15,6 +16,7 @@ interface ReportOptions {
     fileName: string;
     logoUrl?: string;
     contractorLogoUrl?: string;
+    embeddedImages?: DocxImageAsset[];
     onProgress?: (percent: number, statusText: string) => void;
     signal?: AbortSignal;
 }
@@ -617,7 +619,7 @@ export function resolveRawXmlTags(finalData: Record<string, any>, zip: PizZip) {
  * - Image tags: {%TAG_NAME}
  * - Loop tags: {#LOOP}...{/LOOP}
  */
-export const generateTemplateReport = async ({ templateUrl, preloadedTemplate, data, fileName, logoUrl, contractorLogoUrl, onProgress, signal }: ReportOptions) => {
+export const generateTemplateReport = async ({ templateUrl, preloadedTemplate, data, fileName, logoUrl, contractorLogoUrl, embeddedImages, onProgress, signal }: ReportOptions) => {
     const imageCache: Record<string, Uint8Array> = {};
     const finalData: Record<string, any> = {};
 
@@ -1003,6 +1005,9 @@ export const generateTemplateReport = async ({ templateUrl, preloadedTemplate, d
             doc2.render();
 
             onProgress?.(98, "Generating final file...");
+            if (embeddedImages && embeddedImages.length > 0) {
+                await injectDocxImages(doc2.getZip(), embeddedImages);
+            }
             const out2 = doc2.getZip().generate({
                 type: "blob",
                 mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
@@ -1014,6 +1019,9 @@ export const generateTemplateReport = async ({ templateUrl, preloadedTemplate, d
         }
 
         onProgress?.(98, "Generating and compressing final DOCX file...");
+        if (embeddedImages && embeddedImages.length > 0) {
+            await injectDocxImages(doc.getZip(), embeddedImages);
+        }
         const out = doc.getZip().generate({
             type: "blob",
             mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",

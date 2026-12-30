@@ -28,7 +28,6 @@ interface ReportSettingsDialogProps {
 }
 
 export function ReportSettingsDialog({ open, onOpenChange }: ReportSettingsDialogProps) {
-    if (!open) return null;
     const [isUploading, setIsUploading] = useState(false);
     const [uploadData, setUploadData] = useState({
         name: "",
@@ -137,6 +136,8 @@ export function ReportSettingsDialog({ open, onOpenChange }: ReportSettingsDialo
             toast.error(error.message || "Error deleting template");
         }
     };
+
+    if (!open) return null;
 
     return (
         <Dialog open={open} onOpenChange={onOpenChange}>

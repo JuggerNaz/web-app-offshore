@@ -101,7 +101,6 @@ export function SummaryTemplatesDialog({
     onSaveCustomVariables,
     statsContext,
 }: SummaryTemplatesDialogProps) {
-    if (!open) return null;
     const { data: templatesRes, isLoading } = useSWR(
         open ? `/api/executive-summary/templates?section_id=${sectionId}` : null,
         fetcher
@@ -398,6 +397,8 @@ export function SummaryTemplatesDialog({
         });
         toast.success(`Inserted ${chartName} into template designer!`);
     };
+
+    if (!open) return null;
 
     return (
         <Dialog open={open} onOpenChange={onOpenChange}>

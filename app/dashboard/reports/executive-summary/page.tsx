@@ -49,8 +49,9 @@ import { fetcher } from "@/utils/utils";
 import { formatInspectionTypeName } from "@/utils/inspection-utils";
 import { EXECUTIVE_SUMMARY_TOC, isItemMatchingSection } from "./constants";
 import { SearchableSelect } from "./SearchableSelect";
+import { LiveInsightsPanel } from "./LiveInsightsPanel";
 import { interpolateAllVariables, evaluateActiveCondition } from "./template-utils";
-import { htmlToWordXml } from "@/utils/report-generators/html-to-docx-xml";
+import { htmlToWordXml, type DocxImageAsset } from "@/utils/report-generators/html-to-docx-xml";
 import dynamic from "next/dynamic";
 
 const ReportSettingsDialog = dynamic(
@@ -108,6 +109,7 @@ export function ExecutiveSummaryEditor({
     const [isMounted, setIsMounted] = useState(false);
     const [enableInsightFetch, setEnableInsightFetch] = useState(false);
     const [isEmbedded, setIsEmbedded] = useState(embedMode);
+    const [tocSearch, setTocSearch] = useState("");
 
     useEffect(() => {
         setIsMounted(true);
@@ -2578,11 +2580,12 @@ export function ExecutiveSummaryEditor({
                 return t.replace(/\n{3,}/g, "\n\n").trim();
             };
 
+            const docxEmbeddedImages: DocxImageAsset[] = [];
             const finalEnrichedSections = enrichedSections.map((sec) => {
                 const raw = sec.content || "";
                 const interpolated = interpolateAllVariables(raw, editorStatsContext, sec.id, sec.title);
                 const docxText = htmlToCleanDocxText(interpolated);
-                const docxXml = htmlToWordXml(interpolated);
+                const docxXml = htmlToWordXml(interpolated, docxEmbeddedImages);
                 return {
                     ...sec,
                     content: docxXml,
@@ -3942,6 +3945,7 @@ export function ExecutiveSummaryEditor({
                 fileName: `${str?.str_name || "Structure"}_Executive_Summary_${reportType}.docx`,
                 logoUrl: companySettings?.data?.logo_url,
                 contractorLogoUrl: activeContractor?.logo_url,
+                embeddedImages: docxEmbeddedImages,
                 signal,
                 onProgress: (percent, statusText) => {
                     let detail = "Preparing final Word document";
@@ -4366,35 +4370,100 @@ export function ExecutiveSummaryEditor({
             )}
 
             <div className="flex grow overflow-hidden">
-                {/* TOC Sidebar */}
+                {/* TOC Sidebar (Grouped & Progress-Aware) */}
                 {!isEmbedded && (
-                <aside className="w-80 bg-white dark:bg-slate-900 border-r flex flex-col">
-                    <div className="p-4 border-b flex items-center justify-between bg-slate-50/50 dark:bg-slate-900/50">
-                        <h2 className="text-sm font-bold uppercase tracking-widest text-slate-500">Table of Contents</h2>
-                        <LayoutList className="h-4 w-4 text-slate-400" />
+                <aside className="w-72 xl:w-80 shrink-0 bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 flex flex-col">
+                    <div className="p-3.5 border-b border-slate-200 dark:border-slate-800 space-y-3 bg-slate-50/50 dark:bg-slate-900/50">
+                        <div className="flex items-center justify-between">
+                            <h2 className="text-xs font-bold uppercase tracking-widest text-slate-500">Table of Contents</h2>
+                            <LayoutList className="h-3.5 w-3.5 text-slate-400" />
+                        </div>
+                        <div className="relative">
+                            <Search className="h-3.5 w-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                            <Input
+                                value={tocSearch}
+                                onChange={(e) => setTocSearch(e.target.value)}
+                                placeholder="Filter sections..."
+                                className="h-8 pl-8 text-xs bg-white dark:bg-slate-950"
+                            />
+                        </div>
+                        {(() => {
+                            const completedCount = EXECUTIVE_SUMMARY_TOC.filter((s) => Boolean(sectionsData[s.id]?.trim())).length;
+                            const totalCount = EXECUTIVE_SUMMARY_TOC.length;
+                            const pct = totalCount > 0 ? Math.round((completedCount / totalCount) * 100) : 0;
+                            return (
+                                <div className="p-2.5 rounded-xl bg-white dark:bg-slate-950 border border-slate-200/80 dark:border-slate-800 space-y-1.5">
+                                    <div className="flex items-center justify-between text-[11px]">
+                                        <span className="font-medium text-slate-600 dark:text-slate-300">Report Readiness</span>
+                                        <span className="font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">
+                                            {completedCount} / {totalCount} ({pct}%)
+                                        </span>
+                                    </div>
+                                    <div className="w-full h-1.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                                        <div
+                                            className="h-full rounded-full bg-emerald-500 transition-all duration-300"
+                                            style={{ width: `${pct}%` }}
+                                        />
+                                    </div>
+                                </div>
+                            );
+                        })()}
                     </div>
                     <ScrollArea className="grow">
-                        <div className="p-2 space-y-1">
-                            {EXECUTIVE_SUMMARY_TOC.map((section) => (
-                                <button
-                                    key={section.id}
-                                    onClick={() => setActiveSectionId(section.id)}
-                                    className={`
-                                        w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm transition-all group
-                                        ${activeSectionId === section.id 
-                                            ? "bg-blue-50 dark:bg-blue-900/30 text-blue-700 dark:text-blue-400 font-semibold shadow-sm" 
-                                            : "text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"}
-                                    `}
-                                >
-                                    {sectionsData[section.id] ? (
-                                        <CheckCircle2 className={`h-4 w-4 ${activeSectionId === section.id ? "text-blue-600" : "text-emerald-500"}`} />
-                                    ) : (
-                                        <Circle className="h-4 w-4 text-slate-300 dark:text-slate-700" />
-                                    )}
-                                    <span className="truncate">{section.title}</span>
-                                    <ChevronRight className={`ml-auto h-3.5 w-3.5 transition-transform ${activeSectionId === section.id ? "translate-x-0" : "opacity-0 group-hover:opacity-100 -translate-x-1"}`} />
-                                </button>
-                            ))}
+                        <div className="p-2.5 space-y-4">
+                            {[
+                                { label: "Overview", ids: ["intro"] },
+                                { label: "Core Surveys", ids: ["gvi", "cp", "fmd", "mgi"] },
+                                {
+                                    label: "Components & Zones",
+                                    ids: [
+                                        "caisson_top", "caisson_sub", "caissonguard_top", "caissonguard_sub",
+                                        "boatlanding_top", "boatlanding_sub", "boatbumper_top", "boatbumper_sub",
+                                        "riserguard_top", "riserguard_sub", "conductor_top", "conductor_sub",
+                                        "conductorguard_top", "conductorguard_sub", "riser", "splashzone",
+                                    ],
+                                },
+                                { label: "Anodes & Seabed", ids: ["anode_gen", "anode_sel", "anode_maint", "scour", "seabed"] },
+                                { label: "Nodes & Summaries", ids: ["node_cvi", "node_mpi", "anomaly_finding", "incomplete"] },
+                            ].map((group) => {
+                                const q = tocSearch.trim().toLowerCase();
+                                const items = group.ids
+                                    .map((id) => EXECUTIVE_SUMMARY_TOC.find((s) => s.id === id))
+                                    .filter((s): s is { id: string; title: string } => Boolean(s))
+                                    .filter((s) => !q || s.title.toLowerCase().includes(q));
+                                if (items.length === 0) return null;
+                                return (
+                                    <div key={group.label} className="space-y-1">
+                                        <div className="px-2 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                                            {group.label}
+                                        </div>
+                                        {items.map((section) => {
+                                            const isActive = activeSectionId === section.id;
+                                            const isDone = Boolean(sectionsData[section.id]?.trim());
+                                            return (
+                                                <button
+                                                    key={section.id}
+                                                    onClick={() => setActiveSectionId(section.id)}
+                                                    className={`
+                                                        w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs transition-all group text-left border
+                                                        ${isActive
+                                                            ? "bg-blue-50/90 dark:bg-blue-950/50 border-blue-200 dark:border-blue-800 text-blue-700 dark:text-blue-300 font-semibold shadow-2xs"
+                                                            : "border-transparent text-slate-600 dark:text-slate-400 hover:bg-slate-100/80 dark:hover:bg-slate-800/70"}
+                                                    `}
+                                                >
+                                                    {isDone ? (
+                                                        <CheckCircle2 className={`h-3.5 w-3.5 shrink-0 ${isActive ? "text-blue-600 dark:text-blue-400" : "text-emerald-500"}`} />
+                                                    ) : (
+                                                        <Circle className="h-3.5 w-3.5 shrink-0 text-slate-300 dark:text-slate-700" />
+                                                    )}
+                                                    <span className="truncate flex-1">{section.title}</span>
+                                                    <ChevronRight className={`h-3 w-3 shrink-0 transition-transform ${isActive ? "text-blue-500 translate-x-0" : "opacity-0 group-hover:opacity-100 -translate-x-1"}`} />
+                                                </button>
+                                            );
+                                        })}
+                                    </div>
+                                );
+                            })}
                         </div>
                     </ScrollArea>
                 </aside>
@@ -4414,10 +4483,21 @@ export function ExecutiveSummaryEditor({
                         </div>
                     ) : (
                         <>
-                            <div className="px-6 py-4 border-b flex items-center justify-between bg-slate-50/30 dark:bg-slate-900/30">
-                                <div>
-                                    <h2 className="text-lg font-bold text-slate-800 dark:text-slate-100">{activeSection?.title}</h2>
-                                    <p className="text-xs text-slate-500">Section Summary and Findings</p>
+                            <div className="px-6 py-3.5 border-b flex flex-wrap items-center justify-between gap-3 bg-slate-50/50 dark:bg-slate-900/40">
+                                <div className="min-w-0">
+                                    <div className="flex flex-wrap items-center gap-2">
+                                        <h2 className="text-lg font-bold text-slate-800 dark:text-slate-100 truncate">{activeSection?.title}</h2>
+                                        {sectionsData[activeSectionId]?.trim() ? (
+                                            <Badge variant="outline" className="h-5 text-[10px] font-semibold bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-400 dark:border-emerald-800">
+                                                Completed
+                                            </Badge>
+                                        ) : (
+                                            <Badge variant="outline" className="h-5 text-[10px] font-semibold bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/40 dark:text-amber-400 dark:border-amber-800">
+                                                Draft
+                                            </Badge>
+                                        )}
+                                    </div>
+                                    <p className="text-xs text-slate-500 mt-0.5">Section Summary and Findings</p>
                                 </div>
                                 <div className="flex items-center gap-2">
                                     {summaryData?.historicalRecords?.length > 0 && (
@@ -4497,7 +4577,7 @@ export function ExecutiveSummaryEditor({
                                 </div>
                             )}
                             
-                            <div className="grow p-4 flex flex-col min-h-0 overflow-hidden">
+                            <div className="grow p-4 flex flex-col min-h-0 overflow-hidden bg-slate-50/40 dark:bg-slate-950/30">
                                 {isMounted ? (
                                 <ExecutiveRichEditor
                                     key={activeSectionId}
@@ -4518,118 +4598,84 @@ export function ExecutiveSummaryEditor({
                                 )}
 
                             </div>
+
+                            {/* Section Prev / Next Footer */}
+                            {(() => {
+                                const idx = EXECUTIVE_SUMMARY_TOC.findIndex((s) => s.id === activeSectionId);
+                                const prevSec = idx > 0 ? EXECUTIVE_SUMMARY_TOC[idx - 1] : null;
+                                const nextSec = idx >= 0 && idx < EXECUTIVE_SUMMARY_TOC.length - 1 ? EXECUTIVE_SUMMARY_TOC[idx + 1] : null;
+                                return (
+                                    <div className="px-5 py-2.5 border-t border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 flex items-center justify-between gap-2 text-xs shrink-0">
+                                        <Button
+                                            variant="outline"
+                                            size="sm"
+                                            disabled={!prevSec}
+                                            onClick={() => prevSec && setActiveSectionId(prevSec.id)}
+                                            className="h-7 text-xs px-2.5 max-w-[45%]"
+                                        >
+                                            <span className="truncate">← {prevSec ? prevSec.title : "Start"}</span>
+                                        </Button>
+                                        <span className="text-[11px] text-slate-400 font-medium tabular-nums hidden sm:inline">
+                                            Section {idx + 1} of {EXECUTIVE_SUMMARY_TOC.length}
+                                        </span>
+                                        <Button
+                                            variant="outline"
+                                            size="sm"
+                                            disabled={!nextSec}
+                                            onClick={() => nextSec && setActiveSectionId(nextSec.id)}
+                                            className="h-7 text-xs px-2.5 max-w-[45%]"
+                                        >
+                                            <span className="truncate">{nextSec ? nextSec.title : "End"} →</span>
+                                        </Button>
+                                    </div>
+                                );
+                            })()}
                         </>
                     )}
                 </main>
 
-                {/* Insight Panel (Right) */}
+                {/* Live Insights Panel (Right) */}
                 <AnimatePresence>
                     {showInsight && (
                         <motion.aside
-                            initial={{ x: 400, opacity: 0 }}
+                            initial={{ x: 340, opacity: 0 }}
                             animate={{ x: 0, opacity: 1 }}
-                            exit={{ x: 400, opacity: 0 }}
-                            className="w-96 bg-white dark:bg-slate-900 border-l shadow-2xl flex flex-col z-20"
+                            exit={{ x: 340, opacity: 0 }}
+                            className="w-80 xl:w-96 shrink-0 bg-white dark:bg-slate-900 border-l border-slate-200 dark:border-slate-800 shadow-xl flex flex-col z-20"
                         >
-                            <div className="p-4 border-b flex items-center justify-between bg-blue-600 text-white">
-                                <div className="flex items-center gap-2">
-                                    <Database className="h-4 w-4" />
-                                    <h2 className="text-sm font-bold uppercase tracking-wider">Live Inspection Data</h2>
-                                </div>
-                                <Button variant="ghost" size="icon" onClick={() => setShowInsight(false)} className="text-white hover:bg-blue-700 h-7 w-7">
-                                    <ChevronRight className="h-4 w-4" />
-                                </Button>
-                            </div>
-
-                            <ScrollArea className="grow">
-                                <div className="p-4 space-y-6">
-                                    {isLoadingInsight ? (
-                                        <div className="flex flex-col items-center justify-center h-40 space-y-3">
-                                            <RefreshCw className="h-6 w-6 animate-spin text-blue-500" />
-                                            <p className="text-xs text-slate-500">Aggregating inspection data...</p>
-                                        </div>
-                                    ) : !insightData?.data ? (
-                                        <div className="text-center py-10">
-                                            <p className="text-sm text-slate-500">No live data found for this context.</p>
-                                        </div>
-                                    ) : (
-                                        <div className="space-y-6">
-                                            {/* Metrics Cards based on activeSectionId */}
-                                            {activeSectionId === "cp" && insightData.data.cp && (
-                                                <Card className="border-blue-100 dark:border-blue-900/50 bg-blue-50/30 dark:bg-blue-900/10">
-                                                    <CardHeader className="p-4 pb-2">
-                                                        <CardTitle className="text-sm">CP Survey Stats</CardTitle>
-                                                    </CardHeader>
-                                                    <CardContent className="p-4 pt-0 space-y-3">
-                                                        <div className="grid grid-cols-2 gap-2">
-                                                            <div className="bg-white dark:bg-slate-900 p-2 rounded border text-center">
-                                                                <p className="text-[10px] text-slate-500 uppercase">Min mV</p>
-                                                                <p className="text-lg font-bold text-blue-600">{insightData.data.cp.minVal || '-'}</p>
-                                                            </div>
-                                                            <div className="bg-white dark:bg-slate-900 p-2 rounded border text-center">
-                                                                <p className="text-[10px] text-slate-500 uppercase">Max mV</p>
-                                                                <p className="text-lg font-bold text-blue-600">{insightData.data.cp.maxVal || '-'}</p>
-                                                            </div>
-                                                        </div>
-                                                        <Button variant="secondary" size="sm" className="w-full h-8 text-xs gap-2" 
-                                                            onClick={() => {
-                                                                const s = `Measured potentials: ${insightData.data.cp.minVal} mV to ${insightData.data.cp.maxVal} mV (Total: ${insightData.data.cp.totalCount} readings).`;
-                                                                setSectionsData(prev => ({ ...prev, [activeSectionId]: (prev[activeSectionId] || "") + " " + s }));
-                                                            }}
-                                                        >
-                                                            <Copy className="h-3 w-3" /> Append to Summary
-                                                        </Button>
-                                                    </CardContent>
-                                                </Card>
-                                            )}
-
-                                            {activeSectionId === "fmd" && insightData.data.fmd && (
-                                                <Card className="border-amber-100 dark:border-amber-900/50 bg-amber-50/30 dark:bg-amber-900/10">
-                                                    <CardHeader className="p-4 pb-2">
-                                                        <CardTitle className="text-sm">FMD Findings</CardTitle>
-                                                    </CardHeader>
-                                                    <CardContent className="p-4 pt-0 space-y-3">
-                                                        <div className="space-y-1 text-xs">
-                                                            <div className="flex justify-between"><span>Flooded</span><span className="font-bold text-red-500">{insightData.data.fmd.conditions.flooded}</span></div>
-                                                            <div className="flex justify-between"><span>Dry</span><span className="font-bold text-emerald-500">{insightData.data.fmd.conditions.dry}</span></div>
-                                                            <div className="flex justify-between"><span>Inconclusive</span><span className="font-bold text-slate-500">{insightData.data.fmd.conditions.inconclusive}</span></div>
-                                                        </div>
-                                                        <Button variant="secondary" size="sm" className="w-full h-8 text-xs gap-2"
-                                                            onClick={() => {
-                                                                const s = `FMD Results: ${insightData.data.fmd.conditions.flooded} Flooded, ${insightData.data.fmd.conditions.dry} Dry.`;
-                                                                setSectionsData(prev => ({ ...prev, [activeSectionId]: (prev[activeSectionId] || "") + " " + s }));
-                                                            }}
-                                                        >
-                                                            <Copy className="h-3 w-3" /> Append to Summary
-                                                        </Button>
-                                                    </CardContent>
-                                                </Card>
-                                            )}
-
-                                            {/* Common Stats */}
-                                            <div className="space-y-4">
-                                                <h3 className="text-[10px] font-bold uppercase tracking-widest text-slate-400 px-1">Scope Overview</h3>
-                                                <div className="space-y-2">
-                                                    <div className="flex items-center justify-between p-3 rounded-lg border bg-slate-50/50 dark:bg-slate-900/50">
-                                                        <div className="flex items-center gap-3">
-                                                            <CheckCircle2 className="h-4 w-4 text-emerald-500" />
-                                                            <span className="text-xs font-medium">Completion</span>
-                                                        </div>
-                                                        <Badge variant="secondary" className="bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400">{insightData.data.sow.completionPct}%</Badge>
-                                                    </div>
-                                                    <div className="flex items-center justify-between p-3 rounded-lg border bg-slate-50/50 dark:bg-slate-900/50">
-                                                        <div className="flex items-center gap-3">
-                                                            <Info className="h-4 w-4 text-blue-500" />
-                                                            <span className="text-xs font-medium">Total Records</span>
-                                                        </div>
-                                                        <span className="text-xs font-bold">{insightData.data.records.total}</span>
-                                                    </div>
-                                                </div>
-                                            </div>
-                                        </div>
-                                    )}
-                                </div>
-                            </ScrollArea>
+                            <LiveInsightsPanel
+                                insightData={insightData}
+                                isLoading={isLoadingInsight}
+                                activeSectionId={activeSectionId}
+                                activeSectionTitle={activeSection?.title || ""}
+                                projectContext={{
+                                    platform: structures.find(s => s.id.toString() === selections.structureId)?.str_name,
+                                    jobpack: jobpacks.find(j => j.id.toString() === selections.jobpackId)?.name,
+                                    reportNo: selections.sowReportNo,
+                                    client: companySettings?.data?.company_name,
+                                    vessel: jobpacks.find(j => j.id.toString() === selections.jobpackId)?.metadata?.vessel || "NONE",
+                                    fieldName: structures.find(s => s.id.toString() === selections.structureId)?.field_name || "N/A",
+                                    startDate: (() => {
+                                        const jp = jobpacks.find(j => j.id.toString() === selections.jobpackId);
+                                        const dateStr = jp?.metadata?.istart || jp?.start_date;
+                                        return dateStr ? new Date(dateStr).toLocaleDateString("en-GB") : "N/A";
+                                    })(),
+                                    endDate: (() => {
+                                        const jp = jobpacks.find(j => j.id.toString() === selections.jobpackId);
+                                        const dateStr = jp?.metadata?.iend || jp?.end_date;
+                                        return dateStr ? new Date(dateStr).toLocaleDateString("en-GB") : "N/A";
+                                    })(),
+                                }}
+                                onInsertText={(htmlSnippet, label) => {
+                                    setSectionsData(prev => {
+                                        const current = prev[activeSectionId] || "";
+                                        const separator = current.trim() ? "\n" : "";
+                                        return { ...prev, [activeSectionId]: `${current}${separator}${htmlSnippet}` };
+                                    });
+                                    toast.success(`Inserted ${label} into ${activeSection?.title || "section"}`);
+                                }}
+                                onClose={() => setShowInsight(false)}
+                            />
                         </motion.aside>
                     )}
                 </AnimatePresence>

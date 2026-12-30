@@ -70,7 +70,6 @@ export function ImportDocumentDialog({
     currentSectionsData = {},
     onApplyToSummary
 }: ImportDocumentDialogProps) {
-    if (!open) return null;
     // File upload state
     const [isUploading, setIsUploading] = useState(false);
     const [uploadedFile, setUploadedFile] = useState<{ name: string; size: number; type: string } | null>(null);
@@ -300,6 +299,8 @@ export function ImportDocumentDialog({
         onOpenChange(false);
         handleReset();
     };
+
+    if (!open) return null;
 
     return (
         <Dialog open={open} onOpenChange={(val) => {

@@ -384,10 +384,217 @@ function convertListToWordXml(listEl: HTMLElement, isOrdered: boolean = false): 
     return result;
 }
 
+export interface DocxImageAsset {
+    rId: string;
+    docPrId: number;
+    src: string;
+    widthPct: number;
+    align: "left" | "center" | "right";
+    caption: string;
+    mediaFileName: string;
+    ext: string;
+    contentType: string;
+}
+
+const MAX_CONTENT_WIDTH_EMU = 5669280; // ~6.2 inches printable content width
+
+function inferImageFormat(src: string): { ext: string; contentType: string } {
+    if (src.startsWith("data:")) {
+        const mimeMatch = src.match(/^data:(image\/[a-zA-Z0-9+.-]+);/i);
+        const mime = (mimeMatch?.[1] || "image/png").toLowerCase();
+        if (mime.includes("jpeg") || mime.includes("jpg")) return { ext: "jpg", contentType: "image/jpeg" };
+        if (mime.includes("webp")) return { ext: "webp", contentType: "image/webp" };
+        if (mime.includes("gif")) return { ext: "gif", contentType: "image/gif" };
+        if (mime.includes("svg")) return { ext: "svg", contentType: "image/svg+xml" };
+        return { ext: "png", contentType: "image/png" };
+    }
+    const cleanPath = src.split("?")[0].split("#")[0].toLowerCase();
+    if (cleanPath.endsWith(".jpg") || cleanPath.endsWith(".jpeg")) return { ext: "jpg", contentType: "image/jpeg" };
+    if (cleanPath.endsWith(".webp")) return { ext: "webp", contentType: "image/webp" };
+    if (cleanPath.endsWith(".gif")) return { ext: "gif", contentType: "image/gif" };
+    if (cleanPath.endsWith(".svg")) return { ext: "svg", contentType: "image/svg+xml" };
+    return { ext: "png", contentType: "image/png" };
+}
+
+function parseWidthPct(raw: string | null | undefined): number {
+    if (!raw) return 70;
+    const m = String(raw).match(/(\d+(?:\.\d+)?)\s*%/);
+    if (m) return Math.min(100, Math.max(15, parseFloat(m[1])));
+    const px = String(raw).match(/(\d+(?:\.\d+)?)\s*px/i);
+    if (px) return Math.min(100, Math.max(15, Math.round((parseFloat(px[1]) / 640) * 100)));
+    return 70;
+}
+
+function buildImageDrawingXml(asset: DocxImageAsset): string {
+    const cx = Math.round((MAX_CONTENT_WIDTH_EMU * asset.widthPct) / 100);
+    const cy = Math.round(cx * 0.65); // Default aspect ratio, refined to exact pixels during injection
+    const jc = asset.align === "left" ? "left" : asset.align === "right" ? "right" : "center";
+    const escapedName = escapeXml(asset.caption || `Image ${asset.docPrId}`);
+
+    let xml = `<w:p><w:pPr><w:jc w:val="${jc}"/><w:spacing w:before="120" w:after="${asset.caption ? "40" : "120"}"/></w:pPr><w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"><wp:extent cx="${cx}" cy="${cy}"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:docPr id="${asset.docPrId}" name="${escapedName}"/><wp:cNvGraphicFramePr><a:graphicFrameLocks xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" noChangeAspect="1"/></wp:cNvGraphicFramePr><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr id="${asset.docPrId}" name="${escapeXml(asset.mediaFileName)}"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="${asset.rId}" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>`;
+
+    if (asset.caption && asset.caption.trim()) {
+        xml += `<w:p><w:pPr><w:jc w:val="${jc}"/><w:spacing w:before="0" w:after="140"/></w:pPr><w:r><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/><w:i/><w:sz w:val="18"/><w:color w:val="64748B"/></w:rPr><w:t xml:space="preserve">${escapeXml(decodeHtmlEntities(asset.caption.trim()))}</w:t></w:r></w:p>`;
+    }
+
+    return xml;
+}
+
+function registerAndRenderImage(el: HTMLElement, imageRegistry: DocxImageAsset[]): string {
+    const isFigure = el.tagName.toLowerCase() === "figure";
+    const imgEl = isFigure ? el.querySelector("img") : el;
+    if (!imgEl) return "";
+
+    const src = (imgEl.getAttribute("src") || "").trim();
+    if (!src) return "";
+
+    const capEl = isFigure ? el.querySelector("figcaption") : null;
+    const widthRaw =
+        el.getAttribute("data-width") ||
+        imgEl.getAttribute("data-width") ||
+        el.style?.width ||
+        imgEl.style?.width ||
+        "70%";
+    const alignRaw = (
+        el.getAttribute("data-align") ||
+        imgEl.getAttribute("data-align") ||
+        "center"
+    ).toLowerCase();
+    const align: "left" | "center" | "right" =
+        alignRaw === "left" ? "left" : alignRaw === "right" ? "right" : "center";
+    const caption =
+        capEl?.textContent?.trim() ||
+        el.getAttribute("data-caption") ||
+        imgEl.getAttribute("data-caption") ||
+        "";
+
+    const { ext, contentType } = inferImageFormat(src);
+    const seq = imageRegistry.length + 1;
+    const asset: DocxImageAsset = {
+        rId: `rIdExecImg${seq}`,
+        docPrId: 9000 + seq,
+        src,
+        widthPct: parseWidthPct(widthRaw),
+        align,
+        caption,
+        mediaFileName: `exec_img_${seq}.${ext}`,
+        ext,
+        contentType,
+    };
+
+    imageRegistry.push(asset);
+    return buildImageDrawingXml(asset);
+}
+
+/**
+ * Decodes data URLs or fetches remote URLs and injects all collected images into
+ * the DOCX zip archive (`word/media/`, `word/_rels/document.xml.rels`, `[Content_Types].xml`),
+ * updating DrawingML `cx`/`cy` extents to preserve each image's true aspect ratio.
+ */
+export async function injectDocxImages(zip: any, images: DocxImageAsset[]): Promise<void> {
+    if (!zip || !Array.isArray(images) || images.length === 0) return;
+
+    const relsPath = "word/_rels/document.xml.rels";
+    const contentTypesPath = "[Content_Types].xml";
+    const docXmlPath = "word/document.xml";
+
+    let relsXml = zip.file(relsPath)?.asText() || "";
+    let contentTypesXml = zip.file(contentTypesPath)?.asText() || "";
+    let docXml = zip.file(docXmlPath)?.asText() || "";
+
+    const addedExts = new Set<string>();
+
+    const dataUrlToBytes = (dataUrl: string): Uint8Array | null => {
+        try {
+            const parts = dataUrl.split(",");
+            if (parts.length < 2) return null;
+            const b64 = parts[1];
+            const binary = atob(b64);
+            const bytes = new Uint8Array(binary.length);
+            for (let i = 0; i < binary.length; i++) {
+                bytes[i] = binary.charCodeAt(i);
+            }
+            return bytes;
+        } catch {
+            return null;
+        }
+    };
+
+    const getImageRatio = async (bytes: Uint8Array, contentType: string): Promise<number | null> => {
+        if (typeof Blob === "undefined" || typeof createImageBitmap === "undefined") return null;
+        try {
+            const blob = new Blob([bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer], { type: contentType });
+            const bitmap = await createImageBitmap(blob);
+            const ratio = bitmap.width > 0 && bitmap.height > 0 ? bitmap.height / bitmap.width : null;
+            bitmap.close?.();
+            return ratio;
+        } catch {
+            return null;
+        }
+    };
+
+    for (const asset of images) {
+        let bytes: Uint8Array | null = null;
+        if (asset.src.startsWith("data:")) {
+            bytes = dataUrlToBytes(asset.src);
+        } else {
+            try {
+                const res = await fetch(asset.src);
+                if (res.ok) {
+                    const buf = await res.arrayBuffer();
+                    bytes = new Uint8Array(buf);
+                }
+            } catch {
+                console.warn("[DocxImage] Failed to fetch remote image:", asset.src);
+            }
+        }
+        if (!bytes) continue;
+
+        // 1. Add binary to word/media/
+        zip.file(`word/media/${asset.mediaFileName}`, bytes);
+
+        // 2. Add relationship entry
+        if (relsXml && !relsXml.includes(`Id="${asset.rId}"`)) {
+            const relTag = `<Relationship Id="${asset.rId}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/${asset.mediaFileName}"/>`;
+            relsXml = relsXml.replace("</Relationships>", `${relTag}</Relationships>`);
+        }
+
+        // 3. Ensure content type default exists
+        if (contentTypesXml && !addedExts.has(asset.ext)) {
+            const hasExt = new RegExp(`Extension=["']${asset.ext}["']`, "i").test(contentTypesXml);
+            if (!hasExt) {
+                const defTag = `<Default Extension="${asset.ext}" ContentType="${asset.contentType}"/>`;
+                contentTypesXml = contentTypesXml.replace("</Types>", `${defTag}</Types>`);
+            }
+            addedExts.add(asset.ext);
+        }
+
+        // 4. Refine DrawingML height (cy) to exact image aspect ratio
+        if (docXml) {
+            const ratio = await getImageRatio(bytes, asset.contentType);
+            if (ratio && ratio > 0) {
+                const cx = Math.round((MAX_CONTENT_WIDTH_EMU * asset.widthPct) / 100);
+                const cy = Math.round(cx * ratio);
+                const fullInlineRegex = new RegExp(
+                    `(<wp:inline\\b[^>]*>\\s*<wp:extent cx=")\\d+("\\s+cy=")\\d+("\\/>[\\s\\S]*?<wp:docPr id="${asset.docPrId}"[\\s\\S]*?<a:ext cx=")\\d+("\\s+cy=")\\d+("\\/>)`,
+                    "i"
+                );
+                if (fullInlineRegex.test(docXml)) {
+                    docXml = docXml.replace(fullInlineRegex, `$1${cx}$2${cy}$3${cx}$4${cy}$5`);
+                }
+            }
+        }
+    }
+
+    if (relsXml) zip.file(relsPath, relsXml);
+    if (contentTypesXml) zip.file(contentTypesPath, contentTypesXml);
+    if (docXml) zip.file(docXmlPath, docXml);
+}
+
 /**
  * Main function: converts HTML string to a sequence of valid WordprocessingML tags (<w:p>, <w:tbl>).
  */
-export function htmlToWordXml(html: string): string {
+export function htmlToWordXml(html: string, imageRegistry?: DocxImageAsset[]): string {
     if (!html || typeof html !== "string") {
         return '<w:p><w:pPr><w:spacing w:before="0" w:after="0"/></w:pPr></w:p>';
     }
@@ -470,6 +677,9 @@ export function htmlToWordXml(html: string): string {
             if (tag === "table") {
                 xmlOutput += convertTableToWordXml(el);
                 lastWasTable = true;
+            } else if ((tag === "figure" || tag === "img") && imageRegistry) {
+                xmlOutput += registerAndRenderImage(el, imageRegistry);
+                lastWasTable = false;
             } else if (tag === "ul") {
                 xmlOutput += convertListToWordXml(el, false);
                 lastWasTable = false;
@@ -479,9 +689,13 @@ export function htmlToWordXml(html: string): string {
             } else if (/^h[1-6]$/.test(tag) || tag === "p" || tag === "div" || tag === "blockquote") {
                 // If it's a wrapper div that directly contains a table, convert the table
                 const nestedTable = el.querySelector(":scope > table");
+                const nestedFigure = imageRegistry ? el.querySelector(":scope > figure[data-type='resizable-image'], :scope > img[src]") : null;
                 if (nestedTable) {
                     xmlOutput += convertTableToWordXml(nestedTable as HTMLElement);
                     lastWasTable = true;
+                } else if (nestedFigure && imageRegistry) {
+                    xmlOutput += registerAndRenderImage(nestedFigure as HTMLElement, imageRegistry);
+                    lastWasTable = false;
                 } else {
                     xmlOutput += convertParagraphToWordXml(el);
                     lastWasTable = false;

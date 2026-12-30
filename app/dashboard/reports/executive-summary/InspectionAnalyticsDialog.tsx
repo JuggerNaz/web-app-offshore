@@ -47,8 +47,9 @@ export function InspectionAnalyticsDialog({
     insightData,
     projectContext
 }: InspectionAnalyticsDialogProps) {
-    if (!open) return null;
     const [activeTab, setActiveTab] = useState("cp");
+
+    if (!open) return null;
 
     if (!insightData || !insightData.data) {
         return (

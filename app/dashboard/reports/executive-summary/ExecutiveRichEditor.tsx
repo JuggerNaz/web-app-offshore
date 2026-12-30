@@ -1,7 +1,8 @@
 "use client";
 
 import React, { useState, useEffect, useRef } from "react";
-import { useEditor, EditorContent } from "@tiptap/react";
+import { useEditor, EditorContent, NodeViewWrapper, ReactNodeViewRenderer } from "@tiptap/react";
+import { Node, mergeAttributes } from "@tiptap/core";
 import StarterKit from "@tiptap/starter-kit";
 import Underline from "@tiptap/extension-underline";
 import TextAlign from "@tiptap/extension-text-align";
@@ -62,6 +63,8 @@ import {
     Merge,
     SquareSplitHorizontal,
     SquareSplitVertical,
+    Image as ImageIcon,
+    Upload,
 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -190,6 +193,291 @@ const CustomTableCell = TableCell.extend({
                 },
             },
         };
+    },
+});
+
+// Custom Resizable & Alignable Image NodeView
+const ResizableImageView = ({ node, updateAttributes, deleteNode, selected }: any) => {
+    const containerRef = useRef<HTMLDivElement | null>(null);
+    const [isResizing, setIsResizing] = useState(false);
+
+    const width = node.attrs.width || "70%";
+    const align: "left" | "center" | "right" = node.attrs.align || "center";
+    const caption = node.attrs.caption || "";
+    const src = node.attrs.src || "";
+    const alt = node.attrs.alt || caption || "Section image";
+
+    const alignClass =
+        align === "left"
+            ? "justify-start"
+            : align === "right"
+            ? "justify-end"
+            : "justify-center";
+
+    const handleResizeMouseDown = (e: React.MouseEvent) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const imgWrapper = containerRef.current;
+        if (!imgWrapper) return;
+        const parent = imgWrapper.parentElement;
+        const parentWidth = parent ? parent.getBoundingClientRect().width : 640;
+        const startX = e.clientX;
+        const startWidth = imgWrapper.getBoundingClientRect().width;
+        setIsResizing(true);
+
+        const onMouseMove = (moveEvent: MouseEvent) => {
+            const deltaX = moveEvent.clientX - startX;
+            const multiplier = align === "center" ? 2 : 1;
+            const newPx = Math.max(80, Math.min(parentWidth, startWidth + deltaX * multiplier));
+            const newPct = Math.round((newPx / parentWidth) * 100);
+            updateAttributes({ width: `${Math.max(15, Math.min(100, newPct))}%` });
+        };
+
+        const onMouseUp = () => {
+            setIsResizing(false);
+            window.removeEventListener("mousemove", onMouseMove);
+            window.removeEventListener("mouseup", onMouseUp);
+        };
+
+        window.addEventListener("mousemove", onMouseMove);
+        window.addEventListener("mouseup", onMouseUp);
+    };
+
+    return (
+        <NodeViewWrapper
+            className={`my-4 flex w-full ${alignClass} select-none`}
+            data-drag-handle
+        >
+            <figure
+                ref={containerRef}
+                style={{ width }}
+                className={`relative group rounded-xl transition-all max-w-full ${
+                    selected || isResizing
+                        ? "ring-2 ring-blue-500 ring-offset-2"
+                        : "hover:ring-1 hover:ring-blue-300"
+                }`}
+            >
+                {/* Floating Controls Toolbar (visible on select/hover) */}
+                <div
+                    className={`absolute -top-10 left-1/2 -translate-x-1/2 z-30 flex items-center gap-0.5 px-1.5 py-1 rounded-lg bg-slate-900/95 text-white shadow-xl border border-slate-700 text-[11px] whitespace-nowrap transition-opacity ${
+                        selected ? "opacity-100" : "opacity-0 group-hover:opacity-100 pointer-events-none group-hover:pointer-events-auto"
+                    }`}
+                    contentEditable={false}
+                >
+                    {(["25%", "50%", "75%", "100%"] as const).map((preset) => (
+                        <button
+                            key={preset}
+                            type="button"
+                            onClick={(e) => {
+                                e.stopPropagation();
+                                updateAttributes({ width: preset });
+                            }}
+                            className={`px-1.5 py-0.5 rounded font-medium transition ${
+                                width === preset
+                                    ? "bg-blue-600 text-white"
+                                    : "text-slate-200 hover:bg-slate-700"
+                            }`}
+                            title={`Set width to ${preset}`}
+                        >
+                            {preset}
+                        </button>
+                    ))}
+                    <span className="w-px h-3.5 bg-slate-700 mx-1" />
+                    <button
+                        type="button"
+                        onClick={(e) => {
+                            e.stopPropagation();
+                            updateAttributes({ align: "left" });
+                        }}
+                        className={`p-1 rounded transition ${
+                            align === "left" ? "bg-blue-600 text-white" : "text-slate-200 hover:bg-slate-700"
+                        }`}
+                        title="Align Left"
+                    >
+                        <AlignLeft className="h-3 w-3" />
+                    </button>
+                    <button
+                        type="button"
+                        onClick={(e) => {
+                            e.stopPropagation();
+                            updateAttributes({ align: "center" });
+                        }}
+                        className={`p-1 rounded transition ${
+                            align === "center" ? "bg-blue-600 text-white" : "text-slate-200 hover:bg-slate-700"
+                        }`}
+                        title="Align Center"
+                    >
+                        <AlignCenter className="h-3 w-3" />
+                    </button>
+                    <button
+                        type="button"
+                        onClick={(e) => {
+                            e.stopPropagation();
+                            updateAttributes({ align: "right" });
+                        }}
+                        className={`p-1 rounded transition ${
+                            align === "right" ? "bg-blue-600 text-white" : "text-slate-200 hover:bg-slate-700"
+                        }`}
+                        title="Align Right"
+                    >
+                        <AlignRight className="h-3 w-3" />
+                    </button>
+                    <span className="w-px h-3.5 bg-slate-700 mx-1" />
+                    <button
+                        type="button"
+                        onClick={(e) => {
+                            e.stopPropagation();
+                            deleteNode();
+                        }}
+                        className="p-1 rounded text-rose-400 hover:bg-rose-950/60 hover:text-rose-300 transition"
+                        title="Remove image"
+                    >
+                        <Trash2 className="h-3 w-3" />
+                    </button>
+                </div>
+
+                {/* Image */}
+                <img
+                    src={src}
+                    alt={alt}
+                    draggable={false}
+                    className="w-full h-auto block rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900"
+                />
+
+                {/* Drag-to-resize Corner Handle */}
+                <div
+                    onMouseDown={handleResizeMouseDown}
+                    contentEditable={false}
+                    title="Drag to resize image"
+                    className={`absolute bottom-2 right-2 w-4 h-4 rounded-sm bg-blue-600 border-2 border-white shadow-md cursor-nwse-resize transition-opacity ${
+                        selected || isResizing ? "opacity-100" : "opacity-0 group-hover:opacity-100"
+                    }`}
+                />
+
+                {/* Caption Input */}
+                <figcaption className="mt-1.5 px-1" contentEditable={false}>
+                    <input
+                        type="text"
+                        value={caption}
+                        onChange={(e) => updateAttributes({ caption: e.target.value })}
+                        placeholder="Add figure caption (optional)..."
+                        className="w-full text-center text-xs text-slate-500 dark:text-slate-400 bg-transparent border-none outline-none focus:text-slate-800 dark:focus:text-slate-100 placeholder:text-slate-400/70 italic"
+                    />
+                </figcaption>
+            </figure>
+        </NodeViewWrapper>
+    );
+};
+
+// Custom TipTap Extension for Resizable & Alignable Images
+const ResizableImage = Node.create({
+    name: "resizableImage",
+    group: "block",
+    atom: true,
+    draggable: true,
+
+    addAttributes() {
+        return {
+            src: {
+                default: null,
+            },
+            alt: {
+                default: null,
+            },
+            width: {
+                default: "70%",
+                parseHTML: (el) => el.getAttribute("data-width") || el.style.width || "70%",
+            },
+            align: {
+                default: "center",
+                parseHTML: (el) => el.getAttribute("data-align") || "center",
+            },
+            caption: {
+                default: "",
+                parseHTML: (el) => el.getAttribute("data-caption") || "",
+            },
+        };
+    },
+
+    parseHTML() {
+        return [
+            {
+                tag: "figure[data-type='resizable-image']",
+                getAttrs: (el: any) => {
+                    const img = el.querySelector("img");
+                    const cap = el.querySelector("figcaption");
+                    return {
+                        src: img?.getAttribute("src") || el.getAttribute("src"),
+                        alt: img?.getAttribute("alt") || "",
+                        width: el.getAttribute("data-width") || img?.style?.width || "70%",
+                        align: el.getAttribute("data-align") || "center",
+                        caption: cap?.textContent || el.getAttribute("data-caption") || "",
+                    };
+                },
+            },
+            {
+                tag: "img[src]",
+                getAttrs: (el: any) => {
+                    // Ignore tiny inline signature images inside tables
+                    if (el.closest("table")) return false;
+                    return {
+                        src: el.getAttribute("src"),
+                        alt: el.getAttribute("alt") || "",
+                        width: el.getAttribute("data-width") || el.style?.width || "70%",
+                        align: el.getAttribute("data-align") || "center",
+                        caption: el.getAttribute("data-caption") || "",
+                    };
+                },
+            },
+        ];
+    },
+
+    renderHTML({ HTMLAttributes }) {
+        const width = HTMLAttributes.width || "70%";
+        const align = HTMLAttributes.align || "center";
+        const caption = HTMLAttributes.caption || "";
+        const margin =
+            align === "left"
+                ? "1em auto 1em 0"
+                : align === "right"
+                ? "1em 0 1em auto"
+                : "1em auto";
+        const textAlign = align === "left" ? "left" : align === "right" ? "right" : "center";
+
+        const imgAttrs = mergeAttributes({
+            src: HTMLAttributes.src,
+            alt: HTMLAttributes.alt || caption || "Section image",
+            "data-width": width,
+            "data-align": align,
+            style: `width: 100%; height: auto; display: block; border-radius: 8px;`,
+        });
+
+        const children: any[] = [["img", imgAttrs]];
+        if (caption) {
+            children.push([
+                "figcaption",
+                {
+                    style: `text-align: center; font-size: 11px; color: #64748b; font-style: italic; margin-top: 4px;`,
+                },
+                caption,
+            ]);
+        }
+
+        return [
+            "figure",
+            {
+                "data-type": "resizable-image",
+                "data-width": width,
+                "data-align": align,
+                "data-caption": caption,
+                style: `width: ${width}; max-width: 100%; margin: ${margin}; text-align: ${textAlign};`,
+            },
+            ...children,
+        ];
+    },
+
+    addNodeView() {
+        return ReactNodeViewRenderer(ResizableImageView);
     },
 });
 
@@ -365,6 +653,14 @@ export function ExecutiveRichEditor({
     const [chartModalOpen, setChartModalOpen] = useState(false);
     const [chartType, setChartType] = useState<number>(1);
 
+    // Image insert modal state
+    const [imageModalOpen, setImageModalOpen] = useState(false);
+    const [imageUrl, setImageUrl] = useState("");
+    const [imageCaption, setImageCaption] = useState("");
+    const [imageWidth, setImageWidth] = useState<"25%" | "50%" | "75%" | "100%">("75%");
+    const [imageAlign, setImageAlign] = useState<"left" | "center" | "right">("center");
+    const imageFileInputRef = useRef<HTMLInputElement | null>(null);
+
     // Speech-to-text state
     const [isListening, setIsListening] = useState(false);
     const recognitionRef = useRef<any>(null);
@@ -408,6 +704,7 @@ export function ExecutiveRichEditor({
                     class: "text-blue-600 underline font-medium hover:text-blue-800",
                 },
             }),
+            ResizableImage,
         ],
         content: value || "",
         editable: !readOnly,
@@ -899,6 +1196,53 @@ export function ExecutiveRichEditor({
         editor.chain().focus().insertContent(sigHtml).run();
         setSigModalOpen(false);
         clearSignature();
+    };
+
+    // Image upload & insertion helpers
+    const insertImageIntoEditor = (src: string, caption = "", width = "75%", align: "left" | "center" | "right" = "center") => {
+        if (!editor || !src) return;
+        editor
+            .chain()
+            .focus()
+            .insertContent([
+                {
+                    type: "resizableImage",
+                    attrs: {
+                        src,
+                        alt: caption || "Inspection image",
+                        caption,
+                        width,
+                        align,
+                    },
+                },
+                { type: "paragraph" },
+            ])
+            .run();
+        setImageModalOpen(false);
+        setImageUrl("");
+        setImageCaption("");
+        toast.success("Image inserted — click it to resize, align, or add a caption");
+    };
+
+    const handleImageFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        if (!file.type.startsWith("image/")) {
+            toast.error("Please select a valid image file (PNG, JPG, WEBP, GIF).");
+            return;
+        }
+        if (file.size > 5 * 1024 * 1024) {
+            toast.error("Image is larger than 5 MB. Please choose a smaller or compressed image.");
+            return;
+        }
+        const reader = new FileReader();
+        reader.onload = () => {
+            if (typeof reader.result === "string") {
+                setImageUrl(reader.result);
+            }
+        };
+        reader.readAsDataURL(file);
+        e.target.value = "";
     };
 
     // Insert Smart Inspection Charts (Supports Live Data & Template Tags)
@@ -1579,6 +1923,21 @@ export function ExecutiveRichEditor({
                         )}
                     </DropdownMenuContent>
                 </DropdownMenu>
+
+                <Separator orientation="vertical" className="h-5 mx-1" />
+
+                {/* Insert Resizable Image Button */}
+                <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => setImageModalOpen(true)}
+                    className="h-8 px-2 gap-1.5 text-xs text-slate-700 dark:text-slate-200 hover:bg-blue-50 hover:text-blue-700 dark:hover:bg-blue-950/40"
+                    title="Insert Image (resize, align & add caption)"
+                >
+                    <ImageIcon className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
+                    <span className="hidden xl:inline">Image</span>
+                </Button>
 
                 <Separator orientation="vertical" className="h-5 mx-1" />
 
@@ -2406,6 +2765,129 @@ export function ExecutiveRichEditor({
                         </Button>
                         <Button size="sm" onClick={insertChartBlock} className="bg-indigo-600 hover:bg-indigo-700 text-white">
                             {isTemplateMode ? "Insert Chart (with Tags)" : "Insert Live Chart"}
+                        </Button>
+                    </DialogFooter>
+                </DialogContent>
+            </Dialog>
+
+            {/* Insert Image Dialog */}
+            <Dialog open={imageModalOpen} onOpenChange={setImageModalOpen}>
+                <DialogContent className="sm:max-w-lg">
+                    <DialogHeader>
+                        <DialogTitle className="flex items-center gap-2">
+                            <ImageIcon className="h-5 w-5 text-blue-600" />
+                            Insert Image
+                        </DialogTitle>
+                        <DialogDescription className="text-xs">
+                            Upload an image from your computer or paste an image URL. After inserting, click the image to drag-resize, change alignment, or edit its caption.
+                        </DialogDescription>
+                    </DialogHeader>
+
+                    <div className="space-y-4 py-2">
+                        <input
+                            ref={imageFileInputRef}
+                            type="file"
+                            accept="image/*"
+                            className="hidden"
+                            onChange={handleImageFileSelect}
+                        />
+                        <button
+                            type="button"
+                            onClick={() => imageFileInputRef.current?.click()}
+                            className="w-full border-2 border-dashed border-slate-300 dark:border-slate-700 hover:border-blue-500 rounded-xl p-5 flex flex-col items-center justify-center gap-2 text-center transition bg-slate-50/50 dark:bg-slate-900/40"
+                        >
+                            <div className="p-2.5 rounded-full bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400">
+                                <Upload className="h-5 w-5" />
+                            </div>
+                            <div className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+                                Click to upload an image
+                            </div>
+                            <div className="text-[11px] text-slate-400">PNG, JPG, WEBP or GIF (max 5 MB)</div>
+                        </button>
+
+                        {imageUrl && (
+                            <div className="p-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 flex justify-center">
+                                <img
+                                    src={imageUrl}
+                                    alt="Preview"
+                                    className="max-h-40 rounded-lg object-contain"
+                                />
+                            </div>
+                        )}
+
+                        <div className="space-y-1.5">
+                            <Label className="text-xs">Or paste Image URL</Label>
+                            <Input
+                                value={imageUrl.startsWith("data:") ? "" : imageUrl}
+                                onChange={(e) => setImageUrl(e.target.value)}
+                                placeholder="https://example.com/photo.jpg"
+                                className="text-xs h-9"
+                            />
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-3">
+                            <div className="space-y-1.5">
+                                <Label className="text-xs">Initial Width</Label>
+                                <div className="grid grid-cols-4 gap-1">
+                                    {(["25%", "50%", "75%", "100%"] as const).map((w) => (
+                                        <button
+                                            key={w}
+                                            type="button"
+                                            onClick={() => setImageWidth(w)}
+                                            className={`h-8 text-xs rounded-md border font-medium transition ${
+                                                imageWidth === w
+                                                    ? "bg-blue-600 text-white border-blue-600"
+                                                    : "border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
+                                            }`}
+                                        >
+                                            {w}
+                                        </button>
+                                    ))}
+                                </div>
+                            </div>
+                            <div className="space-y-1.5">
+                                <Label className="text-xs">Alignment / Position</Label>
+                                <div className="grid grid-cols-3 gap-1">
+                                    {(["left", "center", "right"] as const).map((a) => (
+                                        <button
+                                            key={a}
+                                            type="button"
+                                            onClick={() => setImageAlign(a)}
+                                            className={`h-8 text-xs rounded-md border capitalize font-medium transition ${
+                                                imageAlign === a
+                                                    ? "bg-blue-600 text-white border-blue-600"
+                                                    : "border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
+                                            }`}
+                                        >
+                                            {a}
+                                        </button>
+                                    ))}
+                                </div>
+                            </div>
+                        </div>
+
+                        <div className="space-y-1.5">
+                            <Label className="text-xs">Caption (optional)</Label>
+                            <Input
+                                value={imageCaption}
+                                onChange={(e) => setImageCaption(e.target.value)}
+                                placeholder="e.g. Figure 1: ROV GVI view of Jacket Leg A1"
+                                className="text-xs h-9"
+                            />
+                        </div>
+                    </div>
+
+                    <DialogFooter>
+                        <Button variant="outline" size="sm" onClick={() => setImageModalOpen(false)}>
+                            Cancel
+                        </Button>
+                        <Button
+                            size="sm"
+                            disabled={!imageUrl.trim()}
+                            onClick={() => insertImageIntoEditor(imageUrl.trim(), imageCaption.trim(), imageWidth, imageAlign)}
+                            className="bg-blue-600 hover:bg-blue-700 text-white"
+                        >
+                            Insert Image
                         </Button>
                     </DialogFooter>
                 </DialogContent>
