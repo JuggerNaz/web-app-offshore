@@ -290,7 +290,7 @@ export function validateExecutiveSummary({
 
     // 2c. Report number / stale year reference (in Introduction)
     if (sec.id === "intro" && reportNo) {
-      const yearMatches = sec.plainText.match(/\b(20\d{2})\b/g) || [];
+      const yearMatches: string[] = sec.plainText.match(/\b(20\d{2})\b/g) || [];
       const wrongYears = Array.from(new Set(yearMatches)).filter((y) => {
         const diff = Number(expectedYear) - Number(y);
         return diff >= 2;

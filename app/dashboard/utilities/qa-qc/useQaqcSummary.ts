@@ -417,7 +417,9 @@ export function useQaqcSummary(
         if (isEligibleForRequiredFieldCheck(rec)) {
           const missing = getMissingRequiredFields(rec);
           if (missing.length > 0) {
-            requiredFieldsTokens.push(buildRecordToken(rec, missing));
+            requiredFieldsTokens.push(
+              buildRecordToken(rec, missing.flatMap((m) => [m.name, m.label]))
+            );
           }
         }
       }

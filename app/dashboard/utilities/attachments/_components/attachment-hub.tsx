@@ -1811,7 +1811,7 @@ export function AttachmentHub() {
           itemToDelete ? resolveActualFileName(itemToDelete) : "this file"
         }"? This will remove the attachment record.`}
         onConfirm={handleConfirmDelete}
-        isLoading={isDeleting}
+        loading={isDeleting}
       />
     </div>
   );

@@ -7,7 +7,7 @@ import { createClient } from "@/utils/supabase/client";
 
 const ExecutiveSummaryEditor = dynamic(
   () =>
-    import("@/app/dashboard/reports/executive-summary/page").then(
+    import("@/app/dashboard/reports/executive-summary/ExecutiveSummaryEditor").then(
       (m) => m.ExecutiveSummaryEditor
     ),
   {
@@ -443,21 +443,21 @@ export default function ExecutiveSummaryValidationSection({
                 <SortableTableHead
                   label="Severity"
                   sortKey="severity"
-                  sortState={sortConfig}
+                  sortConfig={sortConfig}
                   onSort={(k) => setSortConfig((prev) => toggleSortState(prev, k))}
                   className="w-[120px]"
                 />
                 <SortableTableHead
                   label="TOC Section"
                   sortKey="section"
-                  sortState={sortConfig}
+                  sortConfig={sortConfig}
                   onSort={(k) => setSortConfig((prev) => toggleSortState(prev, k))}
                   className="w-[240px]"
                 />
                 <SortableTableHead
                   label="Issue & Details"
                   sortKey="type"
-                  sortState={sortConfig}
+                  sortConfig={sortConfig}
                   onSort={(k) => setSortConfig((prev) => toggleSortState(prev, k))}
                 />
                 <th className="px-4 py-3 text-right text-[11px] font-bold uppercase tracking-wider text-slate-500 w-[230px]">

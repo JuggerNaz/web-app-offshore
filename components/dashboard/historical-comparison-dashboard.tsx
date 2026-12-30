@@ -254,7 +254,9 @@ function HistoricalTrendChart({
 
 export function HistoricalComparisonDashboard() {
   const searchParams = useSearchParams();
-  const initialStructureParam = searchParams.get("structureId") || "";
+  // Only accept a numeric structure id from the URL (deep-link); ignore anything else.
+  const rawStructureParam = searchParams.get("structureId") || "";
+  const initialStructureParam = /^\d{1,12}$/.test(rawStructureParam) ? rawStructureParam : "";
 
   const [assetType, setAssetType] = React.useState<HistoricalAssetType>("all");
   const [selectedStructureId, setSelectedStructureId] = React.useState<string>(initialStructureParam);
@@ -263,17 +265,41 @@ export function HistoricalComparisonDashboard() {
   const [activeTab, setActiveTab] = React.useState<string>("overview");
   const [data, setData] = React.useState<HistoricalComparisonResponse | null>(null);
   const [loading, setLoading] = React.useState<boolean>(true);
+  const abortRef = React.useRef<AbortController | null>(null);
+  const fetchComparisonRef = React.useRef<((id: string, keys?: string[]) => Promise<void>) | null>(null);
+
+  React.useEffect(() => () => abortRef.current?.abort(), []);
 
   const fetchComparison = React.useCallback(
     async (structureId: string, keys?: string[]) => {
+      // Cancel any in-flight request so an older response can't overwrite a newer selection.
+      abortRef.current?.abort();
+      const controller = new AbortController();
+      abortRef.current = controller;
       setLoading(true);
       try {
         const params = new URLSearchParams();
         if (structureId) params.set("structureId", structureId);
         if (keys && keys.length > 0) params.set("keys", keys.join(","));
 
-        const res = await fetch(`/api/dashboard/historical-comparison?${params.toString()}`);
-        if (!res.ok) throw new Error("Failed to load historical comparison data");
+        const res = await fetch(`/api/dashboard/historical-comparison?${params.toString()}`, {
+          signal: controller.signal,
+          cache: "no-store",
+          credentials: "same-origin",
+        });
+        if (!res.ok) {
+          const body = await res.json().catch(() => null);
+          // A stale/foreign deep-link id is rejected by the API; fall back to the default asset
+          // so the user still gets the asset list instead of an empty page.
+          if (structureId && (res.status === 404 || res.status === 400)) {
+            toast.info("Requested asset is not available. Showing the default asset instead.");
+            abortRef.current = null;
+            setSelectedStructureId("");
+            void fetchComparisonRef.current?.("");
+            return;
+          }
+          throw new Error(body?.error || "Failed to load historical comparison data");
+        }
         const json: HistoricalComparisonResponse = await res.json();
         setData(json);
         if (!structureId && json.selectedStructure) {
@@ -281,13 +307,18 @@ export function HistoricalComparisonDashboard() {
         }
         setSelectedKeys(json.selectedKeys || []);
       } catch (err: any) {
+        if (err?.name === "AbortError") return;
         toast.error(err.message || "Could not load historical comparison");
       } finally {
-        setLoading(false);
+        if (abortRef.current === controller) setLoading(false);
       }
     },
     []
   );
+
+  React.useEffect(() => {
+    fetchComparisonRef.current = fetchComparison;
+  }, [fetchComparison]);
 
   React.useEffect(() => {
     fetchComparison(initialStructureParam);

@@ -18,6 +18,29 @@ import type {
 
 export const dynamic = "force-dynamic";
 
+// ─── Security / input-validation constants ─────────────────────────────────────
+// Tenant data must never be cached by shared proxies/CDNs or the browser back-forward cache.
+const NO_STORE_HEADERS = { "Cache-Control": "private, no-store, max-age=0" } as const;
+// companyId is interpolated into a PostgREST `.or()` filter string, so it must be a strict
+// UUID / numeric id to prevent filter-injection (e.g. "x,company_id.neq.null").
+const SAFE_COMPANY_ID_RE = /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|\d{1,18})$/i;
+const STRUCTURE_ID_RE = /^\d{1,12}$/;
+const CAMPAIGN_KEY_RE = /^(?:jp:\d{1,12}|yr:(?:\d{4}|Unknown))$/;
+const MAX_KEYS_PARAM_LENGTH = 1000;
+const MAX_SELECTED_CAMPAIGNS = 20;
+const MAX_TEXT_FIELD_LENGTH = 120;
+
+function jsonNoStore(body: unknown, status = 200) {
+  return NextResponse.json(body, { status, headers: NO_STORE_HEADERS });
+}
+
+function safeText(val: unknown): string | null {
+  if (val === null || val === undefined) return null;
+  if (typeof val !== "string" && typeof val !== "number") return null;
+  const s = String(val).trim();
+  return s ? s.slice(0, MAX_TEXT_FIELD_LENGTH) : null;
+}
+
 function extractCpValues(d: any): number[] {
   if (!d || typeof d !== "object") return [];
   const results: number[] = [];
@@ -292,10 +315,21 @@ function buildDeteriorationScorecard(
 
 export const GET = withTenant(async (request: NextRequest, { companyId }) => {
   try {
+    if (!companyId || !SAFE_COMPANY_ID_RE.test(String(companyId))) {
+      return jsonNoStore({ error: "Invalid tenant context" }, 403);
+    }
+
     const supabase: any = await createClient();
     const { searchParams } = new URL(request.url);
     const structureIdParam = searchParams.get("structureId");
     const keysParam = searchParams.get("keys"); // comma-separated "jp:12,jp:34" or "yr:2023,yr:2024"
+
+    if (structureIdParam !== null && structureIdParam !== "" && !STRUCTURE_ID_RE.test(structureIdParam)) {
+      return jsonNoStore({ error: "Invalid structureId" }, 400);
+    }
+    if (keysParam && keysParam.length > MAX_KEYS_PARAM_LENGTH) {
+      return jsonNoStore({ error: "Too many campaign keys" }, 400);
+    }
 
     // 1. Fetch tenant structures
     const [{ data: structRes }, { data: platRes }, { data: pipeRes }] = await Promise.all([
@@ -303,13 +337,16 @@ export const GET = withTenant(async (request: NextRequest, { companyId }) => {
       supabase.from("platform").select("plat_id").eq("company_id", companyId),
       supabase.from("u_pipeline").select("pipe_id").eq("company_id", companyId),
     ]);
-    const strIds = Array.from(
-      new Set([
-        ...(structRes?.map((s: any) => Number(s.str_id)) || []),
-        ...(platRes?.map((p: any) => Number(p.plat_id)) || []),
-        ...(pipeRes?.map((pl: any) => Number(pl.pipe_id)) || []),
-      ])
-    ).filter((n) => !isNaN(n) && n > 0);
+    const toIds = (rows: any[] | null | undefined, key: string) =>
+      new Set<number>(
+        (rows || []).map((r: any) => Number(r[key])).filter((n: number) => !isNaN(n) && n > 0)
+      );
+    const platformIds = new Set<number>([
+      ...toIds(structRes, "str_id"),
+      ...toIds(platRes, "plat_id"),
+    ]);
+    const pipelineIds = toIds(pipeRes, "pipe_id");
+    const strIds = Array.from(new Set<number>([...platformIds, ...pipelineIds]));
 
     let structures: HistoricalStructureOption[] = [];
     if (strIds.length > 0) {
@@ -318,6 +355,14 @@ export const GET = withTenant(async (request: NextRequest, { companyId }) => {
         .select("id, str_type, title, pfield, depth")
         .in("id", strIds);
       structures = (structuresData || [])
+        // Tenant isolation: platform and pipeline ids come from separate tables and may overlap
+        // numerically across tenants. Only keep a view row when its type matches the table the
+        // id was sourced from for THIS tenant.
+        .filter((s: any) => {
+          const id = Number(s.id);
+          const isPipeline = String(s.str_type || "").toLowerCase() === "pipeline";
+          return isPipeline ? pipelineIds.has(id) : platformIds.has(id);
+        })
         .map((s: any) => ({
           id: Number(s.id),
           title: s.title || `Structure ${s.id}`,
@@ -339,7 +384,7 @@ export const GET = withTenant(async (request: NextRequest, { companyId }) => {
     };
 
     if (structures.length === 0) {
-      return NextResponse.json({
+      return jsonNoStore({
         structures: [],
         selectedStructure: null,
         availableCampaigns: [],
@@ -350,9 +395,13 @@ export const GET = withTenant(async (request: NextRequest, { companyId }) => {
       } satisfies HistoricalComparisonResponse);
     }
 
+    // Only structures owned by the caller's tenant are selectable. An explicit id that is not in
+    // the tenant's list is rejected (no silent fallback) so foreign ids cannot be probed.
     const requestedStructureId = structureIdParam ? Number(structureIdParam) : structures[0].id;
-    const selectedStructure =
-      structures.find((s) => s.id === requestedStructureId) || structures[0];
+    const selectedStructure = structures.find((s) => s.id === requestedStructureId);
+    if (!selectedStructure) {
+      return jsonNoStore({ error: "Structure not found" }, 404);
+    }
     const isPlatform = selectedStructure.str_type !== "pipeline";
 
     // 2. Load structure jobpacks, inspection records, anomalies, MGI & CP criteria in parallel
@@ -492,7 +541,7 @@ export const GET = withTenant(async (request: NextRequest, { companyId }) => {
       const cur = campaignMetaMap.get(key);
       const dateStr = dp?.date || null;
       if (!cur) {
-        const vessel = jp?.metadata?.vessel || jp?.metadata?.vessel_name || null;
+        const vessel = safeText(jp?.metadata?.vessel) || safeText(jp?.metadata?.vessel_name);
         campaignMetaMap.set(key, {
           key,
           kind: jpId && jp ? "jobpack" : "year",
@@ -527,10 +576,14 @@ export const GET = withTenant(async (request: NextRequest, { companyId }) => {
 
     // Determine selected campaign keys
     const requestedKeys = keysParam
-      ? keysParam
-          .split(",")
-          .map((s) => s.trim())
-          .filter((k) => campaignMetaMap.has(k))
+      ? Array.from(
+          new Set(
+            keysParam
+              .split(",")
+              .map((s) => s.trim())
+              .filter((k) => CAMPAIGN_KEY_RE.test(k) && campaignMetaMap.has(k))
+          )
+        ).slice(0, MAX_SELECTED_CAMPAIGNS)
       : [];
     const selectedKeys =
       requestedKeys.length > 0
@@ -831,7 +884,7 @@ export const GET = withTenant(async (request: NextRequest, { companyId }) => {
 
     const deterioration = buildDeteriorationScorecard(campaigns, isPlatform, criteria);
 
-    return NextResponse.json({
+    return jsonNoStore({
       structures,
       selectedStructure,
       availableCampaigns,
@@ -841,10 +894,8 @@ export const GET = withTenant(async (request: NextRequest, { companyId }) => {
       criteria,
     } satisfies HistoricalComparisonResponse);
   } catch (error: any) {
-    console.error("[Historical Comparison API] Error:", error);
-    return NextResponse.json(
-      { error: "Failed to load historical comparison data" },
-      { status: 500 }
-    );
+    // Log only the message server-side; never return internal error details to the client.
+    console.error("[Historical Comparison API] Error:", error?.message || "unknown error");
+    return jsonNoStore({ error: "Failed to load historical comparison data" }, 500);
   }
 });
